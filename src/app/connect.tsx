@@ -46,11 +46,6 @@ export default function Connect() {
           textContentType="URL"
           style={input}
         />
-        {check.ok && check.insecure ? (
-          <Text style={[styles.hint, { color: t.error }]}>
-            Plain http:// sends your key unencrypted. Use it only on a private network such as Tailscale.
-          </Text>
-        ) : null}
 
         <Text style={[styles.label, { color: t.text }]}>API key</Text>
         <TextInput
@@ -73,8 +68,8 @@ export default function Connect() {
             {'API_SERVER_ENABLED=true\nAPI_SERVER_KEY=<a long random key>'}
           </Text>
           <Text style={[styles.hint, { color: t.muted }]}>
-            Then run hermes gateway. It listens on 127.0.0.1:8642, so expose it to your phone with Tailscale (for
-            example, tailscale serve 8642) or a LAN bind.
+            Then run hermes gateway. It listens on 127.0.0.1:8642. Give it an HTTPS address your phone can reach with
+            Tailscale: tailscale serve 8642. Pocketgate only connects over https://.
           </Text>
         </View>
 

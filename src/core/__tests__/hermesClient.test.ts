@@ -34,16 +34,21 @@ function fake(routes: (call: Call) => FetchResponseLike | Promise<FetchResponseL
     calls.push(call);
     return routes(call);
   };
-  return { calls, client: new HermesClient({ baseUrl: 'http://h:8642/', apiKey: 'k', fetch }) };
+  return { calls, client: new HermesClient({ baseUrl: 'https://h:8642/', apiKey: 'k', fetch }) };
 }
 
 describe('HermesClient', () => {
+  it('refuses a plain-http base URL before any request', () => {
+    const fetch: FetchLike = async () => jsonRes(200, {});
+    expect(() => new HermesClient({ baseUrl: 'http://h:8642', apiKey: 'k', fetch })).toThrow(/https/);
+  });
+
   it('sends the bearer key and lists sessions from {data: [...]}', async () => {
     const { calls, client } = fake(() =>
       jsonRes(200, { object: 'list', data: [{ id: 's1', title: 'T', preview: 'p', last_active: 5, message_count: 2 }, { nope: 1 }] }),
     );
     expect(await client.listSessions()).toEqual([{ id: 's1', title: 'T', preview: 'p', lastActive: 5, messageCount: 2 }]);
-    expect(calls[0]?.url).toBe('http://h:8642/api/sessions?limit=100');
+    expect(calls[0]?.url).toBe('https://h:8642/api/sessions?limit=100');
     expect(calls[0]?.init.headers.Authorization).toBe('Bearer k');
   });
 
@@ -77,7 +82,7 @@ describe('HermesClient', () => {
     const { calls, client } = fake(() => streamRes(chunks));
     const events: ChatEvent[] = [];
     await client.sendMessage('s 1', 'hello', (e) => events.push(e)).done;
-    expect(calls[0]?.url).toBe('http://h:8642/api/sessions/s%201/chat/stream');
+    expect(calls[0]?.url).toBe('https://h:8642/api/sessions/s%201/chat/stream');
     expect(JSON.parse(calls[0]?.init.body ?? '{}')).toEqual({ message: 'hello' });
     expect(events.map((e) => e.type)).toEqual(['run.started', 'assistant.delta', 'run.terminal', 'done', 'done']);
   });
@@ -103,7 +108,7 @@ describe('HermesClient', () => {
         : jsonRes(200, {}),
     );
     await client.resolveApproval({ runId: 'r1', choices: ['once', 'deny'] }, 'once');
-    expect(calls[1]?.url).toBe('http://h:8642/v1/runs/r1/approval');
+    expect(calls[1]?.url).toBe('https://h:8642/v1/runs/r1/approval');
     expect(JSON.parse(calls[1]?.init.body ?? '')).toEqual({ request_id: 'p9', execution_generation: 3, choice: 'once' });
   });
 

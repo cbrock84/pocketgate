@@ -10,10 +10,8 @@
     "ios": {
       "bundleIdentifier": "com.chrisbrockllc.pocketgate",
       "supportsTablet": true,
-      "config": { "usesNonExemptEncryption": false },
-      "infoPlist": {
-        "NSAppTransportSecurity": { "NSAllowsLocalNetworking": true },
-        "NSLocalNetworkUsageDescription": "Pocketgate connects to the Hermes Agent gateway you run on your own network."
+      "config": {
+        "usesNonExemptEncryption": false
       }
     },
     "android": {
@@ -26,8 +24,15 @@
       },
       "predictiveBackGestureEnabled": false
     },
-    "web": { "favicon": "./assets/favicon.png" },
-    "plugins": ["expo-router", "expo-secure-store"],
-    "experiments": { "typedRoutes": true }
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
   }
 }

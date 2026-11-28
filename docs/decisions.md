@@ -14,6 +14,6 @@ Matches the cbrock84/apps-v1 choice of React Native + Expo, on the latest SDK. R
 
 Hermes may also offer `session` and `always`. Rejected for v1: a mis-tap on a phone should never grant standing permission to a shell-capable agent.
 
-## Open
+## D4. HTTPS only
 
-- **D4. Plain-HTTP servers on Android.** Android blocks cleartext by default, so `http://100.x.y.z:8642` fails there. Options: (a) require HTTPS and document `tailscale serve` **[recommended]**; (b) allow cleartext app-wide with `expo-build-properties`; (c) a network security config scoped to private ranges via a config plugin. iOS already allows local networking (`NSAllowsLocalNetworking`); whether that covers Tailscale `100.x` addresses is unverified.
+Decided by Chris, 2026-11-28. The app refuses `http://` addresses and defaults a bare host to `https://`; setup docs point to `tailscale serve 8642`, which gives the gateway a valid certificate. No ATS or Android cleartext exceptions are configured. Rejected: (b) app-wide cleartext, which sends a bearer key for a shell-capable agent unencrypted; (c) cleartext scoped to private ranges, which still exposes the key on a shared LAN and needs a custom config plugin.

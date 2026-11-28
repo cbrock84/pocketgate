@@ -142,6 +142,8 @@ export class HermesClient implements Gateway {
   private readonly fetchImpl: FetchLike;
 
   constructor(options: HermesClientOptions) {
+    // D4: the bearer key never travels over plain HTTP, even from an old saved profile.
+    if (!/^https:\/\//i.test(options.baseUrl)) throw new HermesError('Pocketgate only connects to https:// addresses.');
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.apiKey = options.apiKey;
     this.fetchImpl = options.fetch;

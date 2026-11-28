@@ -19,7 +19,9 @@ API_SERVER_ENABLED=true
 API_SERVER_KEY=<a long random key>
 ```
 
-Run `hermes gateway`. It listens on `127.0.0.1:8642`. Make it reachable from your phone with Tailscale (`tailscale serve 8642` gives you HTTPS) or a LAN bind (`API_SERVER_HOST`). Then enter the address and key in the app.
+Run `hermes gateway`. It listens on `127.0.0.1:8642`. Give it an HTTPS address your phone can reach, for example with Tailscale: `tailscale serve 8642`. Then enter the `https://` address and key in the app.
+
+Pocketgate connects over HTTPS only. Plain `http://` addresses are refused, because the key controls an agent that can run shell commands.
 
 ## What works
 
