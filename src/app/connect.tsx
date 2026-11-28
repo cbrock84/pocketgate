@@ -6,11 +6,13 @@ import { normalizeBaseUrl } from '../core/url';
 import { gatewayFor, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { useReduceMotion } from '../ui/motion';
-import { font, largeTitle, mono, radius, theme } from '../ui/theme';
+import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
 
 type StepIndex = 0 | 1 | 2;
 
 export default function Connect() {
+  const styles = useStyles();
+  const t = useTheme();
   const { activate } = useGatewayContext();
   const reduceMotion = useReduceMotion();
   const [step, setStep] = useState<StepIndex>(0);
@@ -68,7 +70,7 @@ export default function Connect() {
             value={address}
             onChangeText={setAddress}
             placeholder="https://my-box.tailnet.ts.net"
-            placeholderTextColor={theme.muted}
+            placeholderTextColor={t.muted}
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
@@ -80,7 +82,7 @@ export default function Connect() {
             value={apiKey}
             onChangeText={setApiKey}
             placeholder="API_SERVER_KEY"
-            placeholderTextColor={theme.muted}
+            placeholderTextColor={t.muted}
             autoCapitalize="none"
             autoCorrect={false}
             secureTextEntry
@@ -118,16 +120,18 @@ function Step({
   onOpen(): void;
   children: ReactNode;
 }) {
+  const styles = useStyles();
+  const t = useTheme();
   const done = index < current;
   const active = index === current;
   // Amber marks only what needs the person now: the final, connecting step.
-  const activeBorder = index === 2 ? theme.amber : theme.accent;
+  const activeBorder = index === 2 ? t.amberOutline : t.accent;
   return (
     <View
       style={[
         styles.step,
-        active && { borderColor: activeBorder, backgroundColor: theme.surface },
-        done && { borderColor: theme.divider },
+        active && { borderColor: activeBorder, backgroundColor: t.surface },
+        done && { borderColor: t.divider },
       ]}
     >
       <Pressable
@@ -140,15 +144,15 @@ function Step({
         <View
           style={[
             styles.badge,
-            done && { backgroundColor: theme.successBg, borderColor: theme.successBg },
+            done && { backgroundColor: t.successBg, borderColor: t.successBg },
             active && { borderColor: activeBorder },
           ]}
         >
-          <Text style={[styles.badgeText, done && { color: theme.success }, active && { color: activeBorder }]}>
+          <Text style={[styles.badgeText, done && { color: t.success }, active && { color: activeBorder }]}>
             {done ? '✓' : index + 1}
           </Text>
         </View>
-        <Text style={[styles.stepTitle, !active && !done && { color: theme.muted }]}>{title}</Text>
+        <Text style={[styles.stepTitle, !active && !done && { color: t.muted }]}>{title}</Text>
       </Pressable>
       {active ? <View style={styles.stepBody}>{children}</View> : null}
     </View>
@@ -156,6 +160,7 @@ function Step({
 }
 
 function Code({ children }: { children: string }) {
+  const styles = useStyles();
   return (
     <Text selectable style={[styles.code, mono]}>
       {children}
@@ -163,38 +168,40 @@ function Code({ children }: { children: string }) {
   );
 }
 
-const styles = StyleSheet.create({
-  flex: { flex: 1, backgroundColor: theme.bg },
+const useStyles = themed((t) =>
+  StyleSheet.create({
+  flex: { flex: 1, backgroundColor: t.bg },
   screen: { padding: 20, gap: 12, paddingBottom: 48 },
-  title: { ...largeTitle, color: theme.text },
-  lede: { fontSize: 16, lineHeight: 24, color: theme.muted, marginBottom: 6 },
-  step: { borderWidth: 1.5, borderColor: theme.border, borderRadius: radius.card, padding: 16 },
+  title: { ...largeTitle, color: t.text },
+  lede: { fontSize: 16, lineHeight: 24, color: t.muted, marginBottom: 6 },
+  step: { borderWidth: 1.5, borderColor: t.border, borderRadius: radius.card, padding: 16 },
   stepHead: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 32 },
   badge: {
     width: 30,
     height: 30,
     borderRadius: 15,
     borderWidth: 1.5,
-    borderColor: theme.border,
+    borderColor: t.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeText: { fontFamily: font.bold, fontSize: 14, color: theme.muted },
-  stepTitle: { flex: 1, fontFamily: font.bold, fontSize: 17, color: theme.text },
+  badgeText: { fontFamily: font.bold, fontSize: 14, color: t.muted },
+  stepTitle: { flex: 1, fontFamily: font.bold, fontSize: 17, color: t.text },
   stepBody: { gap: 10, marginTop: 14 },
-  body: { fontSize: 15, lineHeight: 22, color: theme.text },
-  label: { fontFamily: font.semibold, fontSize: 14, color: theme.muted, marginTop: 4 },
+  body: { fontSize: 15, lineHeight: 22, color: t.text },
+  label: { fontFamily: font.semibold, fontSize: 14, color: t.muted, marginTop: 4 },
   input: {
     borderWidth: 1,
-    borderColor: theme.border,
+    borderColor: t.border,
     borderRadius: radius.input,
-    backgroundColor: theme.bg,
+    backgroundColor: t.bg,
     paddingHorizontal: 14,
     paddingVertical: 13,
     fontSize: 16,
-    color: theme.text,
+    color: t.text,
   },
-  hint: { fontSize: 13, lineHeight: 19, color: theme.muted },
-  error: { fontSize: 14, lineHeight: 20, color: theme.error },
-  code: { fontSize: 13, lineHeight: 20, color: theme.text, backgroundColor: theme.bg, borderRadius: radius.input, padding: 12 },
-});
+  hint: { fontSize: 13, lineHeight: 19, color: t.muted },
+  error: { fontSize: 14, lineHeight: 20, color: t.error },
+  code: { fontSize: 13, lineHeight: 20, color: t.codeText, backgroundColor: t.codeBg, borderRadius: radius.input, padding: 12 },
+  }),
+);

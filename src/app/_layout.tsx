@@ -13,7 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
 import { GatewayProvider, useGatewayContext } from '../platform/GatewayProvider';
-import { font, theme } from '../ui/theme';
+import { themed, useTheme, font } from '../ui/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
@@ -38,6 +38,7 @@ export default function RootLayout() {
 }
 
 function RootStack() {
+  const t = useTheme();
   const { state } = useGatewayContext();
   const loading = state.status === 'loading';
 
@@ -51,15 +52,15 @@ function RootStack() {
 
   return (
     <>
-      <StatusBar style="light" />
+      <StatusBar style={t.scheme === 'light' ? 'dark' : 'light'} />
       <Stack
         screenOptions={{
-          headerStyle: { backgroundColor: theme.bg },
-          headerTintColor: theme.text,
+          headerStyle: { backgroundColor: t.bg },
+          headerTintColor: t.text,
           headerTitleStyle: { fontFamily: font.bold, fontSize: 17 },
           headerShadowVisible: false,
           headerBackButtonDisplayMode: 'minimal',
-          contentStyle: { backgroundColor: theme.bg },
+          contentStyle: { backgroundColor: t.bg },
         }}
       >
         <Stack.Screen name="index" options={{ headerShown: false }} />

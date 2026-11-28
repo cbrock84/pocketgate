@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'react-native';
 
-import { font, radius, theme } from './theme';
+import { themed, useTheme, font, radius, type Theme } from './theme';
 
 type Variant = 'primary' | 'secondary' | 'amber' | 'quiet';
 
@@ -17,15 +17,17 @@ interface Props {
   style?: StyleProp<ViewStyle>;
 }
 
-const LOOK: Record<Variant, { bg: string; fg: string; border: string }> = {
-  primary: { bg: theme.primary, fg: theme.primaryText, border: theme.primary },
-  secondary: { bg: 'transparent', fg: theme.text, border: theme.border },
-  amber: { bg: theme.amber, fg: theme.amberInk, border: theme.amber },
-  quiet: { bg: theme.raised, fg: theme.text, border: theme.raised },
-};
+const lookFor = (t: Theme): Record<Variant, { bg: string; fg: string; border: string }> => ({
+  primary: { bg: t.primary, fg: t.primaryText, border: t.primary },
+  secondary: { bg: 'transparent', fg: t.text, border: t.border },
+  amber: { bg: t.amber, fg: t.amberInk, border: t.amber },
+  quiet: { bg: t.raised, fg: t.text, border: t.raised },
+});
 
 export function Button({ label, onPress, variant = 'primary', busy, disabled, compact, icon, accessibilityLabel, style }: Props) {
-  const look = LOOK[variant];
+  const styles = useStyles();
+  const t = useTheme();
+  const look = lookFor(t)[variant];
   const off = disabled || busy;
   return (
     <Pressable
@@ -48,11 +50,13 @@ export function Button({ label, onPress, variant = 'primary', busy, disabled, co
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((t) =>
+  StyleSheet.create({
   base: { borderWidth: 1, borderRadius: radius.button, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8 },
   full: { minHeight: 54, paddingHorizontal: 20 },
   compact: { minHeight: 44, paddingHorizontal: 16 },
   pressed: { transform: [{ scale: 0.98 }] },
   label: { fontFamily: font.bold, fontSize: 17 },
   compactLabel: { fontSize: 15 },
-});
+  }),
+);

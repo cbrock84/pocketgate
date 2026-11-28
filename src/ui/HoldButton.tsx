@@ -3,7 +3,7 @@ import { useEffect, useRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { holdEasing, useScreenReader } from './motion';
-import { font, radius, theme } from './theme';
+import { themed, useTheme, font, radius } from './theme';
 
 export const HOLD_MS = 600;
 
@@ -22,6 +22,7 @@ interface Props {
  * double tap, and holding through them is unreliable.
  */
 export function HoldButton({ label, holdingLabel = 'Keep holding…', disabled, onConfirm }: Props) {
+  const styles = useStyles();
   const fill = useRef(new Animated.Value(0)).current;
   const holding = useRef(false);
   const fired = useRef(false);
@@ -85,6 +86,7 @@ export function HoldButton({ label, holdingLabel = 'Keep holding…', disabled, 
 }
 
 function HoldHint({ fill, text }: { fill: Animated.Value; text: string }) {
+  const styles = useStyles();
   const opacity = fill.interpolate({ inputRange: [0, 0.08, 0.95, 1], outputRange: [0, 1, 1, 0] });
   return (
     <Animated.Text pointerEvents="none" style={[styles.hint, { opacity }]}>
@@ -93,23 +95,25 @@ function HoldHint({ fill, text }: { fill: Animated.Value; text: string }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((t) =>
+  StyleSheet.create({
   track: {
     minHeight: 56,
     borderRadius: radius.button,
-    backgroundColor: theme.amberSoft,
+    backgroundColor: t.amberSoft,
     overflow: 'hidden',
     justifyContent: 'center',
   },
-  fill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: theme.amber },
+  fill: { position: 'absolute', left: 0, top: 0, bottom: 0, backgroundColor: t.amber },
   center: { alignItems: 'center', justifyContent: 'center' },
-  label: { fontFamily: font.heavy, fontSize: 17, color: theme.amberInk },
+  label: { fontFamily: font.heavy, fontSize: 17, color: t.amberInk },
   hint: {
     position: 'absolute',
     bottom: 5,
     alignSelf: 'center',
     fontFamily: font.semibold,
     fontSize: 11,
-    color: theme.amberInk,
+    color: t.amberInk,
   },
-});
+  }),
+);

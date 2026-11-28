@@ -7,7 +7,7 @@ import { Button } from './Button';
 import { GateGlyph } from './GateGlyph';
 import { HoldButton } from './HoldButton';
 import { riseEasing, useReduceMotion } from './motion';
-import { font, mono, radius, theme } from './theme';
+import { themed, useTheme, font, mono, radius } from './theme';
 
 interface Props {
   approval: ApprovalRequest | null;
@@ -25,6 +25,8 @@ interface Props {
  * what the agent may do later.
  */
 export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }: Props) {
+  const styles = useStyles();
+  const t = useTheme();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
   const rise = useRef(new Animated.Value(0)).current;
@@ -72,7 +74,7 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
           {shown.command ? (
             <View style={styles.command}>
               <Text selectable style={[styles.commandText, mono]}>
-                <Text style={{ color: theme.amber }}>$ </Text>
+                <Text style={{ color: t.codePrompt }}>$ </Text>
                 {shown.command}
               </Text>
             </View>
@@ -95,6 +97,7 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
 }
 
 function Fact({ label, value, last }: { label: string; value: string; last?: boolean }) {
+  const styles = useStyles();
   return (
     <View style={[styles.fact, !last && styles.factDivider]}>
       <Text style={styles.factLabel}>{label}</Text>
@@ -103,31 +106,33 @@ function Fact({ label, value, last }: { label: string; value: string; last?: boo
   );
 }
 
-const styles = StyleSheet.create({
-  scrim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(8, 6, 20, 0.62)' },
+const useStyles = themed((t) =>
+  StyleSheet.create({
+  scrim: { position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: t.scrim },
   sheet: {
     position: 'absolute',
     left: 0,
     right: 0,
     bottom: 0,
     maxHeight: '88%',
-    backgroundColor: theme.surface,
+    backgroundColor: t.surface,
     borderTopLeftRadius: radius.sheet,
     borderTopRightRadius: radius.sheet,
     borderWidth: 1,
     borderBottomWidth: 0,
-    borderColor: theme.border,
+    borderColor: t.surfaceBorder,
   },
-  grabber: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: theme.border, marginTop: 10 },
+  grabber: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: t.border, marginTop: 10 },
   content: { padding: 22, gap: 18 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  title: { fontFamily: font.heavy, fontSize: 22, lineHeight: 27, color: theme.text, letterSpacing: -0.4 },
-  command: { backgroundColor: theme.bg, borderRadius: radius.input, borderWidth: 1, borderColor: theme.border, padding: 14 },
-  commandText: { fontSize: 15, lineHeight: 22, color: theme.text },
-  facts: { backgroundColor: theme.raised, borderRadius: 16, paddingHorizontal: 14 },
+  title: { fontFamily: font.heavy, fontSize: 22, lineHeight: 27, color: t.text, letterSpacing: -0.4 },
+  command: { backgroundColor: t.codeBg, borderRadius: radius.input, borderWidth: 1, borderColor: t.codeBorder, padding: 14 },
+  commandText: { fontSize: 15, lineHeight: 22, color: t.codeText },
+  facts: { backgroundColor: t.raised, borderRadius: 16, paddingHorizontal: 14 },
   fact: { flexDirection: 'row', gap: 12, paddingVertical: 12 },
-  factDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: theme.border },
-  factLabel: { width: 56, fontFamily: font.semibold, fontSize: 14, color: theme.muted },
-  factValue: { flex: 1, fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: theme.text },
+  factDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border },
+  factLabel: { width: 56, fontFamily: font.semibold, fontSize: 14, color: t.muted },
+  factValue: { flex: 1, fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: t.text },
   actions: { gap: 10, marginTop: 2 },
-});
+  }),
+);

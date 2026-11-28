@@ -8,9 +8,11 @@ import { useChats, useGateway, useGatewayLabel } from '../../platform/GatewayPro
 import { ApprovalSheet } from '../../ui/ApprovalSheet';
 import { Button } from '../../ui/Button';
 import { ChatItemView } from '../../ui/ChatItemView';
-import { font, radius, theme } from '../../ui/theme';
+import { themed, useTheme, font, radius } from '../../ui/theme';
 
 export default function Chat() {
+  const styles = useStyles();
+  const t = useTheme();
   const insets = useSafeAreaInsets();
   const gateway = useGateway();
   const chats = useChats();
@@ -55,7 +57,7 @@ export default function Chat() {
         contentContainerStyle={styles.list}
         keyboardDismissMode="interactive"
         onContentSizeChange={() => list.current?.scrollToEnd({ animated: true })}
-        ListHeaderComponent={loadError ? <Text style={[styles.banner, { color: theme.error }]}>{loadError}</Text> : undefined}
+        ListHeaderComponent={loadError ? <Text style={[styles.banner, { color: t.error }]}>{loadError}</Text> : undefined}
         renderItem={({ item }) => (
           <ChatItemView
             row={item}
@@ -74,7 +76,7 @@ export default function Chat() {
           value={draft}
           onChangeText={setDraft}
           placeholder="Message your agent"
-          placeholderTextColor={theme.muted}
+          placeholderTextColor={t.muted}
           multiline
           style={styles.input}
         />
@@ -103,34 +105,36 @@ export default function Chat() {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: theme.bg },
+const useStyles = themed((t) =>
+  StyleSheet.create({
+  screen: { flex: 1, backgroundColor: t.bg },
   list: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24 },
-  banner: { textAlign: 'center', fontFamily: font.medium, fontSize: 13, color: theme.muted, paddingVertical: 6 },
+  banner: { textAlign: 'center', fontFamily: font.medium, fontSize: 13, color: t.muted, paddingVertical: 6 },
   composer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
     gap: 10,
     paddingHorizontal: 12,
     paddingTop: 10,
-    backgroundColor: theme.bg,
+    backgroundColor: t.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: theme.divider,
+    borderTopColor: t.divider,
   },
   input: {
     flex: 1,
     maxHeight: 140,
     minHeight: 44,
     borderWidth: 1,
-    borderColor: theme.border,
-    backgroundColor: theme.surface,
+    borderColor: t.border,
+    backgroundColor: t.fieldBg,
     borderRadius: radius.button,
     paddingHorizontal: 16,
     paddingTop: 11,
     paddingBottom: 11,
     fontSize: 16,
-    color: theme.text,
+    color: t.text,
   },
-  send: { width: 44, height: 44, borderRadius: 22, backgroundColor: theme.accent, alignItems: 'center', justifyContent: 'center' },
-  sendArrow: { fontFamily: font.heavy, fontSize: 20, color: theme.primaryText, marginTop: -2 },
-});
+  send: { width: 44, height: 44, borderRadius: 22, backgroundColor: t.accent, alignItems: 'center', justifyContent: 'center' },
+  sendArrow: { fontFamily: font.heavy, fontSize: 20, color: t.scheme === 'light' ? '#FFFFFF' : t.bg, marginTop: -2 },
+  }),
+);

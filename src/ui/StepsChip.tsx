@@ -3,12 +3,14 @@ import { ActivityIndicator, LayoutAnimation, Pressable, StyleSheet, Text, View }
 
 import type { StepsRow } from '../core/rows';
 import { useReduceMotion } from './motion';
-import { font, mono, theme } from './theme';
+import { themed, useTheme, font, mono } from './theme';
 
 const STATUS_WORD = { running: 'running', done: 'done', failed: 'failed' } as const;
 
 /** One chip per turn for the agent's tool calls; tap to see each call and its output. */
 export function StepsChip({ row }: { row: StepsRow }) {
+  const styles = useStyles();
+  const t = useTheme();
   const [open, setOpen] = useState(false);
   const reduceMotion = useReduceMotion();
   const toggle = () => {
@@ -40,12 +42,12 @@ export function StepsChip({ row }: { row: StepsRow }) {
                 <Text style={styles.stepTool}>{step.tool}</Text>
               </View>
               {step.args ? (
-                <Text selectable style={[styles.code, mono, { color: theme.text }]}>
+                <Text selectable style={[styles.code, mono, { color: t.codeText }]}>
                   $ {step.args}
                 </Text>
               ) : null}
               {step.result ? (
-                <Text selectable numberOfLines={14} style={[styles.code, mono, { color: theme.muted }]}>
+                <Text selectable numberOfLines={14} style={[styles.code, mono, { color: t.codeMuted }]}>
                   {step.result}
                 </Text>
               ) : null}
@@ -58,29 +60,35 @@ export function StepsChip({ row }: { row: StepsRow }) {
 }
 
 function StatusMark({ status }: { status: StepsRow['status'] }) {
-  if (status === 'running') return <ActivityIndicator size="small" color={theme.accent} />;
-  return <View style={[styles.dot, { backgroundColor: status === 'failed' ? theme.error : theme.success }]} />;
+  const styles = useStyles();
+  const t = useTheme();
+  if (status === 'running') return <ActivityIndicator size="small" color={t.accent} />;
+  return <View style={[styles.dot, { backgroundColor: status === 'failed' ? t.error : t.success }]} />;
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((t) =>
+  StyleSheet.create({
   wrap: { alignSelf: 'flex-start', maxWidth: '100%', marginVertical: 6, gap: 8 },
   chip: {
+    borderWidth: 1,
+    borderColor: t.chipBorder,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     minHeight: 36,
     paddingHorizontal: 12,
     borderRadius: 18,
-    backgroundColor: theme.raised,
+    backgroundColor: t.chipBg,
     alignSelf: 'flex-start',
     maxWidth: '100%',
   },
-  label: { flexShrink: 1, fontSize: 13, color: theme.text },
-  caret: { fontSize: 11, color: theme.muted },
+  label: { flexShrink: 1, fontSize: 13, color: t.text },
+  caret: { fontSize: 11, color: t.muted },
   dot: { width: 8, height: 8, borderRadius: 4 },
-  panel: { backgroundColor: theme.surface, borderRadius: 16, borderWidth: 1, borderColor: theme.border, padding: 12, gap: 12 },
+  panel: { backgroundColor: t.surface, borderRadius: 16, borderWidth: 1, borderColor: t.surfaceBorder, padding: 12, gap: 12 },
   step: { gap: 6 },
   stepHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  stepTool: { fontFamily: font.semibold, fontSize: 13, color: theme.muted },
-  code: { fontSize: 12.5, lineHeight: 18, backgroundColor: theme.bg, borderRadius: 8, padding: 8 },
-});
+  stepTool: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
+  code: { fontSize: 12.5, lineHeight: 18, backgroundColor: t.codeBg, borderRadius: 8, padding: 8 },
+  }),
+);

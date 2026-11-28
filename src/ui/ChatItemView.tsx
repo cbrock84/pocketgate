@@ -2,7 +2,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { Row } from '../core/rows';
 import { StepsChip } from './StepsChip';
-import { font, radius, theme } from './theme';
+import { themed, useTheme, font, radius } from './theme';
 
 interface Props {
   row: Row;
@@ -11,11 +11,13 @@ interface Props {
 }
 
 export function ChatItemView({ row, onReview }: Props) {
+  const styles = useStyles();
+  const t = useTheme();
   switch (row.kind) {
     case 'user':
       return (
         <View style={[styles.bubble, styles.user]}>
-          <Text selectable style={styles.text}>
+          <Text selectable style={[styles.text, { color: t.userText }]}>
             {row.text}
           </Text>
         </View>
@@ -25,7 +27,7 @@ export function ChatItemView({ row, onReview }: Props) {
         <View style={[styles.bubble, styles.agent]}>
           <Text selectable style={styles.text}>
             {row.text}
-            {row.streaming ? <Text style={{ color: theme.accent }}> ▍</Text> : null}
+            {row.streaming ? <Text style={{ color: t.accent }}> ▍</Text> : null}
           </Text>
         </View>
       );
@@ -65,20 +67,23 @@ export function ChatItemView({ row, onReview }: Props) {
       );
     }
     case 'notice':
-      return <Text style={[styles.notice, { color: row.tone === 'error' ? theme.error : theme.muted }]}>{row.text}</Text>;
+      return <Text style={[styles.notice, { color: row.tone === 'error' ? t.error : t.muted }]}>{row.text}</Text>;
   }
 }
 
-const styles = StyleSheet.create({
+const useStyles = themed((t) =>
+  StyleSheet.create({
   bubble: { maxWidth: '88%', marginVertical: 5, paddingHorizontal: 16, paddingVertical: 12 },
-  user: { alignSelf: 'flex-end', backgroundColor: theme.userBubble, borderRadius: radius.card, borderBottomRightRadius: 8 },
+  user: { alignSelf: 'flex-end', backgroundColor: t.userBubble, borderRadius: radius.card, borderBottomRightRadius: 8 },
   agent: {
     alignSelf: 'flex-start',
-    backgroundColor: theme.surface,
+    backgroundColor: t.surface,
+    borderWidth: 1,
+    borderColor: t.surfaceBorder,
     borderRadius: radius.card,
     borderBottomLeftRadius: 8,
   },
-  text: { fontSize: 16, lineHeight: 24, color: theme.text },
+  text: { fontSize: 16, lineHeight: 24, color: t.text },
   waiting: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -88,13 +93,14 @@ const styles = StyleSheet.create({
     paddingLeft: 16,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: theme.amberBorder,
-    backgroundColor: theme.amberBg,
+    borderColor: t.amberBorder,
+    backgroundColor: t.amberBg,
   },
-  waitingTitle: { fontFamily: font.bold, fontSize: 15, color: theme.amber },
-  waitingCommand: { fontFamily: font.mono, fontSize: 13, color: theme.text },
-  review: { minHeight: 44, paddingHorizontal: 18, borderRadius: radius.button, backgroundColor: theme.amber, justifyContent: 'center' },
-  reviewText: { fontFamily: font.bold, fontSize: 15, color: theme.amberInk },
-  record: { alignSelf: 'flex-start', marginVertical: 4, fontFamily: font.medium, fontSize: 13, color: theme.muted },
+  waitingTitle: { fontFamily: font.bold, fontSize: 15, color: t.amberText },
+  waitingCommand: { fontFamily: font.mono, fontSize: 13, color: t.text },
+  review: { minHeight: 44, paddingHorizontal: 18, borderRadius: radius.button, backgroundColor: t.reviewBg, justifyContent: 'center' },
+  reviewText: { fontFamily: font.bold, fontSize: 15, color: t.reviewText },
+  record: { alignSelf: 'flex-start', marginVertical: 4, fontFamily: font.medium, fontSize: 13, color: t.muted },
   notice: { alignSelf: 'center', fontSize: 13, marginVertical: 8, textAlign: 'center' },
-});
+  }),
+);

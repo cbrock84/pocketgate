@@ -5,15 +5,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { GateGlyph } from '../ui/GateGlyph';
-import { font, largeTitle, theme } from '../ui/theme';
+import { themed, useTheme, font, largeTitle } from '../ui/theme';
 
 export default function Welcome() {
+  const styles = useStyles();
+  const t = useTheme();
   const { state, activate } = useGatewayContext();
 
   if (state.status === 'loading') {
     return (
       <View style={styles.center}>
-        <ActivityIndicator color={theme.accent} />
+        <ActivityIndicator color={t.accent} />
       </View>
     );
   }
@@ -45,13 +47,15 @@ export default function Welcome() {
   );
 }
 
-const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.bg },
-  screen: { flex: 1, padding: 24, justifyContent: 'space-between', backgroundColor: theme.bg },
+const useStyles = themed((t) =>
+  StyleSheet.create({
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: t.bg },
+  screen: { flex: 1, padding: 24, justifyContent: 'space-between', backgroundColor: t.bg },
   body: { marginTop: 56, gap: 10 },
-  title: { ...largeTitle, color: theme.text, marginTop: 18 },
-  subtitle: { fontFamily: font.semibold, fontSize: 16, color: theme.muted },
-  p: { fontSize: 17, lineHeight: 26, color: theme.text, marginTop: 14 },
-  small: { fontSize: 13, lineHeight: 18, color: theme.muted, textAlign: 'center', marginTop: 4 },
+  title: { ...largeTitle, color: t.text, marginTop: 18 },
+  subtitle: { fontFamily: font.semibold, fontSize: 16, color: t.muted },
+  p: { fontSize: 17, lineHeight: 26, color: t.text, marginTop: 14 },
+  small: { fontSize: 13, lineHeight: 18, color: t.muted, textAlign: 'center', marginTop: 4 },
   actions: { gap: 12 },
-});
+  }),
+);

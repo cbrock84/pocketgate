@@ -6,7 +6,7 @@
     "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "dark",
+    "userInterfaceStyle": "automatic",
     "ios": {
       "bundleIdentifier": "com.chrisbrockllc.pocketgate",
       "supportsTablet": true,
@@ -34,13 +34,16 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#14112A"
+          "backgroundColor": "#F7F6FB",
+          "dark": {
+            "backgroundColor": "#14112A"
+          }
         }
       ]
     ],
     "experiments": {
       "typedRoutes": true
     },
-    "backgroundColor": "#14112A"
+    "backgroundColor": "#F7F6FB"
   }
 }

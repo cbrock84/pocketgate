@@ -7,7 +7,7 @@ import type { PendingApproval } from '../core/chatStore';
 import type { SessionSummary } from '../core/gateway';
 import { useChats, useGateway } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
-import { font, largeTitle, mono, radius, theme } from '../ui/theme';
+import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
 
 function when(seconds: number | null): string {
   if (!seconds) return '';
@@ -19,6 +19,8 @@ function openChat(id: string, title: string | null) {
 }
 
 export default function Sessions() {
+  const styles = useStyles();
+  const t = useTheme();
   const insets = useSafeAreaInsets();
   const gateway = useGateway();
   const chats = useChats();
@@ -77,7 +79,7 @@ export default function Sessions() {
       {error ? <Text style={styles.error}>{error}</Text> : null}
       {pending.length > 0 ? (
         <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: theme.amber }]}>Needs you</Text>
+          <Text style={[styles.sectionLabel, { color: t.amberText }]}>Needs you</Text>
           {pending.map((p) => (
             <NeedsYouRow key={p.itemId} pending={p} title={titleOf(p.sessionId)} />
           ))}
@@ -99,7 +101,7 @@ export default function Sessions() {
         }}
       />
       {sessions === null && !error ? (
-        <ActivityIndicator style={{ marginTop: 32 }} color={theme.accent} />
+        <ActivityIndicator style={{ marginTop: 32 }} color={t.accent} />
       ) : (
         <FlatList
           data={rest}
@@ -108,7 +110,7 @@ export default function Sessions() {
           contentContainerStyle={{ paddingBottom: 120 + insets.bottom }}
           refreshControl={
             <RefreshControl
-              tintColor={theme.muted}
+              tintColor={t.muted}
               refreshing={refreshing}
               onRefresh={async () => {
                 setRefreshing(true);
@@ -127,7 +129,7 @@ export default function Sessions() {
               accessibilityHint="Long press to delete"
               onPress={() => openChat(item.id, item.title)}
               onLongPress={() => confirmDelete(item)}
-              style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surface }]}
+              style={({ pressed }) => [styles.row, pressed && { backgroundColor: t.surface }]}
             >
               <View style={styles.rowTop}>
                 <Text numberOfLines={1} style={styles.rowTitle}>
@@ -153,15 +155,18 @@ export default function Sessions() {
 }
 
 function StatusPill({ demo }: { demo: boolean }) {
+  const styles = useStyles();
+  const t = useTheme();
   return (
     <View style={styles.pill}>
-      <View style={[styles.pillDot, { backgroundColor: demo ? theme.accent : theme.success }]} />
+      <View style={[styles.pillDot, { backgroundColor: demo ? t.accent : t.success }]} />
       <Text style={styles.pillText}>{demo ? 'Demo' : 'Connected'}</Text>
     </View>
   );
 }
 
 function NeedsYouRow({ pending, title }: { pending: PendingApproval; title: string | null }) {
+  const styles = useStyles();
   return (
     <View style={styles.needs}>
       <View style={{ flex: 1, gap: 3 }}>
@@ -184,13 +189,14 @@ function NeedsYouRow({ pending, title }: { pending: PendingApproval; title: stri
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: theme.bg },
+const useStyles = themed((t) =>
+  StyleSheet.create({
+  screen: { flex: 1, backgroundColor: t.bg },
   header: { paddingHorizontal: 20, paddingBottom: 4, gap: 14 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  largeTitle: { ...largeTitle, color: theme.text },
+  largeTitle: { ...largeTitle, color: t.text },
   headerButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end', marginRight: Platform.OS === 'web' ? 20 : 0 },
-  headerLink: { fontFamily: font.semibold, fontSize: 16, color: theme.link },
+  headerLink: { fontFamily: font.semibold, fontSize: 16, color: t.link },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -198,12 +204,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 12,
-    backgroundColor: theme.raised,
+    backgroundColor: t.raised,
   },
   pillDot: { width: 7, height: 7, borderRadius: 4 },
-  pillText: { fontFamily: font.semibold, fontSize: 13, color: theme.muted },
+  pillText: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
   section: { gap: 8 },
-  sectionLabel: { fontFamily: font.bold, fontSize: 13, color: theme.muted, textTransform: 'uppercase', letterSpacing: 1 },
+  sectionLabel: { fontFamily: font.bold, fontSize: 13, color: t.muted, textTransform: 'uppercase', letterSpacing: 1 },
   needs: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -212,21 +218,22 @@ const styles = StyleSheet.create({
     paddingLeft: 16,
     borderRadius: radius.card,
     borderWidth: 1,
-    borderColor: theme.amberBorder,
-    backgroundColor: theme.amberBg,
+    borderColor: t.amberBorder,
+    backgroundColor: t.amberBg,
   },
-  needsTitle: { fontFamily: font.bold, fontSize: 16, color: theme.text },
-  needsCommand: { fontSize: 13, color: theme.amberSoft },
-  review: { minHeight: 44, paddingHorizontal: 18, borderRadius: radius.button, backgroundColor: theme.amber, justifyContent: 'center' },
-  reviewText: { fontFamily: font.bold, fontSize: 15, color: theme.amberInk },
+  needsTitle: { fontFamily: font.bold, fontSize: 16, color: t.text },
+  needsCommand: { fontSize: 13, color: t.needsCommand },
+  review: { minHeight: 44, paddingHorizontal: 18, borderRadius: radius.button, backgroundColor: t.reviewBg, justifyContent: 'center' },
+  reviewText: { fontFamily: font.bold, fontSize: 15, color: t.reviewText },
   row: { paddingHorizontal: 20, paddingVertical: 14, gap: 4 },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  rowTitle: { flex: 1, fontFamily: font.semibold, fontSize: 16, color: theme.text },
-  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: theme.accent },
-  meta: { fontSize: 13, color: theme.muted },
-  preview: { fontSize: 14, lineHeight: 20, color: theme.muted },
-  separator: { height: StyleSheet.hairlineWidth, backgroundColor: theme.divider, marginLeft: 20 },
-  empty: { textAlign: 'center', marginTop: 48, fontSize: 15, color: theme.muted },
-  error: { fontSize: 14, lineHeight: 20, color: theme.error },
+  rowTitle: { flex: 1, fontFamily: font.semibold, fontSize: 16, color: t.text },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.accent },
+  meta: { fontSize: 13, color: t.muted },
+  preview: { fontSize: 14, lineHeight: 20, color: t.muted },
+  separator: { height: StyleSheet.hairlineWidth, backgroundColor: t.divider, marginLeft: 20 },
+  empty: { textAlign: 'center', marginTop: 48, fontSize: 15, color: t.muted },
+  error: { fontSize: 14, lineHeight: 20, color: t.error },
   footer: { position: 'absolute', left: 20, right: 20, bottom: 0 },
-});
+  }),
+);

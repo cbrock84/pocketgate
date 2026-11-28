@@ -18,9 +18,9 @@ Hermes may also offer `session` and `always`. Rejected for v1: a mis-tap on a ph
 
 Decided by Chris, 2026-11-28. The app refuses `http://` addresses and defaults a bare host to `https://`; setup docs point to `tailscale serve 8642`, which gives the gateway a valid certificate. No ATS or Android cleartext exceptions are configured. Rejected: (b) app-wide cleartext, which sends a bearer key for a shell-capable agent unencrypted; (c) cleartext scoped to private ranges, which still exposes the key on a shared LAN and needs a custom config plugin.
 
-## D5. Visual direction: Gate, dark only for now
+## D5. Visual direction: Gate, following the system appearance
 
-Chosen by Chris, 2026-11-28 (direction C, mockups row C of https://claude.ai/artifact/5SxBeW9aQ1qLofV7AoYEmw). Tokens live in `src/ui/theme.ts`; amber is reserved for "needs you". Only the dark palette is designed, so `userInterfaceStyle` is `dark`. Rejected: shipping a provisional light palette derived by hand, which would put an undesigned look in front of App Review; light mode returns once it is designed.
+Chosen by Chris, 2026-11-28 (direction C, mockups at https://claude.ai/artifact/5SxBeW9aQ1qLofV7AoYEmw). Tokens for both palettes live in `src/ui/theme.ts`, and the app follows the system appearance. Amber is reserved for "needs you"; on white it is darkened to #8A5200 for text. Command and tool-output blocks stay dark ink in both modes. Light mode was first deferred (dark only), then finished when Chris chose "Finish light mode now". Rejected: a hand-derived provisional light palette, which would have put an undesigned look in front of App Review.
 
 ## D6. Streams outlive the chat screen
 

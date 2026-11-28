@@ -4,9 +4,11 @@ import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
-import { font, radius, theme } from '../ui/theme';
+import { themed, useTheme, font, radius } from '../ui/theme';
 
 export default function Settings() {
+  const styles = useStyles();
+  const t = useTheme();
   const { state, signOut } = useGatewayContext();
   const profile = state.status === 'ready' ? state.profile : null;
 
@@ -30,16 +32,18 @@ export default function Settings() {
         Research. It talks only to the gateway above and collects no data.
       </Text>
       <Pressable accessibilityRole="link" onPress={() => Linking.openURL('https://github.com/cbrock84/pocketgate')}>
-        <Text style={[styles.small, { color: theme.link }]}>Source code on GitHub</Text>
+        <Text style={[styles.small, { color: t.link }]}>Source code on GitHub</Text>
       </Pressable>
     </View>
   );
 }
 
-const styles = StyleSheet.create({
-  screen: { flex: 1, padding: 20, gap: 16, backgroundColor: theme.bg },
-  card: { backgroundColor: theme.surface, borderRadius: radius.card, padding: 18, gap: 6 },
-  label: { fontFamily: font.bold, fontSize: 13, color: theme.muted, textTransform: 'uppercase', letterSpacing: 1 },
-  value: { fontFamily: font.semibold, fontSize: 16, color: theme.text },
-  small: { fontSize: 13, lineHeight: 19, color: theme.muted },
-});
+const useStyles = themed((t) =>
+  StyleSheet.create({
+  screen: { flex: 1, padding: 20, gap: 16, backgroundColor: t.bg },
+  card: { backgroundColor: t.surface, borderRadius: radius.card, padding: 18, gap: 6 },
+  label: { fontFamily: font.bold, fontSize: 13, color: t.muted, textTransform: 'uppercase', letterSpacing: 1 },
+  value: { fontFamily: font.semibold, fontSize: 16, color: t.text },
+  small: { fontSize: 13, lineHeight: 19, color: t.muted },
+  }),
+);
