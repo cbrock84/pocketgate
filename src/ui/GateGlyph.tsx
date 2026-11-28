@@ -1,25 +1,16 @@
-import { StyleSheet, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
+import { View } from 'react-native';
 
 import { theme } from './theme';
 
-/** Two posts and a crossbar on an amber tile: the "gate" an approval holds shut. */
+/** The gate: an outer amber arch over an inner violet one (Gate spec mockup). */
 export function GateGlyph({ size = 44 }: { size?: number }) {
-  const post = size * 0.11;
-  const inset = size * 0.24;
   return (
-    <View
-      accessible={false}
-      style={[styles.tile, { width: size, height: size, borderRadius: size * 0.3, backgroundColor: theme.amber }]}
-    >
-      <View style={[styles.post, { left: inset, width: post, top: size * 0.22, bottom: size * 0.22, borderRadius: post }]} />
-      <View style={[styles.post, { right: inset, width: post, top: size * 0.22, bottom: size * 0.22, borderRadius: post }]} />
-      <View style={[styles.post, { left: inset, right: inset, height: post, top: size * 0.36, borderRadius: post }]} />
-      <View style={[styles.post, { left: inset, right: inset, height: post, top: size * 0.56, borderRadius: post }]} />
+    <View accessible={false} style={{ width: size, height: size }}>
+      <Svg width={size} height={size} viewBox="0 0 64 64" fill="none">
+        <Path d="M12 56V28a20 20 0 0 1 40 0v28" stroke={theme.amber} strokeWidth={5} strokeLinecap="round" />
+        <Path d="M24 56V31a8 8 0 0 1 16 0v25" stroke="#6E62B8" strokeWidth={5} strokeLinecap="round" />
+      </Svg>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  tile: { position: 'relative' },
-  post: { position: 'absolute', backgroundColor: theme.amberInk },
-});

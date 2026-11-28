@@ -64,12 +64,9 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
         <ScrollView bounces={false} contentContainerStyle={styles.content}>
           <View style={styles.head}>
             <GateGlyph />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.kicker}>Needs you</Text>
-              <Text accessibilityRole="header" style={styles.title}>
-                Your agent wants to run a command
-              </Text>
-            </View>
+            <Text accessibilityRole="header" style={[styles.title, { flex: 1 }]}>
+              Your agent wants to run a command
+            </Text>
           </View>
 
           {shown.command ? (
@@ -124,7 +121,6 @@ const styles = StyleSheet.create({
   grabber: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: theme.border, marginTop: 10 },
   content: { padding: 22, gap: 18 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 14 },
-  kicker: { fontFamily: font.bold, fontSize: 13, color: theme.amber, textTransform: 'uppercase', letterSpacing: 1 },
   title: { fontFamily: font.heavy, fontSize: 22, lineHeight: 27, color: theme.text, letterSpacing: -0.4 },
   command: { backgroundColor: theme.bg, borderRadius: radius.input, borderWidth: 1, borderColor: theme.border, padding: 14 },
   commandText: { fontSize: 15, lineHeight: 22, color: theme.text },

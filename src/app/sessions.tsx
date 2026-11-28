@@ -1,6 +1,6 @@
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { PendingApproval } from '../core/chatStore';
@@ -92,7 +92,7 @@ export default function Sessions() {
       <Stack.Screen
         options={{
           headerRight: () => (
-            <Pressable accessibilityRole="button" onPress={() => router.push('/settings')} hitSlop={12}>
+            <Pressable accessibilityRole="button" onPress={() => router.push('/settings')} style={styles.headerButton}>
               <Text style={styles.headerLink}>Settings</Text>
             </Pressable>
           ),
@@ -189,6 +189,7 @@ const styles = StyleSheet.create({
   header: { paddingHorizontal: 20, paddingBottom: 4, gap: 14 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   largeTitle: { ...largeTitle, color: theme.text },
+  headerButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end', marginRight: Platform.OS === 'web' ? 20 : 0 },
   headerLink: { fontFamily: font.semibold, fontSize: 16, color: theme.link },
   pill: {
     flexDirection: 'row',
