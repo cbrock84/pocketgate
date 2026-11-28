@@ -117,4 +117,16 @@ describe('HermesClient', () => {
     await client.resolveApproval({ runId: 'r1', requestId: 'q1', choices: ['once', 'deny'] }, 'deny');
     expect(JSON.parse(calls[1]?.init.body ?? '')).toEqual({ choice: 'deny', request_id: 'q1' });
   });
+
+  it('refuses a canonical approval whose named prompt is no longer pending', async () => {
+    const { calls, client } = fake(({ init }) =>
+      init.method === 'GET'
+        ? jsonRes(200, { execution_generation: 4, pending_controls: [{ kind: 'approval', prompt_id: 'new-command' }] })
+        : jsonRes(200, {}),
+    );
+    await expect(
+      client.resolveApproval({ runId: 'r1', requestId: 'old-command', choices: ['once', 'deny'] }, 'once'),
+    ).rejects.toThrow(/no longer pending/);
+    expect(calls).toHaveLength(1);
+  });
 });

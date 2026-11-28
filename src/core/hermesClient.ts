@@ -310,9 +310,12 @@ export class HermesClient implements Gateway {
     const pending = Array.isArray(status.pending_controls) ? status.pending_controls.map(asObject) : null;
     const generation = num(status.execution_generation);
     if (pending && generation !== null) {
+      // An event that named its prompt must match exactly: falling back to another
+      // pending approval would apply this choice to a command the person never saw.
       const prompt =
-        pending.find((p) => p.kind === 'approval' && approval.requestId !== undefined && p.prompt_id === approval.requestId) ??
-        pending.find((p) => p.kind === 'approval');
+        approval.requestId !== undefined
+          ? pending.find((p) => p.kind === 'approval' && p.prompt_id === approval.requestId)
+          : pending.find((p) => p.kind === 'approval');
       const promptId = prompt ? str(prompt.prompt_id) : null;
       if (!promptId) throw new HermesError('This approval is no longer pending.');
       await this.request('POST', `${path}/approval`, { request_id: promptId, execution_generation: generation, choice });

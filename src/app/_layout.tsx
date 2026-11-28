@@ -12,7 +12,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 
-import { GatewayProvider } from '../platform/GatewayProvider';
+import { GatewayProvider, useGatewayContext } from '../platform/GatewayProvider';
 import { font, theme } from '../ui/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -27,17 +27,30 @@ export default function RootLayout() {
     JetBrainsMono_400Regular,
     JetBrainsMono_600SemiBold,
   });
-  const ready = loaded || failed !== null;
-
-  useEffect(() => {
-    if (ready) void SplashScreen.hideAsync().catch(() => undefined);
-  }, [ready]);
-
   // Fonts are bundled, so this is a frame or two; a failure falls back to system fonts.
-  if (!ready) return null;
+  if (!loaded && failed === null) return null;
 
   return (
     <GatewayProvider>
+      <RootStack />
+    </GatewayProvider>
+  );
+}
+
+function RootStack() {
+  const { state } = useGatewayContext();
+  const loading = state.status === 'loading';
+
+  // Keep the splash up until the saved profile is read, so a cold-start deep
+  // link never renders a gateway screen before there is a gateway.
+  useEffect(() => {
+    if (!loading) void SplashScreen.hideAsync().catch(() => undefined);
+  }, [loading]);
+
+  if (loading) return null;
+
+  return (
+    <>
       <StatusBar style="light" />
       <Stack
         screenOptions={{
@@ -51,10 +64,13 @@ export default function RootLayout() {
       >
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="connect" options={{ title: '' }} />
-        <Stack.Screen name="sessions" options={{ title: '', headerBackVisible: false }} />
-        <Stack.Screen name="chat/[id]" options={{ title: 'Chat' }} />
-        <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+        {/* Signed out, these redirect to the welcome screen instead of throwing. */}
+        <Stack.Protected guard={state.status === 'ready'}>
+          <Stack.Screen name="sessions" options={{ title: '', headerBackVisible: false }} />
+          <Stack.Screen name="chat/[id]" options={{ title: 'Chat' }} />
+          <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+        </Stack.Protected>
       </Stack>
-    </GatewayProvider>
+    </>
   );
 }

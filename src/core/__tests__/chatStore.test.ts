@@ -71,4 +71,19 @@ describe('ChatStore', () => {
     expect(calls).toBeGreaterThan(0);
     expect(store.getVersion()).toBeGreaterThan(v);
   });
+
+  it('releases a stream that fails without a done event', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const session = await demo.createSession();
+    const failing: typeof demo = Object.assign(Object.create(demo), {
+      sendMessage: (_id: string, _text: string, onEvent: (e: { type: 'error'; message: string }) => void) => {
+        const done = Promise.resolve().then(() => onEvent({ type: 'error', message: 'HTTP 429' }));
+        return { done, abort: () => undefined };
+      },
+    });
+    const store = new ChatStore(failing);
+    store.send(session.id, 'x');
+    await until(() => !store.isLive(session.id));
+    expect(store.get(session.id).busy).toBe(false);
+  });
 });

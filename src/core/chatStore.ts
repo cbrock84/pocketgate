@@ -85,11 +85,16 @@ export class ChatStore {
     const trimmed = text.trim();
     if (trimmed === '' || this.get(sessionId).busy || this.disposed) return false;
     this.dispatch(sessionId, { type: 'local.send', text: trimmed });
-    const handle = this.gateway.sendMessage(sessionId, trimmed, (event) => {
-      this.dispatch(sessionId, event);
-      if (event.type === 'done') this.streams.delete(sessionId);
-    });
+    const handle = this.gateway.sendMessage(sessionId, trimmed, (event) => this.dispatch(sessionId, event));
     this.streams.set(sessionId, handle);
+    // A stream can fail without a "done" event (an HTTP refusal, a dropped read),
+    // so ownership ends when its promise settles. A newer stream is left alone.
+    const release = () => {
+      if (this.streams.get(sessionId) !== handle) return;
+      this.streams.delete(sessionId);
+      if (!this.disposed) this.emit();
+    };
+    handle.done.then(release, release);
     return true;
   }
 

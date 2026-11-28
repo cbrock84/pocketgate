@@ -29,6 +29,14 @@ export function HoldButton({ label, holdingLabel = 'Keep holding…', disabled, 
 
   useEffect(() => () => fill.stopAnimation(), [fill]);
 
+  // Re-arm when the button is enabled again, for example after a failed approval.
+  useEffect(() => {
+    if (disabled) return;
+    fired.current = false;
+    holding.current = false;
+    fill.setValue(0);
+  }, [disabled, fill]);
+
   const confirm = () => {
     if (fired.current) return;
     fired.current = true;
