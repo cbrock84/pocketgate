@@ -15,7 +15,8 @@
     "test": "vitest run",
     "check:boundaries": "node tools/check-core-boundaries.mjs",
     "check": "pnpm typecheck && pnpm check:boundaries && pnpm test",
-    "bundle:check": "expo export --platform android --output-dir artifacts/bundle-check"
+    "bundle:check": "expo export --platform android --output-dir artifacts/bundle-check",
+    "smoke": "tsx scripts/smoke.ts"
   },
   "dependencies": {
     "expo": "~58.1.0",
@@ -31,6 +32,7 @@
   },
   "devDependencies": {
     "@types/react": "~19.3.0",
+    "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "vitest": "^4"
   }
