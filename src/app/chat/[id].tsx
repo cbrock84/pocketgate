@@ -1,128 +1,136 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { ApprovalChoice } from '../../core/events';
-import type { StreamHandle } from '../../core/gateway';
-import { chatReducer, historyToItems, initialChatState } from '../../core/transcript';
-import { useGateway } from '../../platform/GatewayProvider';
+import { toRows } from '../../core/rows';
+import { useChats, useGateway, useGatewayLabel } from '../../platform/GatewayProvider';
+import { ApprovalSheet } from '../../ui/ApprovalSheet';
+import { Button } from '../../ui/Button';
 import { ChatItemView } from '../../ui/ChatItemView';
-import { useTheme } from '../../ui/theme';
+import { font, radius, theme } from '../../ui/theme';
 
 export default function Chat() {
-  const t = useTheme();
   const insets = useSafeAreaInsets();
   const gateway = useGateway();
+  const chats = useChats();
+  const where = useGatewayLabel();
   const { id, title } = useLocalSearchParams<{ id: string; title?: string }>();
-  const [state, dispatch] = useReducer(chatReducer, initialChatState);
   const [draft, setDraft] = useState('');
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const stream = useRef<StreamHandle | null>(null);
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const list = useRef<FlatList>(null);
 
+  // The store keeps the stream when this screen closes, so a waiting run
+  // shows under "Needs you" on the Chats list instead of being interrupted.
   useEffect(() => {
-    let live = true;
-    gateway.getMessages(id).then(
-      (messages) => live && dispatch({ type: 'local.history', items: historyToItems(messages) }),
-      (e: Error) => live && setLoadError(e.message),
-    );
-    return () => {
-      live = false;
-      // Hermes interrupts a run whose stream disconnects, so leaving the chat stops it.
-      stream.current?.abort();
-    };
-  }, [gateway, id]);
+    void chats.load(id);
+  }, [chats, id]);
 
-  const send = useCallback(() => {
-    const text = draft.trim();
-    if (text === '' || state.busy) return;
-    setDraft('');
-    dispatch({ type: 'local.send', text });
-    stream.current = gateway.sendMessage(id, text, dispatch);
-  }, [draft, state.busy, gateway, id]);
+  const state = chats.get(id);
+  const loadError = chats.loadError(id);
+  const rows = useMemo(() => toRows(state.items), [state.items]);
 
-  const stop = useCallback(() => {
-    if (state.runId) {
-      gateway.stopRun(state.runId).catch(() => stream.current?.abort());
-    } else {
-      stream.current?.abort();
-    }
-  }, [gateway, state.runId]);
-
-  const approve = useCallback(
-    async (itemId: string, choice: ApprovalChoice) => {
-      const item = state.items.find((i) => i.id === itemId);
-      if (!item || item.kind !== 'approval') return;
-      dispatch({ type: 'local.approvalSending', itemId });
-      try {
-        await gateway.resolveApproval(item.approval, choice);
-        dispatch({ type: 'local.approvalResolved', itemId, choice });
-      } catch (e) {
-        dispatch({ type: 'local.approvalFailed', itemId, message: (e as Error).message });
-      }
-    },
-    [gateway, state.items],
+  const pending = state.items.find(
+    (i) => i.kind === 'approval' && (i.status === 'pending' || i.status === 'sending'),
   );
+  const pendingApproval = pending?.kind === 'approval' ? pending : null;
+  const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) ? pendingApproval : null;
+
+  const send = () => {
+    if (chats.send(id, draft)) setDraft('');
+  };
 
   return (
     <KeyboardAvoidingView
-      style={{ flex: 1 }}
+      style={styles.screen}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
     >
       <Stack.Screen options={{ title: title || 'Chat' }} />
-      {gateway.kind === 'demo' ? (
-        <Text style={[styles.banner, { color: t.muted, borderColor: t.border }]}>Demo mode: replies are scripted.</Text>
-      ) : null}
+      {gateway.kind === 'demo' ? <Text style={styles.banner}>Demo mode · replies are scripted</Text> : null}
       <FlatList
         ref={list}
-        data={state.items}
-        keyExtractor={(i) => i.id}
+        data={rows}
+        keyExtractor={(r) => r.id}
         contentContainerStyle={styles.list}
+        keyboardDismissMode="interactive"
         onContentSizeChange={() => list.current?.scrollToEnd({ animated: true })}
-        ListHeaderComponent={loadError ? <Text style={[styles.banner, { color: t.error }]}>{loadError}</Text> : undefined}
-        renderItem={({ item }) => <ChatItemView item={item} onApprove={approve} />}
+        ListHeaderComponent={loadError ? <Text style={[styles.banner, { color: theme.error }]}>{loadError}</Text> : undefined}
+        renderItem={({ item }) => (
+          <ChatItemView
+            row={item}
+            onReview={(itemId) =>
+              setDismissed((d) => {
+                const next = new Set(d);
+                next.delete(itemId);
+                return next;
+              })
+            }
+          />
+        )}
       />
-      <View
-        style={[
-          styles.composer,
-          { borderColor: t.border, backgroundColor: t.surface, paddingBottom: Math.max(insets.bottom, 8) },
-        ]}
-      >
+      <View style={[styles.composer, { paddingBottom: Math.max(insets.bottom, 10) }]}>
         <TextInput
           value={draft}
           onChangeText={setDraft}
-          placeholder="Message Hermes"
-          placeholderTextColor={t.muted}
+          placeholder="Message your agent"
+          placeholderTextColor={theme.muted}
           multiline
-          style={[styles.input, { color: t.text, borderColor: t.border, backgroundColor: t.bg }]}
+          style={styles.input}
         />
         {state.busy ? (
-          <Pressable accessibilityRole="button" accessibilityLabel="Stop" onPress={stop} style={[styles.send, { backgroundColor: t.error }]}>
-            <Text style={styles.sendText}>Stop</Text>
-          </Pressable>
+          <Button label="Stop" compact onPress={() => void chats.stop(id)} accessibilityLabel="Stop the run" />
         ) : (
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Send"
             disabled={draft.trim() === ''}
             onPress={send}
-            style={[styles.send, { backgroundColor: t.accent, opacity: draft.trim() === '' ? 0.5 : 1 }]}
+            style={({ pressed }) => [styles.send, { opacity: draft.trim() === '' ? 0.4 : pressed ? 0.8 : 1 }]}
           >
-            <Text style={[styles.sendText, { color: t.accentText }]}>Send</Text>
+            <Text style={styles.sendArrow}>↑</Text>
           </Pressable>
         )}
       </View>
+      <ApprovalSheet
+        approval={sheetItem?.approval ?? null}
+        sending={sheetItem?.status === 'sending'}
+        where={where}
+        onChoose={(choice) => sheetItem && void chats.resolve(id, sheetItem.id, choice)}
+        onDismiss={() => sheetItem && setDismissed((d) => new Set(d).add(sheetItem.id))}
+      />
     </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  list: { padding: 12, paddingBottom: 24 },
-  banner: { textAlign: 'center', fontSize: 13, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth },
-  composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, padding: 8, borderTopWidth: StyleSheet.hairlineWidth },
-  input: { flex: 1, maxHeight: 140, minHeight: 44, borderWidth: 1, borderRadius: 20, paddingHorizontal: 14, paddingTop: 11, paddingBottom: 11, fontSize: 16 },
-  send: { minHeight: 44, borderRadius: 22, paddingHorizontal: 18, justifyContent: 'center' },
-  sendText: { color: '#FFFFFF', fontSize: 16, fontWeight: '700' },
+  screen: { flex: 1, backgroundColor: theme.bg },
+  list: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24 },
+  banner: { textAlign: 'center', fontFamily: font.medium, fontSize: 13, color: theme.muted, paddingVertical: 6 },
+  composer: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+    backgroundColor: theme.bg,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: theme.divider,
+  },
+  input: {
+    flex: 1,
+    maxHeight: 140,
+    minHeight: 44,
+    borderWidth: 1,
+    borderColor: theme.border,
+    backgroundColor: theme.surface,
+    borderRadius: radius.button,
+    paddingHorizontal: 16,
+    paddingTop: 11,
+    paddingBottom: 11,
+    fontSize: 16,
+    color: theme.text,
+  },
+  send: { width: 44, height: 44, borderRadius: 22, backgroundColor: theme.accent, alignItems: 'center', justifyContent: 'center' },
+  sendArrow: { fontFamily: font.heavy, fontSize: 20, color: theme.primaryText, marginTop: -2 },
 });

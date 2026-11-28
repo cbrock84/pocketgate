@@ -1,20 +1,27 @@
 import { router, Stack, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Alert, FlatList, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import type { PendingApproval } from '../core/chatStore';
 import type { SessionSummary } from '../core/gateway';
-import { useGateway } from '../platform/GatewayProvider';
-import { useTheme } from '../ui/theme';
+import { useChats, useGateway } from '../platform/GatewayProvider';
+import { Button } from '../ui/Button';
+import { font, largeTitle, mono, radius, theme } from '../ui/theme';
 
 function when(seconds: number | null): string {
   if (!seconds) return '';
-  const d = new Date(seconds * 1000);
-  return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return new Date(seconds * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function openChat(id: string, title: string | null) {
+  router.push({ pathname: '/chat/[id]', params: { id, title: title ?? '' } });
 }
 
 export default function Sessions() {
-  const t = useTheme();
+  const insets = useSafeAreaInsets();
   const gateway = useGateway();
+  const chats = useChats();
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -37,14 +44,14 @@ export default function Sessions() {
   async function newChat() {
     try {
       const s = await gateway.createSession();
-      router.push({ pathname: '/chat/[id]', params: { id: s.id, title: 'New chat' } });
+      openChat(s.id, 'New chat');
     } catch (e) {
       setError((e as Error).message);
     }
   }
 
   function confirmDelete(s: SessionSummary) {
-    Alert.alert('Delete chat?', 'This deletes it on your Hermes server too.', [
+    Alert.alert('Delete chat?', 'This deletes it on your server too.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -54,27 +61,54 @@ export default function Sessions() {
     ]);
   }
 
+  const pending = chats.pendingApprovals();
+  const waiting = new Set(pending.map((p) => p.sessionId));
+  const titleOf = (id: string) => sessions?.find((s) => s.id === id)?.title ?? null;
+  const rest = (sessions ?? []).filter((s) => !waiting.has(s.id));
+
+  const header = (
+    <View style={styles.header}>
+      <View style={styles.titleRow}>
+        <Text accessibilityRole="header" style={styles.largeTitle}>
+          Chats
+        </Text>
+        <StatusPill demo={gateway.kind === 'demo'} />
+      </View>
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {pending.length > 0 ? (
+        <View style={styles.section}>
+          <Text style={[styles.sectionLabel, { color: theme.amber }]}>Needs you</Text>
+          {pending.map((p) => (
+            <NeedsYouRow key={p.itemId} pending={p} title={titleOf(p.sessionId)} />
+          ))}
+        </View>
+      ) : null}
+      {rest.length > 0 && pending.length > 0 ? <Text style={styles.sectionLabel}>Recent</Text> : null}
+    </View>
+  );
+
   return (
-    <View style={{ flex: 1 }}>
+    <View style={styles.screen}>
       <Stack.Screen
         options={{
-          title: gateway.kind === 'demo' ? 'Chats (demo)' : 'Chats',
           headerRight: () => (
             <Pressable accessibilityRole="button" onPress={() => router.push('/settings')} hitSlop={12}>
-              <Text style={{ color: t.accent, fontSize: 16 }}>Settings</Text>
+              <Text style={styles.headerLink}>Settings</Text>
             </Pressable>
           ),
         }}
       />
-      {error ? <Text style={[styles.error, { color: t.error }]}>{error}</Text> : null}
       {sessions === null && !error ? (
-        <ActivityIndicator style={{ marginTop: 32 }} color={t.muted} />
+        <ActivityIndicator style={{ marginTop: 32 }} color={theme.accent} />
       ) : (
         <FlatList
-          data={sessions ?? []}
+          data={rest}
           keyExtractor={(s) => s.id}
+          ListHeaderComponent={header}
+          contentContainerStyle={{ paddingBottom: 120 + insets.bottom }}
           refreshControl={
             <RefreshControl
+              tintColor={theme.muted}
               refreshing={refreshing}
               onRefresh={async () => {
                 setRefreshing(true);
@@ -83,22 +117,27 @@ export default function Sessions() {
               }}
             />
           }
-          ListEmptyComponent={<Text style={[styles.empty, { color: t.muted }]}>No chats yet.</Text>}
+          ListEmptyComponent={
+            pending.length === 0 ? <Text style={styles.empty}>No chats yet. Start one below.</Text> : undefined
+          }
+          ItemSeparatorComponent={() => <View style={styles.separator} />}
           renderItem={({ item }) => (
             <Pressable
               accessibilityRole="button"
-              onPress={() => router.push({ pathname: '/chat/[id]', params: { id: item.id, title: item.title ?? '' } })}
+              accessibilityHint="Long press to delete"
+              onPress={() => openChat(item.id, item.title)}
               onLongPress={() => confirmDelete(item)}
-              style={({ pressed }) => [styles.row, { borderColor: t.border, backgroundColor: pressed ? t.code : t.bg }]}
+              style={({ pressed }) => [styles.row, pressed && { backgroundColor: theme.surface }]}
             >
               <View style={styles.rowTop}>
-                <Text numberOfLines={1} style={[styles.title, { color: t.text }]}>
+                <Text numberOfLines={1} style={styles.rowTitle}>
                   {item.title || 'Untitled chat'}
                 </Text>
-                <Text style={[styles.meta, { color: t.muted }]}>{when(item.lastActive)}</Text>
+                {chats.isLive(item.id) ? <View style={styles.liveDot} accessibilityLabel="Running" /> : null}
+                <Text style={styles.meta}>{when(item.lastActive)}</Text>
               </View>
               {item.preview ? (
-                <Text numberOfLines={2} style={[styles.preview, { color: t.muted }]}>
+                <Text numberOfLines={2} style={styles.preview}>
                   {item.preview}
                 </Text>
               ) : null}
@@ -106,21 +145,87 @@ export default function Sessions() {
           )}
         />
       )}
-      <Pressable accessibilityRole="button" onPress={newChat} style={[styles.fab, { backgroundColor: t.accent }]}>
-        <Text style={[styles.fabText, { color: t.accentText }]}>New chat</Text>
+      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+        <Button label="New chat" onPress={newChat} />
+      </View>
+    </View>
+  );
+}
+
+function StatusPill({ demo }: { demo: boolean }) {
+  return (
+    <View style={styles.pill}>
+      <View style={[styles.pillDot, { backgroundColor: demo ? theme.accent : theme.success }]} />
+      <Text style={styles.pillText}>{demo ? 'Demo' : 'Connected'}</Text>
+    </View>
+  );
+}
+
+function NeedsYouRow({ pending, title }: { pending: PendingApproval; title: string | null }) {
+  return (
+    <View style={styles.needs}>
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text numberOfLines={1} style={styles.needsTitle}>
+          {title || 'Chat'}
+        </Text>
+        <Text numberOfLines={1} style={[styles.needsCommand, mono]}>
+          {pending.approval.command ?? 'Wants to run a command'}
+        </Text>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Review the command in ${title || 'this chat'}`}
+        onPress={() => openChat(pending.sessionId, title)}
+        style={({ pressed }) => [styles.review, pressed && { opacity: 0.85 }]}
+      >
+        <Text style={styles.reviewText}>Review</Text>
       </Pressable>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  row: { paddingHorizontal: 20, paddingVertical: 14, borderBottomWidth: StyleSheet.hairlineWidth, gap: 4 },
-  rowTop: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
-  title: { fontSize: 16, fontWeight: '600', flex: 1 },
-  meta: { fontSize: 13 },
-  preview: { fontSize: 14, lineHeight: 19 },
-  empty: { textAlign: 'center', marginTop: 48, fontSize: 15 },
-  error: { padding: 16, fontSize: 14 },
-  fab: { position: 'absolute', right: 20, bottom: 36, borderRadius: 28, paddingHorizontal: 22, paddingVertical: 15 },
-  fabText: { fontSize: 16, fontWeight: '700' },
+  screen: { flex: 1, backgroundColor: theme.bg },
+  header: { paddingHorizontal: 20, paddingBottom: 4, gap: 14 },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  largeTitle: { ...largeTitle, color: theme.text },
+  headerLink: { fontFamily: font.semibold, fontSize: 16, color: theme.link },
+  pill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 12,
+    backgroundColor: theme.raised,
+  },
+  pillDot: { width: 7, height: 7, borderRadius: 4 },
+  pillText: { fontFamily: font.semibold, fontSize: 13, color: theme.muted },
+  section: { gap: 8 },
+  sectionLabel: { fontFamily: font.bold, fontSize: 13, color: theme.muted, textTransform: 'uppercase', letterSpacing: 1 },
+  needs: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 14,
+    paddingLeft: 16,
+    borderRadius: radius.card,
+    borderWidth: 1,
+    borderColor: theme.amberBorder,
+    backgroundColor: theme.amberBg,
+  },
+  needsTitle: { fontFamily: font.bold, fontSize: 16, color: theme.text },
+  needsCommand: { fontSize: 13, color: theme.amberSoft },
+  review: { minHeight: 44, paddingHorizontal: 18, borderRadius: radius.button, backgroundColor: theme.amber, justifyContent: 'center' },
+  reviewText: { fontFamily: font.bold, fontSize: 15, color: theme.amberInk },
+  row: { paddingHorizontal: 20, paddingVertical: 14, gap: 4 },
+  rowTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  rowTitle: { flex: 1, fontFamily: font.semibold, fontSize: 16, color: theme.text },
+  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: theme.accent },
+  meta: { fontSize: 13, color: theme.muted },
+  preview: { fontSize: 14, lineHeight: 20, color: theme.muted },
+  separator: { height: StyleSheet.hairlineWidth, backgroundColor: theme.divider, marginLeft: 20 },
+  empty: { textAlign: 'center', marginTop: 48, fontSize: 15, color: theme.muted },
+  error: { fontSize: 14, lineHeight: 20, color: theme.error },
+  footer: { position: 'absolute', left: 20, right: 20, bottom: 0 },
 });

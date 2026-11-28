@@ -1,132 +1,100 @@
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { ApprovalChoice } from '../core/events';
-import type { ChatItem } from '../core/transcript';
-import { mono, useTheme } from './theme';
-
-const CHOICE_LABEL: Record<ApprovalChoice, string> = {
-  once: 'Allow once',
-  session: 'Allow for this chat',
-  always: 'Always allow',
-  deny: 'Deny',
-};
-
-// v1 offers only the two choices that cannot widen future permissions.
-const SHOWN_CHOICES: readonly ApprovalChoice[] = ['once', 'deny'];
+import type { Row } from '../core/rows';
+import { StepsChip } from './StepsChip';
+import { font, radius, theme } from './theme';
 
 interface Props {
-  item: ChatItem;
-  onApprove(itemId: string, choice: ApprovalChoice): void;
+  row: Row;
+  /** Reopen the approval sheet for this item. */
+  onReview(itemId: string): void;
 }
 
-export function ChatItemView({ item, onApprove }: Props) {
-  const t = useTheme();
-  switch (item.kind) {
+export function ChatItemView({ row, onReview }: Props) {
+  switch (row.kind) {
     case 'user':
       return (
-        <View style={[styles.bubble, styles.user, { backgroundColor: t.userBubble }]}>
-          <Text selectable style={[styles.text, { color: t.userText }]}>
-            {item.text}
+        <View style={[styles.bubble, styles.user]}>
+          <Text selectable style={styles.text}>
+            {row.text}
           </Text>
         </View>
       );
     case 'assistant':
       return (
-        <View style={[styles.bubble, styles.assistant, { backgroundColor: t.surface, borderColor: t.border }]}>
-          <Text selectable style={[styles.text, { color: t.text }]}>
-            {item.text}
-            {item.streaming ? ' ▍' : ''}
+        <View style={[styles.bubble, styles.agent]}>
+          <Text selectable style={styles.text}>
+            {row.text}
+            {row.streaming ? <Text style={{ color: theme.accent }}> ▍</Text> : null}
           </Text>
         </View>
       );
-    case 'tool': {
-      const label = item.status === 'running' ? 'Running' : item.status === 'failed' ? 'Failed' : 'Done';
-      return (
-        <View
-          accessibilityLabel={`Tool ${item.tool}, ${label}`}
-          style={[styles.card, { backgroundColor: t.code, borderColor: t.border }]}
-        >
-          <View style={styles.row}>
-            {item.status === 'running' ? <ActivityIndicator size="small" color={t.muted} /> : null}
-            <Text style={[styles.toolName, { color: item.status === 'failed' ? t.error : t.muted }]}>
-              {item.tool} · {label}
-            </Text>
-          </View>
-          {item.args ? (
-            <Text selectable numberOfLines={4} style={[styles.code, mono, { color: t.text }]}>
-              {item.args}
-            </Text>
-          ) : null}
-          {item.result ? (
-            <Text selectable numberOfLines={8} style={[styles.code, mono, { color: t.muted }]}>
-              {item.result}
-            </Text>
-          ) : null}
-        </View>
-      );
-    }
+    case 'steps':
+      return <StepsChip row={row} />;
     case 'approval': {
-      const { approval, status } = item;
-      const choices = SHOWN_CHOICES.filter((c) => approval.choices.includes(c));
-      return (
-        <View
-          accessibilityRole="alert"
-          style={[styles.card, { backgroundColor: t.warnBg, borderColor: t.warnBorder }]}
-        >
-          <Text style={[styles.approvalTitle, { color: t.text }]}>Hermes wants to run a command</Text>
-          {approval.description ? <Text style={[styles.text, { color: t.text }]}>{approval.description}</Text> : null}
-          {approval.command ? (
-            <Text selectable style={[styles.code, mono, { color: t.text, backgroundColor: t.code }]}>
-              {approval.command}
-            </Text>
-          ) : null}
-          {status === 'pending' || status === 'sending' ? (
-            <View style={styles.row}>
-              {choices.map((choice) => (
-                <Pressable
-                  key={choice}
-                  accessibilityRole="button"
-                  disabled={status === 'sending'}
-                  onPress={() => onApprove(item.id, choice)}
-                  style={({ pressed }) => [
-                    styles.button,
-                    choice === 'deny'
-                      ? { borderColor: t.border, backgroundColor: t.surface }
-                      : { borderColor: t.accent, backgroundColor: t.accent },
-                    (pressed || status === 'sending') && { opacity: 0.6 },
-                  ]}
-                >
-                  <Text style={{ color: choice === 'deny' ? t.text : t.accentText, fontWeight: '600' }}>
-                    {CHOICE_LABEL[choice]}
-                  </Text>
-                </Pressable>
-              ))}
+      const { status, approval } = row;
+      const waiting = status === 'pending' || status === 'sending';
+      if (waiting) {
+        return (
+          <View accessibilityRole="alert" style={styles.waiting}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.waitingTitle}>Waiting for you</Text>
+              {approval.command ? (
+                <Text numberOfLines={1} style={styles.waitingCommand}>
+                  {approval.command}
+                </Text>
+              ) : null}
             </View>
-          ) : (
-            <Text style={[styles.toolName, { color: t.muted }]}>
-              {status === 'approved' ? 'Allowed once' : status === 'denied' ? 'Denied' : 'No longer pending'}
-            </Text>
-          )}
-        </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Review the command"
+              onPress={() => onReview(row.id)}
+              style={({ pressed }) => [styles.review, pressed && { opacity: 0.85 }]}
+            >
+              <Text style={styles.reviewText}>Review</Text>
+            </Pressable>
+          </View>
+        );
+      }
+      const outcome = status === 'approved' ? 'Allowed once' : status === 'denied' ? 'Denied' : 'Approval expired';
+      return (
+        <Text style={styles.record}>
+          {outcome}
+          {approval.command ? ` · ${approval.command}` : ''}
+        </Text>
       );
     }
     case 'notice':
-      return (
-        <Text style={[styles.notice, { color: item.tone === 'error' ? t.error : t.muted }]}>{item.text}</Text>
-      );
+      return <Text style={[styles.notice, { color: row.tone === 'error' ? theme.error : theme.muted }]}>{row.text}</Text>;
   }
 }
 
 const styles = StyleSheet.create({
-  bubble: { maxWidth: '88%', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10, marginVertical: 4 },
-  user: { alignSelf: 'flex-end', borderBottomRightRadius: 4 },
-  assistant: { alignSelf: 'flex-start', borderBottomLeftRadius: 4, borderWidth: StyleSheet.hairlineWidth },
-  text: { fontSize: 16, lineHeight: 22 },
-  card: { borderRadius: 12, borderWidth: 1, padding: 12, marginVertical: 4, gap: 8 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
-  toolName: { fontSize: 13, fontWeight: '600' },
-  code: { fontSize: 13, lineHeight: 18, borderRadius: 6, padding: 6 },
-  approvalTitle: { fontSize: 16, fontWeight: '700' },
-  button: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 16, paddingVertical: 10, minHeight: 44, justifyContent: 'center' },
-  notice: { alignSelf: 'center', fontSize: 13, marginVertical: 6, textAlign: 'center' },
+  bubble: { maxWidth: '88%', marginVertical: 5, paddingHorizontal: 16, paddingVertical: 12 },
+  user: { alignSelf: 'flex-end', backgroundColor: theme.userBubble, borderRadius: radius.card, borderBottomRightRadius: 8 },
+  agent: {
+    alignSelf: 'flex-start',
+    backgroundColor: theme.surface,
+    borderRadius: radius.card,
+    borderBottomLeftRadius: 8,
+  },
+  text: { fontSize: 16, lineHeight: 24, color: theme.text },
+  waiting: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    marginVertical: 6,
+    padding: 12,
+    paddingLeft: 16,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: theme.amberBorder,
+    backgroundColor: theme.amberBg,
+  },
+  waitingTitle: { fontFamily: font.bold, fontSize: 15, color: theme.amber },
+  waitingCommand: { fontFamily: font.mono, fontSize: 13, color: theme.text },
+  review: { minHeight: 44, paddingHorizontal: 18, borderRadius: radius.button, backgroundColor: theme.amber, justifyContent: 'center' },
+  reviewText: { fontFamily: font.bold, fontSize: 15, color: theme.amberInk },
+  record: { alignSelf: 'flex-start', marginVertical: 4, fontFamily: font.medium, fontSize: 13, color: theme.muted },
+  notice: { alignSelf: 'center', fontSize: 13, marginVertical: 8, textAlign: 'center' },
 });

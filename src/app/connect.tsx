@@ -1,106 +1,200 @@
 import { router } from 'expo-router';
-import { useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useState, type ReactNode } from 'react';
+import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { normalizeBaseUrl } from '../core/url';
 import { gatewayFor, useGatewayContext } from '../platform/GatewayProvider';
-import { mono, useTheme } from '../ui/theme';
+import { Button } from '../ui/Button';
+import { useReduceMotion } from '../ui/motion';
+import { font, largeTitle, mono, radius, theme } from '../ui/theme';
+
+type StepIndex = 0 | 1 | 2;
 
 export default function Connect() {
-  const t = useTheme();
   const { activate } = useGatewayContext();
+  const reduceMotion = useReduceMotion();
+  const [step, setStep] = useState<StepIndex>(0);
   const [address, setAddress] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
 
-  const check = normalizeBaseUrl(address);
+  const go = (next: StepIndex) => {
+    if (!reduceMotion) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setStep(next);
+  };
 
   async function connect() {
-    if (!check.ok) return setMessage({ text: check.message, error: true });
-    if (apiKey.trim() === '') return setMessage({ text: 'Enter the API_SERVER_KEY from ~/.hermes/.env.', error: true });
+    const check = normalizeBaseUrl(address);
+    if (!check.ok) return setMessage(check.message);
+    if (apiKey.trim() === '') return setMessage('Enter the API_SERVER_KEY from ~/.hermes/.env.');
     setBusy(true);
     setMessage(null);
     const profile = { mode: 'hermes' as const, baseUrl: check.baseUrl, apiKey: apiKey.trim() };
     const report = await gatewayFor(profile).testConnection();
     setBusy(false);
-    if (!report.ok) return setMessage({ text: report.message, error: true });
+    if (!report.ok) return setMessage(report.message);
     await activate(profile);
     router.replace('/sessions');
   }
 
-  const input = [styles.input, { color: t.text, borderColor: t.border, backgroundColor: t.surface }];
-
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
-        <Text style={[styles.label, { color: t.text }]}>Gateway address</Text>
-        <TextInput
-          value={address}
-          onChangeText={setAddress}
-          placeholder="https://my-box.tailnet.ts.net"
-          placeholderTextColor={t.muted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          keyboardType="url"
-          textContentType="URL"
-          style={input}
-        />
-
-        <Text style={[styles.label, { color: t.text }]}>API key</Text>
-        <TextInput
-          value={apiKey}
-          onChangeText={setApiKey}
-          placeholder="API_SERVER_KEY"
-          placeholderTextColor={t.muted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          secureTextEntry
-          textContentType="password"
-          style={input}
-        />
-        <Text style={[styles.hint, { color: t.muted }]}>Stored only in this device’s secure keychain.</Text>
-
-        <View style={[styles.box, { borderColor: t.border, backgroundColor: t.surface }]}>
-          <Text style={[styles.boxTitle, { color: t.text }]}>Server setup</Text>
-          <Text style={[styles.hint, { color: t.muted }]}>In ~/.hermes/.env on the machine running Hermes:</Text>
-          <Text selectable style={[styles.code, mono, { color: t.text, backgroundColor: t.code }]}>
-            {'API_SERVER_ENABLED=true\nAPI_SERVER_KEY=<a long random key>'}
-          </Text>
-          <Text style={[styles.hint, { color: t.muted }]}>
-            Then run hermes gateway. It listens on 127.0.0.1:8642. Give it an HTTPS address your phone can reach with
-            Tailscale: tailscale serve 8642. Pocketgate only connects over https://.
-          </Text>
-        </View>
-
-        <Text style={[styles.hint, { color: t.muted }]}>
-          Your messages go to your own Hermes server and from there to whichever AI model provider you configured
-          there. Pocketgate does not collect or relay them.
+        <Text accessibilityRole="header" style={styles.title}>
+          Connect your gateway
         </Text>
+        <Text style={styles.lede}>Three steps. The first two happen on the machine that runs your agent.</Text>
 
-        {message ? <Text style={[styles.hint, { color: message.error ? t.error : t.text }]}>{message.text}</Text> : null}
+        <Step index={0} current={step} title="Turn on the API server" onOpen={() => go(0)}>
+          <Text style={styles.body}>Add these lines to ~/.hermes/.env, then restart with hermes gateway.</Text>
+          <Code>{'API_SERVER_ENABLED=true\nAPI_SERVER_KEY=<a long random key>'}</Code>
+          <Button label="Done" variant="quiet" compact onPress={() => go(1)} />
+        </Step>
 
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy}
-          onPress={connect}
-          style={[styles.primary, { backgroundColor: t.accent, opacity: busy ? 0.6 : 1 }]}
-        >
-          {busy ? <ActivityIndicator color={t.accentText} /> : <Text style={[styles.primaryText, { color: t.accentText }]}>Test and connect</Text>}
-        </Pressable>
+        <Step index={1} current={step} title="Give it an HTTPS address" onOpen={() => go(1)}>
+          <Text style={styles.body}>
+            The gateway listens on 127.0.0.1:8642. Tailscale gives it an address your phone can reach, with a valid
+            certificate:
+          </Text>
+          <Code>tailscale serve 8642</Code>
+          <Text style={styles.body}>Pocketgate only connects over https://, so your key is always encrypted.</Text>
+          <Button label="Done" variant="quiet" compact onPress={() => go(2)} />
+        </Step>
+
+        <Step index={2} current={step} title="Connect this phone" onOpen={() => go(2)}>
+          <Text style={styles.label}>Gateway address</Text>
+          <TextInput
+            value={address}
+            onChangeText={setAddress}
+            placeholder="https://my-box.tailnet.ts.net"
+            placeholderTextColor={theme.muted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            textContentType="URL"
+            style={styles.input}
+          />
+          <Text style={styles.label}>API key</Text>
+          <TextInput
+            value={apiKey}
+            onChangeText={setApiKey}
+            placeholder="API_SERVER_KEY"
+            placeholderTextColor={theme.muted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            secureTextEntry
+            textContentType="password"
+            style={styles.input}
+          />
+          <Text style={styles.hint}>Stored only in this device’s secure keychain.</Text>
+          {message ? (
+            <Text accessibilityLiveRegion="polite" style={styles.error}>
+              {message}
+            </Text>
+          ) : null}
+          <Button label="Test and connect" variant="amber" busy={busy} onPress={connect} />
+        </Step>
+
+        <Text style={styles.hint}>
+          Your messages go to your own server and from there to the AI model provider you configured. Pocketgate does
+          not collect or relay them.
+        </Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
+function Step({
+  index,
+  current,
+  title,
+  onOpen,
+  children,
+}: {
+  index: StepIndex;
+  current: StepIndex;
+  title: string;
+  onOpen(): void;
+  children: ReactNode;
+}) {
+  const done = index < current;
+  const active = index === current;
+  // Amber marks only what needs the person now: the final, connecting step.
+  const activeBorder = index === 2 ? theme.amber : theme.accent;
+  return (
+    <View
+      style={[
+        styles.step,
+        active && { borderColor: activeBorder, backgroundColor: theme.surface },
+        done && { borderColor: theme.divider },
+      ]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: active }}
+        accessibilityLabel={`Step ${index + 1} of 3, ${title}${done ? ', done' : ''}`}
+        onPress={onOpen}
+        style={styles.stepHead}
+      >
+        <View
+          style={[
+            styles.badge,
+            done && { backgroundColor: theme.successBg, borderColor: theme.successBg },
+            active && { borderColor: activeBorder },
+          ]}
+        >
+          <Text style={[styles.badgeText, done && { color: theme.success }, active && { color: activeBorder }]}>
+            {done ? '✓' : index + 1}
+          </Text>
+        </View>
+        <Text style={[styles.stepTitle, !active && !done && { color: theme.muted }]}>{title}</Text>
+      </Pressable>
+      {active ? <View style={styles.stepBody}>{children}</View> : null}
+    </View>
+  );
+}
+
+function Code({ children }: { children: string }) {
+  return (
+    <Text selectable style={[styles.code, mono]}>
+      {children}
+    </Text>
+  );
+}
+
 const styles = StyleSheet.create({
-  screen: { padding: 20, gap: 8 },
-  label: { fontSize: 15, fontWeight: '600', marginTop: 12 },
-  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 12, fontSize: 16 },
-  hint: { fontSize: 13, lineHeight: 18 },
-  box: { borderWidth: 1, borderRadius: 12, padding: 12, gap: 8, marginVertical: 12 },
-  boxTitle: { fontSize: 15, fontWeight: '700' },
-  code: { fontSize: 13, padding: 8, borderRadius: 6 },
-  primary: { borderRadius: 12, paddingVertical: 15, alignItems: 'center', marginTop: 16 },
-  primaryText: { fontSize: 17, fontWeight: '700' },
+  flex: { flex: 1, backgroundColor: theme.bg },
+  screen: { padding: 20, gap: 12, paddingBottom: 48 },
+  title: { ...largeTitle, color: theme.text },
+  lede: { fontSize: 16, lineHeight: 24, color: theme.muted, marginBottom: 6 },
+  step: { borderWidth: 1.5, borderColor: theme.border, borderRadius: radius.card, padding: 16 },
+  stepHead: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 32 },
+  badge: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1.5,
+    borderColor: theme.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: { fontFamily: font.bold, fontSize: 14, color: theme.muted },
+  stepTitle: { flex: 1, fontFamily: font.bold, fontSize: 17, color: theme.text },
+  stepBody: { gap: 10, marginTop: 14 },
+  body: { fontSize: 15, lineHeight: 22, color: theme.text },
+  label: { fontFamily: font.semibold, fontSize: 14, color: theme.muted, marginTop: 4 },
+  input: {
+    borderWidth: 1,
+    borderColor: theme.border,
+    borderRadius: radius.input,
+    backgroundColor: theme.bg,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    fontSize: 16,
+    color: theme.text,
+  },
+  hint: { fontSize: 13, lineHeight: 19, color: theme.muted },
+  error: { fontSize: 14, lineHeight: 20, color: theme.error },
+  code: { fontSize: 13, lineHeight: 20, color: theme.text, backgroundColor: theme.bg, borderRadius: radius.input, padding: 12 },
 });

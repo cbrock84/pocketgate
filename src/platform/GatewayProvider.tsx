@@ -1,6 +1,7 @@
 import { fetch as expoFetch } from 'expo/fetch';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 
+import { ChatStore } from '../core/chatStore';
 import { DemoGateway } from '../core/demoGateway';
 import type { Gateway } from '../core/gateway';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
@@ -18,7 +19,7 @@ export function gatewayFor(profile: Profile): Gateway {
 type GatewayState =
   | { status: 'loading' }
   | { status: 'signedOut' }
-  | { status: 'ready'; profile: Profile; gateway: Gateway };
+  | { status: 'ready'; profile: Profile; gateway: Gateway; chats: ChatStore };
 
 interface GatewayContextValue {
   state: GatewayState;
@@ -28,24 +29,40 @@ interface GatewayContextValue {
 
 const GatewayContext = createContext<GatewayContextValue | null>(null);
 
+function ready(profile: Profile): GatewayState {
+  const gateway = gatewayFor(profile);
+  return { status: 'ready', profile, gateway, chats: new ChatStore(gateway) };
+}
+
 export function GatewayProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<GatewayState>({ status: 'loading' });
 
   useEffect(() => {
     loadProfile()
-      .then((profile) => setState(profile ? { status: 'ready', profile, gateway: gatewayFor(profile) } : { status: 'signedOut' }))
+      .then((profile) => setState(profile ? ready(profile) : { status: 'signedOut' }))
       .catch(() => setState({ status: 'signedOut' }));
   }, []);
 
-  const activate = useCallback(async (profile: Profile) => {
-    await saveProfile(profile);
-    setState({ status: 'ready', profile, gateway: gatewayFor(profile) });
+  // A replaced or signed-out gateway must not keep streams (and its key) alive.
+  const replace = useCallback((next: GatewayState) => {
+    setState((prev) => {
+      if (prev.status === 'ready') prev.chats.dispose();
+      return next;
+    });
   }, []);
+
+  const activate = useCallback(
+    async (profile: Profile) => {
+      await saveProfile(profile);
+      replace(ready(profile));
+    },
+    [replace],
+  );
 
   const signOut = useCallback(async () => {
     await clearProfile();
-    setState({ status: 'signedOut' });
-  }, []);
+    replace({ status: 'signedOut' });
+  }, [replace]);
 
   const value = useMemo(() => ({ state, activate, signOut }), [state, activate, signOut]);
   return <GatewayContext.Provider value={value}>{children}</GatewayContext.Provider>;
@@ -62,4 +79,20 @@ export function useGateway(): Gateway {
   const { state } = useGatewayContext();
   if (state.status !== 'ready') throw new Error('No gateway configured');
   return state.gateway;
+}
+
+/** The active gateway's conversations. Re-renders on every change. */
+export function useChats(): ChatStore {
+  const { state } = useGatewayContext();
+  if (state.status !== 'ready') throw new Error('No gateway configured');
+  const { chats } = state;
+  useSyncExternalStore(chats.subscribe, chats.getVersion);
+  return chats;
+}
+
+/** Host shown in the approval sheet's "Where" row. */
+export function useGatewayLabel(): string {
+  const { state } = useGatewayContext();
+  if (state.status !== 'ready' || state.profile.mode === 'demo') return 'Demo (no server)';
+  return state.profile.baseUrl.replace(/^https:\/\//i, '');
 }

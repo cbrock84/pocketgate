@@ -1,67 +1,57 @@
 import { Redirect, router } from 'expo-router';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { useGatewayContext } from '../platform/GatewayProvider';
-import { useTheme } from '../ui/theme';
+import { Button } from '../ui/Button';
+import { GateGlyph } from '../ui/GateGlyph';
+import { font, largeTitle, theme } from '../ui/theme';
 
 export default function Welcome() {
-  const t = useTheme();
   const { state, activate } = useGatewayContext();
 
   if (state.status === 'loading') {
     return (
-      <View style={[styles.center, { backgroundColor: t.bg }]}>
-        <ActivityIndicator color={t.muted} />
+      <View style={styles.center}>
+        <ActivityIndicator color={theme.accent} />
       </View>
     );
   }
   if (state.status === 'ready') return <Redirect href="/sessions" />;
 
   return (
-    <SafeAreaView style={[styles.screen, { backgroundColor: t.bg }]}>
+    <SafeAreaView style={styles.screen}>
       <View style={styles.body}>
-        <Text style={[styles.title, { color: t.text }]}>Pocketgate</Text>
-        <Text style={[styles.subtitle, { color: t.muted }]}>Unofficial Hermes Agent client</Text>
-        <Text style={[styles.p, { color: t.text }]}>
-          Chat with the Hermes Agent you run yourself. Pocketgate connects straight to your gateway’s API server. There
-          is no Pocketgate account and no Pocketgate server.
+        <GateGlyph size={56} />
+        <Text accessibilityRole="header" style={styles.title}>
+          Pocketgate
         </Text>
-        <Text style={[styles.small, { color: t.muted }]}>
-          Not affiliated with or endorsed by Nous Research. Hermes Agent is their project.
+        <Text style={styles.subtitle}>Unofficial Hermes Agent client</Text>
+        <Text style={styles.p}>
+          Talk to the agent you run yourself, and decide what it may do. Pocketgate connects straight to your gateway.
+          There is no Pocketgate account and no Pocketgate server.
         </Text>
       </View>
       <View style={styles.actions}>
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => router.push('/connect')}
-          style={[styles.primary, { backgroundColor: t.accent }]}
-        >
-          <Text style={[styles.primaryText, { color: t.accentText }]}>Connect my gateway</Text>
-        </Pressable>
-        <Pressable
-          accessibilityRole="button"
+        <Button label="Connect my gateway" onPress={() => router.push('/connect')} />
+        <Button
+          label="Try the demo"
+          variant="secondary"
           onPress={() => activate({ mode: 'demo' }).then(() => router.replace('/sessions'))}
-          style={[styles.secondary, { borderColor: t.border }]}
-        >
-          <Text style={[styles.secondaryText, { color: t.text }]}>Try the demo</Text>
-        </Pressable>
+        />
+        <Text style={styles.small}>Not affiliated with or endorsed by Nous Research. Hermes Agent is their project.</Text>
       </View>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  screen: { flex: 1, padding: 24, justifyContent: 'space-between' },
-  body: { marginTop: 48, gap: 12 },
-  title: { fontSize: 36, fontWeight: '800' },
-  subtitle: { fontSize: 17, marginTop: -6 },
-  p: { fontSize: 16, lineHeight: 23, marginTop: 12 },
-  small: { fontSize: 13, lineHeight: 18 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.bg },
+  screen: { flex: 1, padding: 24, justifyContent: 'space-between', backgroundColor: theme.bg },
+  body: { marginTop: 56, gap: 10 },
+  title: { ...largeTitle, color: theme.text, marginTop: 18 },
+  subtitle: { fontFamily: font.semibold, fontSize: 16, color: theme.muted },
+  p: { fontSize: 17, lineHeight: 26, color: theme.text, marginTop: 14 },
+  small: { fontSize: 13, lineHeight: 18, color: theme.muted, textAlign: 'center', marginTop: 4 },
   actions: { gap: 12 },
-  primary: { borderRadius: 12, paddingVertical: 15, alignItems: 'center' },
-  primaryText: { fontSize: 17, fontWeight: '700' },
-  secondary: { borderRadius: 12, paddingVertical: 15, alignItems: 'center', borderWidth: 1 },
-  secondaryText: { fontSize: 17, fontWeight: '600' },
 });

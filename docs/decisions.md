@@ -17,3 +17,15 @@ Hermes may also offer `session` and `always`. Rejected for v1: a mis-tap on a ph
 ## D4. HTTPS only
 
 Decided by Chris, 2026-11-28. The app refuses `http://` addresses and defaults a bare host to `https://`; setup docs point to `tailscale serve 8642`, which gives the gateway a valid certificate. No ATS or Android cleartext exceptions are configured. Rejected: (b) app-wide cleartext, which sends a bearer key for a shell-capable agent unencrypted; (c) cleartext scoped to private ranges, which still exposes the key on a shared LAN and needs a custom config plugin.
+
+## D5. Visual direction: Gate, dark only for now
+
+Chosen by Chris, 2026-11-28 (direction C, mockups row C of https://claude.ai/artifact/5SxBeW9aQ1qLofV7AoYEmw). Tokens live in `src/ui/theme.ts`; amber is reserved for "needs you". Only the dark palette is designed, so `userInterfaceStyle` is `dark`. Rejected: shipping a provisional light palette derived by hand, which would put an undesigned look in front of App Review; light mode returns once it is designed.
+
+## D6. Streams outlive the chat screen
+
+`ChatStore` (`src/core/chatStore.ts`) owns every stream and folds its events through `chatReducer`; leaving a chat no longer aborts its run. A run waiting on an approval appears under "Needs you" on the Chats list. Streams close when the person disconnects or switches gateways. Rejected: aborting on unmount, which Hermes treats as an interrupt, so backing out to check another chat killed the run and left nothing to review. Limit: the OS still suspends a backgrounded app, which drops the stream and interrupts the run.
+
+## D7. Hold to allow, except under a screen reader
+
+"Allow once" needs a 0.6 s press and hold, so a stray touch on a sheet that rose under a thumb cannot run a command. With VoiceOver or TalkBack on, a single activation allows: those already require a deliberate double tap, and holding through them is unreliable. Rejected: a plain tap (too easy to hit by accident) and a confirm dialog (two taps that train people to tap through).
