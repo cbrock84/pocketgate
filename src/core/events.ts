@@ -1,0 +1,134 @@
+/**
+ * Normalized events from `POST /api/sessions/{id}/chat/stream`.
+ *
+ * Event names and fields follow Hermes' `gateway/platforms/api_server.py`
+ * (session stream) and `api_server_runs.py` (`_run_event` envelope). Every
+ * payload carries `run_id`, which is what the approval and stop controls take.
+ *
+ * Unknown events map to `{ type: 'unknown' }` instead of throwing, so a newer
+ * Hermes that adds events does not break an older app.
+ */
+
+import type { SseFrame } from './sse';
+
+export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny';
+
+export interface ApprovalRequest {
+  runId: string;
+  /** Present when the server identifies the prompt; sent back on resolve. */
+  requestId?: string;
+  command?: string;
+  description?: string;
+  choices: ApprovalChoice[];
+}
+
+export type TerminalStatus = 'completed' | 'failed' | 'cancelled' | 'interrupted';
+
+export type ChatEvent =
+  | { type: 'run.started'; runId: string; sessionId?: string }
+  | { type: 'assistant.delta'; runId?: string; delta: string }
+  | { type: 'assistant.commentary'; runId?: string; text: string; alreadyStreamed: boolean }
+  | { type: 'tool.started'; runId?: string; tool: string; preview?: string }
+  | { type: 'tool.completed'; runId?: string; tool: string; preview?: string; failed: boolean }
+  | { type: 'approval.request'; approval: ApprovalRequest }
+  | { type: 'assistant.completed'; runId?: string; content: string }
+  | { type: 'run.terminal'; runId?: string; status: TerminalStatus; error?: string; reason?: string }
+  | { type: 'error'; message: string }
+  | { type: 'done' }
+  | { type: 'unknown'; name: string };
+
+const APPROVAL_CHOICES: readonly ApprovalChoice[] = ['once', 'session', 'always', 'deny'];
+const TERMINAL: readonly TerminalStatus[] = ['completed', 'failed', 'cancelled', 'interrupted'];
+
+type Payload = Record<string, unknown>;
+
+function str(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+function parsePayload(data: string): Payload {
+  if (data === '') return {};
+  try {
+    const parsed: unknown = JSON.parse(data);
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Payload) : {};
+  } catch {
+    return {};
+  }
+}
+
+function approvalChoices(value: unknown): ApprovalChoice[] {
+  if (!Array.isArray(value)) return ['once', 'deny'];
+  const choices = value.filter((c): c is ApprovalChoice => APPROVAL_CHOICES.includes(c as ApprovalChoice));
+  return choices.length > 0 ? choices : ['once', 'deny'];
+}
+
+export function toChatEvent(frame: SseFrame): ChatEvent {
+  const p = parsePayload(frame.data);
+  // The SSE `event:` line names the event; `_run_event` payloads also repeat it.
+  const name = frame.event !== 'message' ? frame.event : (str(p.event) ?? 'message');
+  const runId = str(p.run_id);
+
+  if (name.startsWith('run.')) {
+    const status = name.slice(4);
+    if (status === 'started') {
+      return runId ? { type: 'run.started', runId, sessionId: str(p.session_id) } : { type: 'unknown', name };
+    }
+    if ((TERMINAL as readonly string[]).includes(status)) {
+      return {
+        type: 'run.terminal',
+        runId,
+        status: status as TerminalStatus,
+        error: str(p.error),
+        reason: str(p.turn_exit_reason),
+      };
+    }
+  }
+
+  switch (name) {
+    case 'assistant.delta':
+    case 'message.delta': {
+      const delta = str(p.delta) ?? '';
+      return { type: 'assistant.delta', runId, delta };
+    }
+    case 'assistant.commentary':
+    case 'message.interim':
+      return {
+        type: 'assistant.commentary',
+        runId,
+        text: str(p.text) ?? '',
+        alreadyStreamed: p.already_streamed === true,
+      };
+    case 'tool.started':
+      return { type: 'tool.started', runId, tool: str(p.tool_name) ?? str(p.tool) ?? 'tool', preview: str(p.preview) };
+    case 'tool.completed':
+    case 'tool.failed':
+      return {
+        type: 'tool.completed',
+        runId,
+        tool: str(p.tool_name) ?? str(p.tool) ?? 'tool',
+        preview: str(p.preview),
+        failed: name === 'tool.failed' || p.error === true,
+      };
+    case 'approval.request': {
+      if (!runId) return { type: 'unknown', name };
+      return {
+        type: 'approval.request',
+        approval: {
+          runId,
+          requestId: str(p.request_id) ?? str(p.prompt_id),
+          command: str(p.command),
+          description: str(p.description),
+          choices: approvalChoices(p.choices),
+        },
+      };
+    }
+    case 'assistant.completed':
+      return { type: 'assistant.completed', runId, content: str(p.content) ?? '' };
+    case 'error':
+      return { type: 'error', message: str(p.message) ?? 'The server reported an error.' };
+    case 'done':
+      return { type: 'done' };
+    default:
+      return { type: 'unknown', name };
+  }
+}

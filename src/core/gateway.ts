@@ -1,0 +1,56 @@
+/**
+ * The seam between screens and a Hermes server.
+ *
+ * Two implementations: `HermesClient` (a real gateway over HTTP) and
+ * `DemoGateway` (canned, offline, for App Review and first-run exploration).
+ * Screens only see this interface, so demo mode exercises the same UI paths.
+ */
+
+import type { ApprovalChoice, ApprovalRequest, ChatEvent } from './events';
+
+export interface SessionSummary {
+  id: string;
+  title: string | null;
+  preview: string | null;
+  /** Unix seconds. */
+  lastActive: number | null;
+  messageCount: number | null;
+}
+
+export interface HistoryMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'tool' | 'system';
+  content: string;
+  toolName?: string;
+}
+
+export interface ConnectionReport {
+  ok: boolean;
+  /** Feature flags from `/v1/capabilities`, when the server returned them. */
+  features: Record<string, boolean>;
+  missing: string[];
+  message: string;
+}
+
+export interface StreamHandle {
+  /** Resolves when the stream closes, for any reason. */
+  done: Promise<void>;
+  /** Closes the connection. Hermes interrupts a run whose stream disconnects. */
+  abort(): void;
+}
+
+export interface Gateway {
+  readonly kind: 'hermes' | 'demo';
+  testConnection(): Promise<ConnectionReport>;
+  listSessions(): Promise<SessionSummary[]>;
+  createSession(title?: string): Promise<SessionSummary>;
+  renameSession(id: string, title: string): Promise<void>;
+  deleteSession(id: string): Promise<void>;
+  getMessages(sessionId: string): Promise<HistoryMessage[]>;
+  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void): StreamHandle;
+  stopRun(runId: string): Promise<void>;
+  resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void>;
+}
+
+/** Features the chat flow depends on. Missing ones are reported, not fatal. */
+export const REQUIRED_FEATURES = ['session_chat_stream', 'run_approval', 'run_stop'] as const;
