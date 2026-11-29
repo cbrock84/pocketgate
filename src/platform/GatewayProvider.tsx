@@ -1,4 +1,5 @@
 import { fetch as expoFetch } from 'expo/fetch';
+import { AppState } from 'react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { ChatStore } from '../core/chatStore';
@@ -42,6 +43,16 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       .then((profile) => setState(profile ? ready(profile) : { status: 'signedOut' }))
       .catch(() => setState({ status: 'signedOut' }));
   }, []);
+
+  // Returning to the app reconnects any run stream the OS dropped while suspended (D9).
+  const chats = state.status === 'ready' ? state.chats : null;
+  useEffect(() => {
+    if (!chats) return;
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') chats.wakeAll();
+    });
+    return () => sub.remove();
+  }, [chats]);
 
   // A replaced or signed-out gateway must not keep streams (and its key) alive.
   const replace = useCallback((next: GatewayState) => {

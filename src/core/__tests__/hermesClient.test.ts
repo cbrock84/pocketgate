@@ -79,16 +79,18 @@ describe('HermesClient', () => {
       'event: assistant.delta\ndata: {"delta":"Hi"}\n\n' +
       'event: run.completed\ndata: {"run_id":"r1"}\n\nevent: done\ndata: {}\n\n';
     const chunks = wire.match(/.{1,7}/gs) ?? [];
-    const { calls, client } = fake(() => streamRes(chunks));
+    const { calls, client } = fake(({ url }) => (url.endsWith('/v1/runs') ? jsonRes(404, {}) : streamRes(chunks)));
     const events: ChatEvent[] = [];
     await client.sendMessage('s 1', 'hello', (e) => events.push(e)).done;
-    expect(calls[0]?.url).toBe('https://h:8642/api/sessions/s%201/chat/stream');
-    expect(JSON.parse(calls[0]?.init.body ?? '{}')).toEqual({ message: 'hello' });
+    expect(calls[1]?.url).toBe('https://h:8642/api/sessions/s%201/chat/stream');
+    expect(JSON.parse(calls[1]?.init.body ?? '{}')).toEqual({ message: 'hello' });
     expect(events.map((e) => e.type)).toEqual(['run.started', 'assistant.delta', 'run.terminal', 'done', 'done']);
   });
 
   it('reports a stream that closed before a terminal event', async () => {
-    const { client } = fake(() => streamRes(['event: run.started\ndata: {"run_id":"r1"}\n\n']));
+    const { client } = fake(({ url }) =>
+      url.endsWith('/v1/runs') ? jsonRes(404, {}) : streamRes(['event: run.started\ndata: {"run_id":"r1"}\n\n']),
+    );
     const events: ChatEvent[] = [];
     await client.sendMessage('s', 'x', (e) => events.push(e)).done;
     expect(events.at(-2)).toMatchObject({ type: 'error', message: expect.stringMatching(/closed before/) });
@@ -128,5 +130,156 @@ describe('HermesClient', () => {
       client.resolveApproval({ runId: 'r1', requestId: 'old-command', choices: ['once', 'deny'] }, 'once'),
     ).rejects.toThrow(/no longer pending/);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('HermesClient runs transport (D9)', () => {
+  const frame = (seq: number, body: object) => `id: ${seq}\ndata: ${JSON.stringify(body)}\n\n`;
+
+  function runsFake(eventResponses: Array<() => FetchResponseLike>, extra?: (call: Call) => FetchResponseLike | undefined) {
+    let n = 0;
+    const calls: Call[] = [];
+    const fetch: FetchLike = async (url, init) => {
+      calls.push({ url, init });
+      const custom = extra?.({ url, init });
+      if (custom) return custom;
+      if (url.endsWith('/v1/runs') && init.method === 'POST') return jsonRes(202, { run_id: 'r1', status: 'queued' });
+      if (url.includes('/v1/runs/r1/events')) {
+        const next = eventResponses[n++];
+        if (!next) throw new Error('unexpected events call');
+        return next();
+      }
+      throw new Error(`unexpected ${init.method} ${url}`);
+    };
+    const client = new HermesClient({ baseUrl: 'https://h:8642', apiKey: 'k', fetch, retryDelaysMs: [0], pollIntervalMs: 0 });
+    return { calls, client };
+  }
+
+  it('starts a run with the session id and an idempotency key, then streams its events', async () => {
+    const { calls, client } = runsFake([
+      () =>
+        streamRes([
+          ': open\n\n',
+          frame(0, { event: 'message.delta', run_id: 'r1', delta: 'Hi' }),
+          frame(1, { event: 'run.completed', run_id: 'r1', output: 'Hi there' }),
+          ': stream closed\n\n',
+        ]),
+    ]);
+    const events: ChatEvent[] = [];
+    await client.sendMessage('s 1', 'hello', (e) => events.push(e)).done;
+    expect(calls[0]?.url).toBe('https://h:8642/v1/runs');
+    expect(JSON.parse(calls[0]?.init.body ?? '{}')).toEqual({ input: 'hello', session_id: 's 1' });
+    expect(calls[0]?.init.headers['Idempotency-Key']).toMatch(/\S{8,}/);
+    expect(calls[1]?.url).toBe('https://h:8642/v1/runs/r1/events');
+    expect(events.map((e) => e.type)).toEqual(['run.started', 'assistant.delta', 'assistant.completed', 'run.terminal', 'done']);
+    expect(events[2]).toMatchObject({ content: 'Hi there' });
+  });
+
+  it('reconnects after a dropped stream from the last sequence number, without repeating events', async () => {
+    const { calls, client } = runsFake([
+      () => streamRes([frame(0, { event: 'message.delta', run_id: 'r1', delta: 'A' })]),
+      () => streamRes([frame(1, { event: 'message.delta', run_id: 'r1', delta: 'B' }), frame(2, { event: 'run.completed', run_id: 'r1' })]),
+    ]);
+    const events: ChatEvent[] = [];
+    await client.sendMessage('s', 'x', (e) => events.push(e)).done;
+    expect(calls[2]?.init.headers['Last-Event-ID']).toBe('0');
+    const deltas = events.filter((e) => e.type === 'assistant.delta').map((e) => (e as { delta: string }).delta);
+    expect(deltas).toEqual(['A', 'B']);
+    expect(events.some((e) => e.type === 'error')).toBe(false);
+  });
+
+  it('keeps retrying through network errors until the run ends', async () => {
+    const { client } = runsFake([
+      () => {
+        throw new Error('offline');
+      },
+      () => streamRes([frame(0, { event: 'run.completed', run_id: 'r1' })]),
+    ]);
+    const events: ChatEvent[] = [];
+    await client.sendMessage('s', 'x', (e) => events.push(e)).done;
+    expect(events.map((e) => e.type)).toEqual(['run.started', 'run.terminal', 'done']);
+  });
+
+  it('asks for the stored transcript when the event backlog was truncated', async () => {
+    const { client } = runsFake([
+      () => streamRes([`data: ${JSON.stringify({ event: 'replay.truncated', run_id: 'r1', oldest_retained_seq: 40 })}\n\n`, frame(41, { event: 'run.completed', run_id: 'r1' })]),
+    ]);
+    const events: ChatEvent[] = [];
+    await client.sendMessage('s', 'x', (e) => events.push(e)).done;
+    expect(events.map((e) => e.type)).toContain('history.reload');
+  });
+
+  it('polls run status when the event stream has expired, then reloads history', async () => {
+    let polls = 0;
+    const { client } = runsFake([() => jsonRes(404, { error: { message: 'not found' } })], ({ url, init }) => {
+      if (init.method === 'GET' && url.endsWith('/v1/runs/r1')) {
+        polls += 1;
+        return polls === 1
+          ? jsonRes(200, { status: 'running' })
+          : jsonRes(200, { status: 'completed', output: 'Done.' });
+      }
+      return undefined;
+    });
+    const events: ChatEvent[] = [];
+    await client.sendMessage('s', 'x', (e) => events.push(e)).done;
+    expect(polls).toBe(2);
+    expect(events.map((e) => e.type)).toEqual(['run.started', 'assistant.completed', 'run.terminal', 'history.reload', 'done']);
+  });
+
+  it('surfaces a waiting approval from run status while polling', async () => {
+    let polls = 0;
+    const { client } = runsFake([() => jsonRes(404, {})], ({ url, init }) => {
+      if (init.method === 'GET' && url.endsWith('/v1/runs/r1')) {
+        polls += 1;
+        if (polls <= 2) {
+          return jsonRes(200, {
+            status: 'waiting_for_approval',
+            approval: { event: 'approval.request', run_id: 'r1', request_id: 'p1', command: 'rm -rf x' },
+          });
+        }
+        return jsonRes(200, { status: 'cancelled' });
+      }
+      return undefined;
+    });
+    const events: ChatEvent[] = [];
+    await client.sendMessage('s', 'x', (e) => events.push(e)).done;
+    const approvals = events.filter((e) => e.type === 'approval.request');
+    expect(approvals).toHaveLength(1);
+    expect(approvals[0]).toMatchObject({ approval: { requestId: 'p1', command: 'rm -rf x' } });
+  });
+
+  it('falls back to the session stream on a gateway without /v1/runs', async () => {
+    const { calls, client } = runsFake([], ({ url, init }) => {
+      if (url.endsWith('/v1/runs') && init.method === 'POST') return jsonRes(404, {});
+      if (url.endsWith('/chat/stream')) return streamRes(['event: run.completed\ndata: {"run_id":"r9"}\n\n']);
+      return undefined;
+    });
+    const events: ChatEvent[] = [];
+    await client.sendMessage('s', 'x', (e) => events.push(e)).done;
+    expect(calls[1]?.url).toBe('https://h:8642/api/sessions/s/chat/stream');
+    expect(events.map((e) => e.type)).toContain('run.terminal');
+  });
+
+  it('stops watching on abort without stopping the run', async () => {
+    let release: () => void = () => {};
+    const { calls, client } = runsFake([
+      () => ({
+        ok: true,
+        status: 200,
+        text: async () => '',
+        body: {
+          getReader: () => ({
+            read: () => new Promise((_, reject) => (release = () => reject(new Error('aborted')))),
+            cancel: async () => {},
+          }),
+        },
+      }),
+    ]);
+    const handle = client.sendMessage('s', 'x', () => {});
+    await new Promise((r) => setTimeout(r, 0));
+    handle.abort();
+    release();
+    await handle.done;
+    expect(calls.some((c) => c.url.endsWith('/stop'))).toBe(false);
   });
 });

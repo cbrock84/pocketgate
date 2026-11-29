@@ -1,5 +1,6 @@
 /**
- * Normalized events from `POST /api/sessions/{id}/chat/stream`.
+ * Normalized chat events from `GET /v1/runs/{id}/events` (D9) and, on older
+ * gateways, `POST /api/sessions/{id}/chat/stream`.
  *
  * Event names and fields follow Hermes' `gateway/platforms/api_server.py`
  * (session stream) and `api_server_runs.py` (`_run_event` envelope). Every
@@ -34,6 +35,8 @@ export type ChatEvent =
   | { type: 'assistant.completed'; runId?: string; content: string }
   | { type: 'run.terminal'; runId?: string; status: TerminalStatus; error?: string; reason?: string }
   | { type: 'error'; message: string }
+  /** Events were missed (expired or truncated backlog): the stored transcript is the record. */
+  | { type: 'history.reload' }
   | { type: 'done' }
   | { type: 'unknown'; name: string };
 

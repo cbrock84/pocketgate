@@ -35,8 +35,10 @@ export interface ConnectionReport {
 export interface StreamHandle {
   /** Resolves when the stream closes, for any reason. */
   done: Promise<void>;
-  /** Closes the connection. Hermes interrupts a run whose stream disconnects. */
+  /** Stops watching. On the runs transport the run keeps going on the gateway. */
   abort(): void;
+  /** Reconnect now instead of waiting out the retry delay (the app came to the foreground). */
+  wake?(): void;
 }
 
 export interface Gateway {

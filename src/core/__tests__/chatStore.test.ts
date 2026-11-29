@@ -86,4 +86,31 @@ describe('ChatStore', () => {
     await until(() => !store.isLive(session.id));
     expect(store.get(session.id).busy).toBe(false);
   });
+
+  it('reloads the stored transcript when the stream says events were missed', async () => {
+    const { demo, store, id } = await setup();
+    demo.getMessages = async () => [
+      { id: 'u', role: 'user', content: 'free some disk' },
+      { id: 'a', role: 'assistant', content: 'Freed 4 GB.' },
+    ];
+    demo.sendMessage = (_sid, _text, onEvent) => {
+      onEvent({ type: 'run.started', runId: 'r1' });
+      onEvent({ type: 'history.reload' });
+      onEvent({ type: 'done' });
+      return { done: Promise.resolve(), abort: () => {} };
+    };
+    store.send(id, 'free some disk');
+    await until(() => store.get(id).items.some((i) => i.kind === 'assistant'));
+    expect(store.get(id).items.at(-1)).toMatchObject({ kind: 'assistant', text: 'Freed 4 GB.' });
+    expect(store.get(id).busy).toBe(false);
+  });
+
+  it('wakes every live stream when the app returns to the foreground', async () => {
+    const { demo, store, id } = await setup();
+    let woken = 0;
+    demo.sendMessage = () => ({ done: new Promise(() => {}), abort: () => {}, wake: () => (woken += 1) });
+    store.send(id, 'x');
+    store.wakeAll();
+    expect(woken).toBe(1);
+  });
 });

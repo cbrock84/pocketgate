@@ -85,14 +85,21 @@ export class ChatStore {
     const trimmed = text.trim();
     if (trimmed === '' || this.get(sessionId).busy || this.disposed) return false;
     this.dispatch(sessionId, { type: 'local.send', text: trimmed });
-    const handle = this.gateway.sendMessage(sessionId, trimmed, (event) => this.dispatch(sessionId, event));
+    let reload = false;
+    const handle = this.gateway.sendMessage(sessionId, trimmed, (event) => {
+      if (event.type === 'history.reload') reload = true;
+      this.dispatch(sessionId, event);
+    });
     this.streams.set(sessionId, handle);
     // A stream can fail without a "done" event (an HTTP refusal, a dropped read),
     // so ownership ends when its promise settles. A newer stream is left alone.
     const release = () => {
       if (this.streams.get(sessionId) !== handle) return;
       this.streams.delete(sessionId);
-      if (!this.disposed) this.emit();
+      if (this.disposed) return;
+      this.emit();
+      // Events were missed while away: the stored transcript has what happened.
+      if (reload) void this.load(sessionId);
     };
     handle.done.then(release, release);
     return true;
@@ -118,6 +125,11 @@ export class ChatStore {
     } catch (e) {
       this.dispatch(sessionId, { type: 'local.approvalFailed', itemId, message: (e as Error).message });
     }
+  }
+
+  /** Reconnect every live stream now. Called when the app returns to the foreground. */
+  wakeAll(): void {
+    for (const handle of this.streams.values()) handle.wake?.();
   }
 
   /** Close every stream. Called when the person disconnects or switches gateways. */

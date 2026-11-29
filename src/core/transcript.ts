@@ -173,6 +173,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return withItem(state, (id) => ({ kind: 'assistant', id, text: content, streaming: false, runId }));
     }
 
+    case 'history.reload':
+      // The store reloads the transcript once the stream closes.
+      return endRun(state);
+
     case 'run.terminal': {
       const ended = endRun(state);
       switch (action.status) {

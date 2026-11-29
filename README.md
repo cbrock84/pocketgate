@@ -27,7 +27,7 @@ Pocketgate connects over HTTPS only. Plain `http://` addresses are refused, beca
 
 - Connect: address + key, checked against `/health` and `/v1/capabilities`. Key stored in the iOS Keychain / Android Keystore.
 - Chats: list, create, delete (long-press), history.
-- Streaming chat over `POST /api/sessions/{id}/chat/stream` with tool cards.
+- Chat as detached runs (`POST /v1/runs`, events from `/v1/runs/{id}/events`) that survive a locked phone and reconnect without losing events (D9). Older gateways fall back to `POST /api/sessions/{id}/chat/stream`.
 - Approvals: "Allow once" / "Deny" through `POST /v1/runs/{id}/approval`, in both Hermes execution modes.
 - Stop button (`POST /v1/runs/{id}/stop`).
 - Demo mode with scripted chats, a tool call, and an approval, for App Review and first-run exploration.
@@ -46,5 +46,5 @@ pnpm start          # Expo dev server
 
 ## Known limits
 
-- Hermes interrupts a run when its stream disconnects. Leaving a chat no longer does that (D6), but the OS suspends a backgrounded app, which drops the stream and stops the run.
+- On gateways without `/v1/runs`, Hermes interrupts a run when its stream disconnects, so backgrounding the app stops the run there.
 - Sessions created by the Hermes CLI, desktop, or messaging surfaces can be listed but not continued over the API (Hermes returns `409 permission_denied`).

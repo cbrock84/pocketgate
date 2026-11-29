@@ -33,3 +33,11 @@ Chosen by Chris, 2026-11-28 (direction C, mockups at https://claude.ai/artifact/
 ## D8. First test builds: internal distribution, then the stores
 
 `eas.json` has two profiles. `preview` is internal distribution: an APK that installs straight from its EAS page on Android, and an ad hoc build on iOS. `production` builds store binaries with a remotely incremented build number; its submit profile sends Android to the Play internal track as a draft. The first phone test uses `preview` on Android and `production` plus TestFlight on iOS. Rejected: Play internal testing for the first Android test, because Play takes the first upload only by hand in Play Console, after a store listing exists, which blocks a phone test on listing work. Rejected: ad hoc for the first iOS test, because it needs each test device's UDID registered, and TestFlight needs none.
+
+## D9. Chat runs on the Runs API and survives a dropped connection
+
+A message starts a detached run (`POST /v1/runs` with `session_id` and an `Idempotency-Key`), and its events stream from `GET /v1/runs/{id}/events`. When the connection drops (the phone locks, the OS suspends the app, a tunnel blips) the client reconnects with `Last-Event-ID` set to the last sequence number, so nothing repeats and nothing is lost; returning to the app reconnects at once. When the gateway has expired the event buffer (about five minutes unwatched) or truncated it, the client follows `GET /v1/runs/{id}` until the run ends, shows any approval it waits on, then reloads the stored transcript. Gateways without `/v1/runs` fall back to the session stream. Recommended by all three seats of the Fable council, 2026-11-29. Rejected: the session stream, which Hermes interrupts on disconnect, so locking the phone killed the run; an iOS background task, which buys about 30 seconds and adds review risk; a push relay for approvals, which breaks the no-backend promise. Read from Hermes source; not yet run against a live gateway.
+
+## D10. Next feature after background runs and local approval alerts: several gateways
+
+Chris picked this on the 2026-11-29 decision card. Saved gateways (for example home and VPS), switched without retyping a key. Not chosen this round: Face ID lock, chat rename with a model picker, image attachments.

@@ -5,15 +5,16 @@
  *   GET  /health, /v1/capabilities
  *   GET|POST /api/sessions, PATCH|DELETE /api/sessions/{id}
  *   GET  /api/sessions/{id}/messages?inline_images=false
- *   POST /api/sessions/{id}/chat/stream            (SSE)
- *   GET  /v1/runs/{run_id}                         (pending_controls)
+ *   POST /v1/runs, GET /v1/runs/{run_id}/events    (chat, D9; SSE with seq ids)
+ *   POST /api/sessions/{id}/chat/stream            (SSE, fallback for older gateways)
+ *   GET  /v1/runs/{run_id}                         (status, pending_controls)
  *   POST /v1/runs/{run_id}/approval | /stop
  *
  * `fetch` is injected: the app passes `expo/fetch`, whose response body is a
  * readable stream on iOS and Android; tests pass a fake.
  */
 
-import { toChatEvent, type ApprovalChoice, type ApprovalRequest, type ChatEvent } from './events';
+import { toChatEvent, type ApprovalChoice, type ApprovalRequest, type ChatEvent, type TerminalStatus } from './events';
 import {
   REQUIRED_FEATURES,
   type ConnectionReport,
@@ -22,7 +23,7 @@ import {
   type SessionSummary,
   type StreamHandle,
 } from './gateway';
-import { SseParser } from './sse';
+import { SseParser, type SseFrame } from './sse';
 
 interface ByteReader {
   read(): Promise<{ done: boolean; value?: Uint8Array }>;
@@ -60,6 +61,40 @@ export interface HermesClientOptions {
   baseUrl: string;
   apiKey: string;
   fetch: FetchLike;
+  /** Waits between reconnect attempts; the last value repeats. Tests pass [0]. */
+  retryDelaysMs?: readonly number[];
+  /** How often to poll run status once its event stream has expired. */
+  pollIntervalMs?: number;
+}
+
+const DEFAULT_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000] as const;
+/** Consecutive failed reconnects before giving up (about ten minutes at the default pace). */
+const MAX_RECONNECT_FAILURES = 45;
+const POLL_INTERVAL_MS = 3000;
+const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'interrupted'] as const;
+
+/** A sleep that `wake()` cuts short, so returning to the app reconnects at once. */
+class Waker {
+  private pending: (() => void) | null = null;
+  sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const t = setTimeout(done, ms);
+      const self = this;
+      function done() {
+        clearTimeout(t);
+        if (self.pending === done) self.pending = null;
+        resolve();
+      }
+      this.pending = done;
+    });
+  }
+  wake(): void {
+    this.pending?.();
+  }
+}
+
+function idempotencyKey(): string {
+  return `pg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 type Json = Record<string, unknown>;
@@ -135,11 +170,35 @@ async function errorFrom(res: FetchResponseLike, fallback: string): Promise<Herm
   return new HermesError(message, res.status, code);
 }
 
+class RetryableError extends HermesError {}
+
+function refusal(err: HermesError): HermesError {
+  if (err.code === 'permission_denied') {
+    err.message =
+      'This conversation belongs to another Hermes surface (CLI, desktop, or messaging). Start a new chat to talk from your phone.';
+  }
+  return err;
+}
+
+function messageOf(e: unknown): string {
+  return e instanceof HermesError ? e.message : `Connection lost: ${(e as Error).message}`;
+}
+
+function safeJson(data: string): unknown {
+  try {
+    return JSON.parse(data);
+  } catch {
+    return {};
+  }
+}
+
 export class HermesClient implements Gateway {
   readonly kind = 'hermes' as const;
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly fetchImpl: FetchLike;
+  private readonly retryDelays: readonly number[];
+  private readonly pollInterval: number;
 
   constructor(options: HermesClientOptions) {
     // D4: the bearer key never travels over plain HTTP, even from an old saved profile.
@@ -147,6 +206,8 @@ export class HermesClient implements Gateway {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     this.apiKey = options.apiKey;
     this.fetchImpl = options.fetch;
+    this.retryDelays = options.retryDelaysMs?.length ? options.retryDelaysMs : DEFAULT_RETRY_DELAYS_MS;
+    this.pollInterval = options.pollIntervalMs ?? POLL_INTERVAL_MS;
   }
 
   private headers(extra?: Record<string, string>): Record<string, string> {
@@ -242,8 +303,160 @@ export class HermesClient implements Gateway {
 
   sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void): StreamHandle {
     const controller = new AbortController();
-    const done = this.stream(sessionId, text, onEvent, controller.signal);
-    return { done, abort: () => controller.abort() };
+    const waker = new Waker();
+    const done = this.runTurn(sessionId, text, onEvent, controller.signal, waker);
+    return {
+      done,
+      abort: () => {
+        controller.abort();
+        waker.wake();
+      },
+      wake: () => waker.wake(),
+    };
+  }
+
+  private delay(failures: number): number {
+    return this.retryDelays[Math.min(failures, this.retryDelays.length) - 1] ?? 0;
+  }
+
+  /**
+   * D9: a turn is a detached run. Its events stream from `/v1/runs/{id}/events`,
+   * and a dropped connection (a locked phone, a tunnel blip) reconnects from the
+   * last sequence number instead of interrupting the run, which is what the
+   * session stream does on disconnect.
+   */
+  private async runTurn(
+    sessionId: string,
+    text: string,
+    onEvent: (event: ChatEvent) => void,
+    signal: AbortSignal,
+    waker: Waker,
+  ): Promise<void> {
+    let runId: string;
+    try {
+      const res = await this.fetchImpl(`${this.baseUrl}/v1/runs`, {
+        method: 'POST',
+        headers: this.headers({ 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }),
+        body: JSON.stringify({ input: text, session_id: sessionId }),
+        signal,
+      });
+      if (res.status === 404 || res.status === 405) return this.stream(sessionId, text, onEvent, signal);
+      if (!res.ok) throw refusal(await errorFrom(res, `The gateway refused the message (HTTP ${res.status}).`));
+      const id = str(asObject(JSON.parse((await res.text()) || '{}')).run_id);
+      if (!id) throw new HermesError('The gateway accepted the message but did not return a run id.');
+      runId = id;
+    } catch (e) {
+      if (!signal.aborted) onEvent({ type: 'error', message: messageOf(e) });
+      onEvent({ type: 'done' });
+      return;
+    }
+    onEvent({ type: 'run.started', runId, sessionId });
+
+    let lastSeq = -1;
+    let failures = 0;
+    let ended = false;
+    let stale = false;
+    const handle = (frame: SseFrame) => {
+      if (frame.id !== undefined && /^\d+$/.test(frame.id)) lastSeq = Number(frame.id);
+      const payload = asObject(safeJson(frame.data));
+      if (payload.event === 'replay.truncated') {
+        stale = true;
+        return;
+      }
+      const event = toChatEvent(frame);
+      if (event.type === 'run.terminal' && typeof payload.output === 'string' && payload.output.trim() !== '') {
+        onEvent({ type: 'assistant.completed', runId, content: payload.output });
+      }
+      onEvent(event);
+      if (event.type === 'run.terminal') ended = true;
+    };
+
+    while (!ended && !signal.aborted) {
+      try {
+        const res = await this.fetchImpl(`${this.baseUrl}/v1/runs/${encodeURIComponent(runId)}/events`, {
+          method: 'GET',
+          headers: this.headers({ Accept: 'text/event-stream', ...(lastSeq >= 0 ? { 'Last-Event-ID': String(lastSeq) } : {}) }),
+          signal,
+        });
+        if (res.status === 404) {
+          // The gateway expires an unwatched event buffer after a few minutes; the
+          // run itself may still be going, so follow its status instead.
+          await this.followStatus(runId, onEvent, signal, waker);
+          ended = true;
+          stale = true;
+          break;
+        }
+        if (!res.ok) {
+          const err = await errorFrom(res, `The gateway refused the run's events (HTTP ${res.status}).`);
+          if (res.status === 401 || res.status === 403) throw err;
+          throw new RetryableError(err.message);
+        }
+        if (!res.body) throw new RetryableError('The gateway response has no stream body.');
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        const parser = new SseParser();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value) {
+            for (const frame of parser.feed(decoder.decode(value, { stream: true }))) {
+              failures = 0;
+              handle(frame);
+            }
+          }
+        }
+        for (const frame of [...parser.feed(decoder.decode()), ...parser.end()]) handle(frame);
+        if (ended) break;
+        failures += 1;
+      } catch (e) {
+        if (signal.aborted) break;
+        if (e instanceof HermesError && !(e instanceof RetryableError)) {
+          onEvent({ type: 'error', message: e.message });
+          break;
+        }
+        failures += 1;
+      }
+      if (failures >= MAX_RECONNECT_FAILURES) {
+        onEvent({ type: 'error', message: 'Lost the connection to the gateway. The run may still finish there; reopen this chat to see its result.' });
+        stale = true;
+        break;
+      }
+      await waker.sleep(this.delay(failures));
+    }
+    if (stale && !signal.aborted) onEvent({ type: 'history.reload' });
+    onEvent({ type: 'done' });
+  }
+
+  /** Poll `GET /v1/runs/{id}` until the run ends, surfacing an approval it waits on. */
+  private async followStatus(runId: string, onEvent: (event: ChatEvent) => void, signal: AbortSignal, waker: Waker) {
+    const shown = new Set<string>();
+    while (!signal.aborted) {
+      let status: Json | null = null;
+      try {
+        status = asObject(await this.request('GET', `/v1/runs/${encodeURIComponent(runId)}`));
+      } catch (e) {
+        if (e instanceof HermesError && e.status === 404) return; // forgotten: the transcript is the record
+      }
+      const state = status ? str(status.status) : null;
+      if (status && state && (TERMINAL_RUN_STATUSES as readonly string[]).includes(state)) {
+        const output = str(status.output);
+        if (output && output.trim() !== '') onEvent({ type: 'assistant.completed', runId, content: output });
+        onEvent({ type: 'run.terminal', runId, status: state as TerminalStatus, error: str(status.error) ?? undefined });
+        return;
+      }
+      if (status && state === 'waiting_for_approval') {
+        const approval = asObject(status.approval);
+        const event = toChatEvent({ event: 'approval.request', data: JSON.stringify({ run_id: runId, ...approval }) });
+        if (event.type === 'approval.request') {
+          const key = event.approval.requestId ?? event.approval.command ?? 'approval';
+          if (!shown.has(key)) {
+            shown.add(key);
+            onEvent(event);
+          }
+        }
+      }
+      await waker.sleep(this.pollInterval);
+    }
   }
 
   private async stream(
@@ -265,12 +478,7 @@ export class HermesClient implements Gateway {
         signal,
       });
       if (!res.ok) {
-        const err = await errorFrom(res, `The gateway refused the message (HTTP ${res.status}).`);
-        if (err.code === 'permission_denied') {
-          err.message =
-            'This conversation belongs to another Hermes surface (CLI, desktop, or messaging). Start a new chat to talk from your phone.';
-        }
-        throw err;
+        throw refusal(await errorFrom(res, `The gateway refused the message (HTTP ${res.status}).`));
       }
       if (!res.body) throw new HermesError('The gateway response has no stream body.');
       const reader = res.body.getReader();
