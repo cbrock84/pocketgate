@@ -8,7 +8,8 @@ Draft copy for the App Store and Google Play. Every claim below is checked again
 - **Subtitle (App Store, 30 max):** Unofficial Hermes Agent client (30)
 - **Category:** Developer Tools (primary), Productivity (secondary)
 - **Price:** Free. No in-app purchases, ads, or account.
-- **Support URL:** https://github.com/cbrock84/pocketgate/issues
+- **Support URL:** https://chrisbrockllc.com/support/pocketgate
+- **Privacy policy URL:** https://chrisbrockllc.com/privacy/pocketgate
 - **Source:** https://github.com/cbrock84/pocketgate (MIT)
 
 ## App Store
@@ -76,6 +77,6 @@ Order: 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 connect c
 - **"Hermes" in keywords.** Left out on purpose. App Store guideline 2.3.7 bars other apps' and companies' names in keywords. The subtitle uses "Hermes Agent" to describe what the app connects to, which Chris set. Store review may still question it.
 - **Privacy answers.** Accurate by reading the code, not yet confirmed against what a device sends.
 - **Age rating.** The agent can show arbitrary text it generates. The questionnaire answer for "user-generated or unrestricted content" needs a decision.
-- **Privacy policy URL.** Both stores require one, even for an app that collects nothing. No page exists yet.
+- **Privacy policy URL.** Drafted at https://chrisbrockllc.com/privacy/pocketgate (support: /support/pocketgate) in cbrock84/chrisbrockllc-com PR 19; live once deployed. Not reviewed by a lawyer.
 - **Category.** Developer Tools is a guess. Productivity is the alternative.
 - **Screenshots come from the web build, not a device.** They show the same screens but no system status bar. Retake them from the TestFlight build before submitting.
