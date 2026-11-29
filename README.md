@@ -29,6 +29,7 @@ Pocketgate connects over HTTPS only. Plain `http://` addresses are refused, beca
 - Chats: list, create, delete (long-press), history.
 - Chat as detached runs (`POST /v1/runs`, events from `/v1/runs/{id}/events`) that survive a locked phone and reconnect without losing events (D9). Older gateways fall back to `POST /api/sessions/{id}/chat/stream`.
 - Approvals: "Allow once" / "Deny" through `POST /v1/runs/{id}/approval`, in both Hermes execution modes.
+- Approval alerts: a local notification when an approval waits after you leave the app, without the command on the lock screen (D12). No push server.
 - Agent replies render Markdown: headings, lists, code blocks, quotes, bold, italic, inline code, and links (web and mail links only).
 - Stop button (`POST /v1/runs/{id}/stop`).
 - Demo mode with scripted chats, a tool call, and an approval, for App Review and first-run exploration.

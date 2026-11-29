@@ -6,6 +6,7 @@ import { ChatStore } from '../core/chatStore';
 import { DemoGateway } from '../core/demoGateway';
 import type { Gateway } from '../core/gateway';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
+import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
 import { clearProfile, loadProfile, saveProfile, type Profile } from './profileStore';
 
 // expo/fetch streams response bodies on iOS and Android; the global fetch does not.
@@ -52,6 +53,20 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       if (next === 'active') chats.wakeAll();
     });
     return () => sub.remove();
+  }, [chats]);
+
+  // A run waiting on an approval alerts the person once they leave the app (D12).
+  // Permission is asked the first time an approval is on screen, with its reason in view.
+  useEffect(() => {
+    if (!chats) return;
+    const stopAlerts = startApprovalAlerts(chats);
+    const unsubscribe = chats.subscribe(() => {
+      if (AppState.currentState === 'active' && chats.pendingApprovals().length > 0) void askForAlertsOnce();
+    });
+    return () => {
+      unsubscribe();
+      stopAlerts();
+    };
   }, [chats]);
 
   // A replaced or signed-out gateway must not keep streams (and its key) alive.

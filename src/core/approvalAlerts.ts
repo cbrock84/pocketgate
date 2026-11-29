@@ -1,0 +1,90 @@
+/**
+ * Decides when an approval deserves a system alert (D12).
+ *
+ * The person sees approvals on screen while the app is in front, so nothing is
+ * sent then. When the app leaves the foreground, each approval still waiting
+ * gets one alert, and so does each new one that arrives while the OS still
+ * lets the app run. Alerts are local: no push token, no relay, no server.
+ *
+ * Alert text stays generic. The command can carry paths or secrets, and a
+ * notification shows on the lock screen, so it is only shown inside the app.
+ */
+
+import type { PendingApproval } from './chatStore';
+
+export interface ApprovalAlert {
+  /** Stable per approval, so the platform can replace or clear it. */
+  key: string;
+  sessionId: string;
+  title: string;
+  body: string;
+}
+
+export interface AlertSink {
+  show(alert: ApprovalAlert): void;
+  /** The approval was answered or its run ended; take its alert down. */
+  clear(key: string): void;
+}
+
+export interface ApprovalSource {
+  pendingApprovals(): PendingApproval[];
+  subscribe(listener: () => void): () => void;
+}
+
+export function alertKey(p: PendingApproval): string {
+  return `${p.sessionId}:${p.itemId}`;
+}
+
+export function alertFor(p: PendingApproval): ApprovalAlert {
+  return {
+    key: alertKey(p),
+    sessionId: p.sessionId,
+    title: 'Your agent is waiting for you',
+    body: 'A command needs your approval before it runs.',
+  };
+}
+
+export class ApprovalAlerts {
+  private foreground = true;
+  /** Approvals already alerted, so each one alerts at most once. */
+  private readonly alerted = new Set<string>();
+  private unsubscribe: (() => void) | null = null;
+
+  constructor(
+    private readonly source: ApprovalSource,
+    private readonly sink: AlertSink,
+  ) {}
+
+  start(): void {
+    if (this.unsubscribe) return;
+    this.unsubscribe = this.source.subscribe(() => this.sync());
+  }
+
+  stop(): void {
+    this.unsubscribe?.();
+    this.unsubscribe = null;
+  }
+
+  setForeground(active: boolean): void {
+    this.foreground = active;
+    this.sync();
+  }
+
+  private sync(): void {
+    const pending = this.source.pendingApprovals();
+    const live = new Set(pending.map(alertKey));
+    for (const key of [...this.alerted]) {
+      if (!live.has(key)) {
+        this.alerted.delete(key);
+        this.sink.clear(key);
+      }
+    }
+    if (this.foreground) return;
+    for (const p of pending) {
+      const key = alertKey(p);
+      if (this.alerted.has(key)) continue;
+      this.alerted.add(key);
+      this.sink.show(alertFor(p));
+    }
+  }
+}
