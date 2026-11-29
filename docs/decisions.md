@@ -29,3 +29,7 @@ Chosen by Chris, 2026-11-28 (direction C, mockups at https://claude.ai/artifact/
 ## D7. Hold to allow, except under a screen reader
 
 "Allow once" needs a 0.6 s press and hold, so a stray touch on a sheet that rose under a thumb cannot run a command. With VoiceOver or TalkBack on, a single activation allows: those already require a deliberate double tap, and holding through them is unreliable. Rejected: a plain tap (too easy to hit by accident) and a confirm dialog (two taps that train people to tap through).
+
+## D8. First test builds: internal distribution, then the stores
+
+`eas.json` has two profiles. `preview` is internal distribution: an APK that installs straight from its EAS page on Android, and an ad hoc build on iOS. `production` builds store binaries with a remotely incremented build number; its submit profile sends Android to the Play internal track as a draft. The first phone test uses `preview` on Android and `production` plus TestFlight on iOS. Rejected: Play internal testing for the first Android test, because Play takes the first upload only by hand in Play Console, after a store listing exists, which blocks a phone test on listing work. Rejected: ad hoc for the first iOS test, because it needs each test device's UDID registered, and TestFlight needs none.

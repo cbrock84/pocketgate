@@ -2,6 +2,7 @@
   "expo": {
     "name": "Pocketgate",
     "slug": "pocketgate",
+    "owner": "chris-brock-llc",
     "scheme": "pocketgate",
     "version": "0.1.0",
     "orientation": "portrait",
