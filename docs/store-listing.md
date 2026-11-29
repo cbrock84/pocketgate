@@ -64,13 +64,12 @@ Draft copy for the App Store and Google Play. Every claim below is checked again
 
 ## Screenshots
 
-To make from the web build at the device sizes each store requires, light and dark:
+First set in the project files under `pocketgate/store-screens/`, rendered from the web build of this branch in demo mode, light and dark:
 
-1. Chats list with a chat under "Needs you"
-2. A chat with streamed text and an open steps row
-3. The approval sheet, "Hold to allow once"
-4. The connect checklist
-5. Settings
+- `ios-6.9/` at 1320 × 2868 (App Store 6.9" display)
+- `android/` at 1080 × 2400 (Play phone)
+
+Order: 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 connect checklist.
 
 ## Unresolved
 
@@ -79,3 +78,4 @@ To make from the web build at the device sizes each store requires, light and da
 - **Age rating.** The agent can show arbitrary text it generates. The questionnaire answer for "user-generated or unrestricted content" needs a decision.
 - **Privacy policy URL.** Both stores require one, even for an app that collects nothing. No page exists yet.
 - **Category.** Developer Tools is a guess. Productivity is the alternative.
+- **Screenshots come from the web build, not a device.** They show the same screens but no system status bar. Retake them from the TestFlight build before submitting.
