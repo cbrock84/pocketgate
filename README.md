@@ -46,5 +46,5 @@ pnpm start          # Expo dev server
 
 ## Known limits
 
-- Hermes interrupts a run when its stream disconnects, so leaving the chat screen or backgrounding the app for long stops the run.
+- Hermes interrupts a run when its stream disconnects. Leaving a chat no longer does that (D6), but the OS suspends a backgrounded app, which drops the stream and stops the run.
 - Sessions created by the Hermes CLI, desktop, or messaging surfaces can be listed but not continued over the API (Hermes returns `409 permission_denied`).
