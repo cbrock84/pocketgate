@@ -1,0 +1,53 @@
+name: EAS build
+# A merge to main that can change the native app queues an Android preview
+# build on EAS, so a tester always has a current APK. JavaScript-only merges
+# skip it: EAS build minutes are metered.
+#
+# Needs the repository secret EXPO_TOKEN (an Expo robot token for
+# chris-brock-llc). Without it the job is skipped, not failed.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform
+        type: choice
+        options: [android, ios, all]
+        default: android
+      profile:
+        description: Build profile
+        type: choice
+        options: [preview, production]
+        default: preview
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - id: gate
+        name: Decide whether to build
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then echo "build=false" >> "$GITHUB_OUTPUT"; echo "EXPO_TOKEN is not set; skipping."; exit 0; fi
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then echo "build=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed=$(git diff --name-only HEAD^ HEAD)
+          if printf '%s\n' "$changed" | grep -Eq '^(package\.json|pnpm-lock\.yaml|app\.json|eas\.json|\.npmrc|assets/)'; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"; echo "No native-side change; skipping."
+          fi
+      - if: steps.gate.outputs.build == 'true'
+        uses: pnpm/action-setup@v4
+      - if: steps.gate.outputs.build == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - if: steps.gate.outputs.build == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.gate.outputs.build == 'true'
+        run: npx eas-cli@latest build --platform "${{ inputs.platform || 'android' }}" --profile "${{ inputs.profile || 'preview' }}" --non-interactive --no-wait
