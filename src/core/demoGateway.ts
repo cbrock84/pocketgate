@@ -37,7 +37,10 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
     title: 'Summarize open PRs',
     messages: [
       ['user', 'Summarize my open pull requests.'],
-      ['assistant', 'You have two open pull requests: a dependency bump and a README fix. Neither has failing checks.'],
+      [
+        'assistant',
+        'You have **two** open pull requests, and neither has failing checks:\n\n1. **Bump `expo` to 58.1**: dependency update, ready to merge.\n2. **Fix README typos**: waiting on review.',
+      ],
     ],
   },
 ];
@@ -185,7 +188,7 @@ export class DemoGateway implements Gateway {
             onEvent({ type: 'tool.started', runId, tool: 'terminal', preview: 'rm -rf ~/.cache/pip' });
             await sleep();
             onEvent({ type: 'tool.completed', runId, tool: 'terminal', preview: '', failed: false });
-            answer = 'Done. I cleared the pip cache and freed about 6 GB. The disk is now 85% full.';
+            answer = 'Done. I cleared the pip cache and freed about **6 GB**. The disk is now `85%` full.';
           }
         } else {
           answer =

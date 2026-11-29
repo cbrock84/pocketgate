@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { Row } from '../core/rows';
+import { Markdown } from './Markdown';
 import { StepsChip } from './StepsChip';
 import { themed, useTheme, font, radius } from './theme';
 
@@ -25,10 +26,7 @@ export function ChatItemView({ row, onReview }: Props) {
     case 'assistant':
       return (
         <View style={[styles.bubble, styles.agent]}>
-          <Text selectable style={styles.text}>
-            {row.text}
-            {row.streaming ? <Text style={{ color: t.accent }}> ▍</Text> : null}
-          </Text>
+          <Markdown text={row.text} trailing={row.streaming ? <Text style={{ color: t.accent }}> ▍</Text> : null} />
         </View>
       );
     case 'steps':
