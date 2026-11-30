@@ -4,7 +4,7 @@ Draft copy for the App Store and Google Play. Every claim below is checked again
 
 ## Shared
 
-- **Name:** Pocketgate
+- **Name (App Store):** Pocketgate: AI Agent Client (chosen by Chris 2026-11-30; "Pocketgate" alone was taken). The app and its home-screen label stay Pocketgate.
 - **Subtitle (App Store, 30 max):** Unofficial Hermes Agent client (30)
 - **Category:** Developer Tools (primary), Productivity (secondary)
 - **Price:** Free. No in-app purchases, ads, or account.
