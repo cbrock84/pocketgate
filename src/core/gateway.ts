@@ -7,6 +7,7 @@
  */
 
 import type { ApprovalChoice, ApprovalRequest, ChatEvent } from './events';
+import type { ServerSource } from './serverStats';
 
 export interface SessionSummary {
   id: string;
@@ -56,6 +57,8 @@ export interface Gateway {
   dispose?(): void;
   /** Full-text search of stored sessions. Only the dashboard offers it (D11). */
   searchSessions?(query: string): Promise<SessionSummary[]>;
+  /** Host stats, usage, scheduled jobs and status for the Server tab (D18). Dashboard and demo only. */
+  readonly server?: ServerSource;
 }
 
 /** Features the chat flow depends on. Missing ones are reported, not fatal. */

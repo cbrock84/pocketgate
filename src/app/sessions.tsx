@@ -249,11 +249,26 @@ export default function Sessions() {
       <Stack.Screen
         options={{
           headerRight: () => (
-            <Pressable accessibilityRole="button" onPress={() => router.push('/settings')} style={styles.headerButton}>
-              <Text style={styles.headerLink} maxFontSizeMultiplier={1.4}>
-                Settings
-              </Text>
-            </Pressable>
+            <View style={styles.headerButtons}>
+              {gateway.server ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Server"
+                  accessibilityHint="Shows server health, usage and scheduled jobs"
+                  onPress={() => router.push('/server')}
+                  style={styles.headerButton}
+                >
+                  <Text style={styles.headerLink} maxFontSizeMultiplier={1.4}>
+                    Server
+                  </Text>
+                </Pressable>
+              ) : null}
+              <Pressable accessibilityRole="button" onPress={() => router.push('/settings')} style={styles.headerButton}>
+                <Text style={styles.headerLink} maxFontSizeMultiplier={1.4}>
+                  Settings
+                </Text>
+              </Pressable>
+            </View>
           ),
         }}
       />
@@ -396,8 +411,9 @@ const useStyles = themed((t) =>
   header: { paddingHorizontal: 20, paddingBottom: 4, gap: 14 },
   titleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   largeTitle: { ...largeTitle, color: t.text },
-  headerButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end', marginRight: Platform.OS === 'web' ? 20 : 0 },
+  headerButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end' },
   headerLink: { fontFamily: font.semibold, fontSize: 16, color: t.link },
+  headerButtons: { flexDirection: 'row', gap: 20, marginRight: Platform.OS === 'web' ? 20 : 0 },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',

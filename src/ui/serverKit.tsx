@@ -1,0 +1,209 @@
+/**
+ * Shared pieces of the Server tab screens (D18): polling, cards, the
+ * "Needs you" strip and the demo label.
+ */
+
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+
+import { readableInset } from '../core/layout';
+import type { ServerSource } from '../core/serverStats';
+import { useGatewayContext } from '../platform/GatewayProvider';
+import { themed, useTheme, font, radius } from './theme';
+import { useLayout } from './useLayout';
+
+export type Loaded<T> = { status: 'loading' } | { status: 'ok'; value: T } | { status: 'error'; message: string };
+
+/**
+ * Calls `load` now and every `everyMs` while the app is in the foreground.
+ * A failed poll keeps the last good value so a blip does not blank the screen.
+ */
+export function usePoll<T>(load: () => Promise<T>, everyMs: number | null, deps: readonly unknown[]): [Loaded<T>, () => Promise<void>] {
+  const [state, setState] = useState<Loaded<T>>({ status: 'loading' });
+  const alive = useRef(true);
+  const run = useCallback(async () => {
+    try {
+      const value = await load();
+      if (alive.current) setState({ status: 'ok', value });
+    } catch (e) {
+      if (alive.current) setState((s) => (s.status === 'ok' ? s : { status: 'error', message: e instanceof Error ? e.message : String(e) }));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+
+  useEffect(() => {
+    alive.current = true;
+    void run();
+    if (everyMs === null) return () => void (alive.current = false);
+    let timer: ReturnType<typeof setInterval> | null = setInterval(() => void run(), everyMs);
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active' && !timer) {
+        void run();
+        timer = setInterval(() => void run(), everyMs);
+      } else if (s !== 'active' && timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    });
+    return () => {
+      alive.current = false;
+      if (timer) clearInterval(timer);
+      sub.remove();
+    };
+  }, [run, everyMs]);
+
+  return [state, run];
+}
+
+/** The active gateway's Server source, or null in Basic mode. */
+export function useServerSource(): { server: ServerSource | null; demo: boolean } {
+  const { state } = useGatewayContext();
+  if (state.status !== 'ready') return { server: null, demo: false };
+  return { server: state.gateway.server ?? null, demo: state.profile.mode === 'demo' };
+}
+
+/** Scrolling page with pull-to-refresh, centered at a readable width. */
+export function ServerPage({ children, onRefresh }: { children: ReactNode; onRefresh?: () => Promise<void> }) {
+  const styles = useStyles();
+  const t = useTheme();
+  const { width } = useLayout();
+  const [refreshing, setRefreshing] = useState(false);
+  const side = readableInset(width, 16);
+  return (
+    <ScrollView
+      style={styles.flex}
+      contentContainerStyle={[styles.page, { paddingHorizontal: side }]}
+      refreshControl={
+        onRefresh ? (
+          <RefreshControl
+            tintColor={t.muted}
+            refreshing={refreshing}
+            onRefresh={() => {
+              setRefreshing(true);
+              void onRefresh().finally(() => setRefreshing(false));
+            }}
+          />
+        ) : undefined
+      }
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
+/** Content width inside a ServerPage card, for sizing charts. */
+export function useCardWidth(): number {
+  const { width } = useLayout();
+  return width - 2 * readableInset(width, 16) - 2 * 18;
+}
+
+export function Card({ title, children, onPress, action }: { title?: string; children: ReactNode; onPress?: () => void; action?: string }) {
+  const styles = useStyles();
+  const t = useTheme();
+  const body = (
+    <>
+      {title ? (
+        <View style={styles.cardHead}>
+          <Text accessibilityRole="header" style={styles.cardTitle}>
+            {title}
+          </Text>
+          {action ? <Text style={[styles.small, { color: t.link }]}>{action} ›</Text> : null}
+        </View>
+      ) : null}
+      {children}
+    </>
+  );
+  return onPress ? (
+    <Pressable accessibilityRole="button" accessibilityHint={action} onPress={onPress} style={({ pressed }) => [styles.card, pressed && { opacity: 0.85 }]}>
+      {body}
+    </Pressable>
+  ) : (
+    <View style={styles.card}>{body}</View>
+  );
+}
+
+/** The one thing that needs the person. Amber is reserved for this (D5). */
+export function NeedsYou({ text }: { text: string }) {
+  const styles = useStyles();
+  return (
+    <View accessibilityRole="alert" style={styles.needs}>
+      <Text style={styles.needsLabel}>Needs you</Text>
+      <Text style={styles.needsText}>{text}</Text>
+    </View>
+  );
+}
+
+export function DemoNote() {
+  const styles = useStyles();
+  return <Text style={styles.small}>Demo data. Connect your own gateway in Settings to see your server.</Text>;
+}
+
+export function Notice({ title, body }: { title: string; body: string }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.notice}>
+      <Text style={styles.noticeTitle}>{title}</Text>
+      <Text style={styles.small}>{body}</Text>
+    </View>
+  );
+}
+
+/** Two-column label/value row. Values are monospaced. */
+export function Stat({ label, value }: { label: string; value: string }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.stat}>
+      <Text style={styles.statLabel}>{label}</Text>
+      <Text selectable style={styles.statValue} numberOfLines={1}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+export function Segmented<T extends string | number>({ options, value, onChange }: { options: ReadonlyArray<{ value: T; label: string }>; value: T; onChange: (v: T) => void }) {
+  const styles = useStyles();
+  return (
+    <View accessibilityRole="tablist" style={styles.seg}>
+      {options.map((o) => {
+        const on = o.value === value;
+        return (
+          <Pressable
+            key={String(o.value)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+            onPress={() => onChange(o.value)}
+            style={[styles.segItem, on && styles.segOn]}
+          >
+            <Text style={[styles.segText, on && styles.segTextOn]}>{o.label}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+export const useServerStyles = themed((t) =>
+  StyleSheet.create({
+    flex: { flex: 1, backgroundColor: t.bg },
+    page: { paddingVertical: 16, gap: 14 },
+    card: { backgroundColor: t.surface, borderRadius: radius.card, borderWidth: 1, borderColor: t.surfaceBorder, padding: 18, gap: 12 },
+    cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+    cardTitle: { fontFamily: font.bold, fontSize: 13, color: t.muted, textTransform: 'uppercase', letterSpacing: 1 },
+    small: { fontSize: 13, lineHeight: 19, color: t.muted },
+    needs: { backgroundColor: t.amberBg, borderColor: t.amberBorder, borderWidth: 1, borderRadius: radius.card, padding: 16, gap: 4 },
+    needsLabel: { fontFamily: font.bold, fontSize: 13, color: t.amberText, textTransform: 'uppercase', letterSpacing: 1 },
+    needsText: { fontFamily: font.semibold, fontSize: 16, color: t.text },
+    notice: { backgroundColor: t.surface, borderRadius: radius.card, padding: 20, gap: 6 },
+    noticeTitle: { fontFamily: font.bold, fontSize: 17, color: t.text },
+    stat: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, minHeight: 28 },
+    statLabel: { fontSize: 15, color: t.muted },
+    statValue: { fontFamily: font.mono, fontSize: 15, color: t.text, flexShrink: 1 },
+    seg: { flexDirection: 'row', backgroundColor: t.raised, borderRadius: 12, padding: 3 },
+    segItem: { flex: 1, minHeight: 36, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+    segOn: { backgroundColor: t.surface },
+    segText: { fontFamily: font.semibold, fontSize: 14, color: t.muted },
+    segTextOn: { color: t.text },
+  }),
+);
+const useStyles = useServerStyles;

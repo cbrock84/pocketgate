@@ -70,6 +70,9 @@ function RootStack() {
           <Stack.Screen name="sessions" options={{ title: '', headerBackVisible: false }} />
           <Stack.Screen name="chat/[id]" options={{ title: 'Chat' }} />
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+          <Stack.Screen name="server/index" options={{ title: 'Server' }} />
+          <Stack.Screen name="server/usage" options={{ title: 'Usage' }} />
+          <Stack.Screen name="server/activity" options={{ title: 'Activity' }} />
         </Stack.Protected>
       </Stack>
     </>

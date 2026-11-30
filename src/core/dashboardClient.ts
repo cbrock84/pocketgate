@@ -18,6 +18,13 @@ import type { ApprovalChoice, ApprovalRequest, ChatEvent, TerminalStatus } from 
 import type { ConnectionReport, Gateway, HistoryMessage, SessionSummary, StreamHandle } from './gateway';
 import { SignInExpired, type DashboardLogin } from './dashboardAuth';
 import { HermesError, Waker, toHistoryMessage, toSessionSummary, type FetchLike } from './hermesClient';
+import {
+  parseCronJobs,
+  parseStatus,
+  parseSystemStats,
+  parseUsage,
+  type ServerSource,
+} from './serverStats';
 import { RpcRefused, RpcSocket, type OpenSocket, type RpcEvent, type ServerRequest } from './rpcSocket';
 
 export interface DashboardClientOptions {
@@ -176,6 +183,27 @@ export class DashboardClient implements Gateway {
     if (!ticket) throw new HermesError('The dashboard did not issue a connection ticket.');
     return `${this.wsBase}?ticket=${encodeURIComponent(ticket)}`;
   }
+
+  /**
+   * GET-only reads for the Server tab (D18). A 404 means this Hermes, or the proxy in
+   * front of it, does not serve that path: the card is hidden rather than shown as an error.
+   */
+  private async optional<T>(path: string, parse: (body: unknown) => T): Promise<T | null> {
+    try {
+      return parse(await this.request('GET', path));
+    } catch (e) {
+      if (e instanceof HermesError && e.status === 404) return null;
+      throw e;
+    }
+  }
+
+  readonly server: ServerSource = {
+    getSystemStats: () => this.optional('/api/system/stats', parseSystemStats),
+    getUsage: (days) =>
+      this.optional(`/api/analytics/usage?days=${Math.min(365, Math.max(1, Math.round(days)))}`, parseUsage),
+    getCronJobs: () => this.optional('/api/cron/jobs', parseCronJobs),
+    getStatus: () => this.optional('/api/status', parseStatus),
+  };
 
   async testConnection(): Promise<ConnectionReport> {
     try {
