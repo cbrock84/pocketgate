@@ -1,3 +1,4 @@
+import { chatReducer, initialChatState } from '../transcript';
 import { describe, expect, it } from 'vitest';
 import type { ChatEvent } from '../events';
 import { HermesClient, type FetchInitLike, type FetchLike, type FetchResponseLike } from '../hermesClient';
@@ -173,6 +174,28 @@ describe('HermesClient runs transport (D9)', () => {
     expect(calls[1]?.url).toBe('https://h:8642/v1/runs/r1/events');
     expect(events.map((e) => e.type)).toEqual(['run.started', 'assistant.delta', 'assistant.completed', 'run.terminal', 'done']);
     expect(events[2]).toMatchObject({ content: 'Hi there' });
+  });
+
+  it('carries the server error of a failed run to the transcript instead of an empty reply', async () => {
+    const { client } = runsFake([
+      () =>
+        streamRes([
+          frame(0, {
+            event: 'run.failed',
+            run_id: 'r1',
+            completed: false,
+            partial: false,
+            interrupted: false,
+            error: 'xAI sign-in expired. Run hermes auth login xai.',
+          }),
+        ]),
+    ]);
+    const events: ChatEvent[] = [];
+    await client.sendMessage('s1', 'hello', (e) => events.push(e)).done;
+    expect(events).toContainEqual(expect.objectContaining({ type: 'run.terminal', status: 'failed', error: 'xAI sign-in expired. Run hermes auth login xai.' }));
+    const state = events.reduce(chatReducer, chatReducer(initialChatState, { type: 'local.send', text: 'hello' }));
+    expect(state.items.at(-1)).toMatchObject({ kind: 'notice', tone: 'error', text: 'xAI sign-in expired. Run hermes auth login xai.' });
+    expect(state.items.some((i) => i.kind === 'assistant')).toBe(false);
   });
 
   it('reconnects after a dropped stream from the last sequence number, without repeating events', async () => {
