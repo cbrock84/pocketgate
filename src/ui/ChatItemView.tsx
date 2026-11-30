@@ -1,6 +1,9 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { useEffect, useState } from 'react';
+import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
 
 import type { Row } from '../core/rows';
+import { haptic } from './haptics';
 import { Markdown } from './Markdown';
 import { StepsChip } from './StepsChip';
 import { themed, useTheme, font, radius } from './theme';
@@ -25,8 +28,11 @@ export function ChatItemView({ row, onReview }: Props) {
       );
     case 'assistant':
       return (
-        <View style={[styles.bubble, styles.agent]}>
-          <Markdown text={row.text} trailing={row.streaming ? <Text style={{ color: t.accent }}> ▍</Text> : null} />
+        <View style={styles.agentWrap}>
+          <View style={[styles.bubble, styles.agent]}>
+            <Markdown text={row.text} trailing={row.streaming ? <Text style={{ color: t.accent }}> ▍</Text> : null} />
+          </View>
+          {row.streaming ? null : <ReplyActions text={row.text} />}
         </View>
       );
     case 'steps':
@@ -69,12 +75,51 @@ export function ChatItemView({ row, onReview }: Props) {
   }
 }
 
+/** Copy and Share under a finished reply: visible, so nobody has to discover a long press. */
+function ReplyActions({ text }: { text: string }) {
+  const styles = useStyles();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <View style={styles.actions}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={copied ? 'Copied' : 'Copy reply'}
+        hitSlop={10}
+        onPress={() =>
+          void Clipboard.setStringAsync(text).then(() => {
+            haptic.tap();
+            setCopied(true);
+          })
+        }
+        style={({ pressed }) => [styles.action, pressed && { opacity: 0.6 }]}
+      >
+        <Text style={styles.actionText}>{copied ? 'Copied' : 'Copy'}</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Share reply"
+        hitSlop={10}
+        onPress={() => void Share.share({ message: text }).catch(() => undefined)}
+        style={({ pressed }) => [styles.action, pressed && { opacity: 0.6 }]}
+      >
+        <Text style={styles.actionText}>Share</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 const useStyles = themed((t) =>
   StyleSheet.create({
   bubble: { maxWidth: '88%', marginVertical: 5, paddingHorizontal: 16, paddingVertical: 12 },
   user: { alignSelf: 'flex-end', backgroundColor: t.userBubble, borderRadius: radius.card, borderBottomRightRadius: 8 },
   agent: {
     alignSelf: 'flex-start',
+    maxWidth: '100%',
     backgroundColor: t.surface,
     borderWidth: 1,
     borderColor: t.surfaceBorder,
@@ -82,6 +127,10 @@ const useStyles = themed((t) =>
     borderBottomLeftRadius: 8,
   },
   text: { fontSize: 16, lineHeight: 24, color: t.text },
+  agentWrap: { alignSelf: 'flex-start', maxWidth: '88%' },
+  actions: { flexDirection: 'row', gap: 18, paddingHorizontal: 8, marginBottom: 4 },
+  action: { minHeight: 28, justifyContent: 'center' },
+  actionText: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
   waiting: {
     flexDirection: 'row',
     alignItems: 'center',
