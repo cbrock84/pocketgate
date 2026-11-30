@@ -2,8 +2,9 @@ import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { detectTransport } from '../core/detect';
 import { normalizeBaseUrl } from '../core/url';
-import { gatewayFor, useGatewayContext } from '../platform/GatewayProvider';
+import { gatewayFor, streamingFetch, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { useReduceMotion } from '../ui/motion';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
@@ -13,11 +14,12 @@ type StepIndex = 0 | 1 | 2;
 export default function Connect() {
   const styles = useStyles();
   const t = useTheme();
-  const { activate } = useGatewayContext();
+  const { connect: save } = useGatewayContext();
   const reduceMotion = useReduceMotion();
   const [step, setStep] = useState<StepIndex>(0);
   const [address, setAddress] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -29,14 +31,22 @@ export default function Connect() {
   async function connect() {
     const check = normalizeBaseUrl(address);
     if (!check.ok) return setMessage(check.message);
-    if (apiKey.trim() === '') return setMessage('Enter the API_SERVER_KEY from ~/.hermes/.env.');
+    if (apiKey.trim() === '') return setMessage('Enter the session token (or API key) from ~/.hermes/.env.');
     setBusy(true);
     setMessage(null);
-    const profile = { mode: 'hermes' as const, baseUrl: check.baseUrl, apiKey: apiKey.trim() };
-    const report = await gatewayFor(profile).testConnection();
+    // D11: the server says which kind it is; the person is never asked.
+    const detected = await detectTransport(streamingFetch, check.baseUrl);
+    if (!detected.ok) {
+      setBusy(false);
+      return setMessage(detected.message);
+    }
+    const saved = { baseUrl: check.baseUrl, secret: apiKey.trim(), transport: detected.transport };
+    const probe = gatewayFor(saved);
+    const report = await probe.testConnection();
+    probe.dispose?.();
     setBusy(false);
     if (!report.ok) return setMessage(report.message);
-    await activate(profile);
+    await save({ ...saved, name: name.trim() });
     router.replace('/sessions');
   }
 
@@ -48,19 +58,24 @@ export default function Connect() {
         </Text>
         <Text style={styles.lede}>Three steps. The first two happen on the machine that runs your agent.</Text>
 
-        <Step index={0} current={step} title="Turn on the API server" onOpen={() => go(0)}>
-          <Text style={styles.body}>Add these lines to ~/.hermes/.env, then restart with hermes gateway.</Text>
+        <Step index={0} current={step} title="Turn on remote access" onOpen={() => go(0)}>
+          <Text style={styles.body}>
+            Recommended: the Hermes dashboard. It adds search and keeps chats going when the connection drops. Add this
+            line to ~/.hermes/.env, then run hermes dashboard.
+          </Text>
+          <Code>{'HERMES_DASHBOARD_SESSION_TOKEN=<a long random token>'}</Code>
+          <Text style={styles.body}>Or use the API server (Basic mode), then restart with hermes gateway:</Text>
           <Code>{'API_SERVER_ENABLED=true\nAPI_SERVER_KEY=<a long random key>'}</Code>
           <Button label="Done" variant="quiet" compact onPress={() => go(1)} />
         </Step>
 
         <Step index={1} current={step} title="Give it an HTTPS address" onOpen={() => go(1)}>
           <Text style={styles.body}>
-            The gateway listens on 127.0.0.1:8642. Tailscale gives it an address your phone can reach, with a valid
-            certificate:
+            The dashboard listens on 127.0.0.1:9119 (the API server on 8642). Tailscale gives it an address your phone
+            can reach, with a valid certificate:
           </Text>
-          <Code>tailscale serve 8642</Code>
-          <Text style={styles.body}>Pocketgate only connects over https://, so your key is always encrypted.</Text>
+          <Code>{'tailscale serve 9119'}</Code>
+          <Text style={styles.body}>Pocketgate only connects over https://, so your token is always encrypted.</Text>
           <Button label="Done" variant="quiet" compact onPress={() => go(2)} />
         </Step>
 
@@ -77,11 +92,11 @@ export default function Connect() {
             textContentType="URL"
             style={styles.input}
           />
-          <Text style={styles.label}>API key</Text>
+          <Text style={styles.label}>Session token or API key</Text>
           <TextInput
             value={apiKey}
             onChangeText={setApiKey}
-            placeholder="API_SERVER_KEY"
+            placeholder="From ~/.hermes/.env"
             placeholderTextColor={t.muted}
             autoCapitalize="none"
             autoCorrect={false}
@@ -90,6 +105,16 @@ export default function Connect() {
             style={styles.input}
           />
           <Text style={styles.hint}>Stored only in this device’s secure keychain.</Text>
+          <Text style={styles.label}>Name (optional)</Text>
+          <TextInput
+            value={name}
+            onChangeText={setName}
+            placeholder="Home, VPS…"
+            placeholderTextColor={t.muted}
+            autoCorrect={false}
+            maxLength={40}
+            style={styles.input}
+          />
           {message ? (
             <Text accessibilityLiveRegion="polite" style={styles.error}>
               {message}

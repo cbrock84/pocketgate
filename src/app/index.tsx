@@ -1,16 +1,17 @@
 import { Redirect, router } from 'expo-router';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { hostOf } from '../core/gatewayBook';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { GateGlyph } from '../ui/GateGlyph';
-import { themed, useTheme, font, largeTitle } from '../ui/theme';
+import { themed, useTheme, font, largeTitle, radius } from '../ui/theme';
 
 export default function Welcome() {
   const styles = useStyles();
   const t = useTheme();
-  const { state, activate } = useGatewayContext();
+  const { state, book, switchTo, enterDemo } = useGatewayContext();
 
   if (state.status === 'loading') {
     return (
@@ -35,11 +36,31 @@ export default function Welcome() {
         </Text>
       </View>
       <View style={styles.actions}>
-        <Button label="Connect my gateway" onPress={() => router.push('/connect')} />
+        {book.gateways.map((g) => (
+          <Pressable
+            key={g.id}
+            accessibilityRole="button"
+            accessibilityLabel={`Open ${g.name}`}
+            onPress={() => void switchTo(g.id).then(() => router.replace('/sessions'))}
+            style={styles.saved}
+          >
+            <Text style={styles.savedName} numberOfLines={1}>
+              {g.name}
+            </Text>
+            <Text style={styles.savedHost} numberOfLines={1}>
+              {hostOf(g.baseUrl)}
+            </Text>
+          </Pressable>
+        ))}
+        <Button
+          label={book.gateways.length > 0 ? 'Add another gateway' : 'Connect my gateway'}
+          variant={book.gateways.length > 0 ? 'secondary' : undefined}
+          onPress={() => router.push('/connect')}
+        />
         <Button
           label="Try the demo"
           variant="secondary"
-          onPress={() => activate({ mode: 'demo' }).then(() => router.replace('/sessions'))}
+          onPress={() => enterDemo().then(() => router.replace('/sessions'))}
         />
         <Text style={styles.small}>Not affiliated with or endorsed by Nous Research. Hermes Agent is their project.</Text>
       </View>
@@ -57,5 +78,8 @@ const useStyles = themed((t) =>
   p: { fontSize: 17, lineHeight: 26, color: t.text, marginTop: 14 },
   small: { fontSize: 13, lineHeight: 18, color: t.muted, textAlign: 'center', marginTop: 4 },
   actions: { gap: 12 },
+  saved: { backgroundColor: t.surface, borderRadius: radius.card, paddingHorizontal: 18, paddingVertical: 14, gap: 2 },
+  savedName: { fontFamily: font.bold, fontSize: 17, color: t.text },
+  savedHost: { fontSize: 14, color: t.muted },
   }),
 );

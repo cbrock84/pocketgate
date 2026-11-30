@@ -1,11 +1,11 @@
 import { router, Stack, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { PendingApproval } from '../core/chatStore';
 import type { SessionSummary } from '../core/gateway';
-import { useChats, useGateway } from '../platform/GatewayProvider';
+import { useChats, useGateway, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
 
@@ -27,6 +27,31 @@ export default function Sessions() {
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [query, setQuery] = useState('');
+  const [results, setResults] = useState<SessionSummary[] | null>(null);
+  const { state } = useGatewayContext();
+  const gatewayName = state.status === 'ready' && state.profile.mode === 'hermes' ? state.profile.gateway.name : null;
+  const canSearch = typeof gateway.searchSessions === 'function';
+
+  // Search runs on the dashboard (D11); a short pause after typing keeps it to one request.
+  useEffect(() => {
+    const q = query.trim();
+    if (!canSearch || q === '') {
+      setResults(null);
+      return;
+    }
+    let live = true;
+    const timer = setTimeout(() => {
+      gateway.searchSessions!(q).then(
+        (found) => live && setResults(found),
+        (e: Error) => live && setError(e.message),
+      );
+    }, 300);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [query, canSearch, gateway]);
 
   const load = useCallback(async () => {
     try {
@@ -66,7 +91,8 @@ export default function Sessions() {
   const pending = chats.pendingApprovals();
   const waiting = new Set(pending.map((p) => p.sessionId));
   const titleOf = (id: string) => sessions?.find((s) => s.id === id)?.title ?? null;
-  const rest = (sessions ?? []).filter((s) => !waiting.has(s.id));
+  const searching = results !== null;
+  const rest = searching ? results : (sessions ?? []).filter((s) => !waiting.has(s.id));
 
   const header = (
     <View style={styles.header}>
@@ -74,10 +100,24 @@ export default function Sessions() {
         <Text accessibilityRole="header" style={styles.largeTitle}>
           Chats
         </Text>
-        <StatusPill demo={gateway.kind === 'demo'} />
+        <StatusPill demo={gateway.kind === 'demo'} name={gatewayName} />
       </View>
+      {canSearch ? (
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search chats"
+          placeholderTextColor={t.muted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+          returnKeyType="search"
+          accessibilityLabel="Search chats"
+          style={styles.search}
+        />
+      ) : null}
       {error ? <Text style={styles.error}>{error}</Text> : null}
-      {pending.length > 0 ? (
+      {!searching && pending.length > 0 ? (
         <View style={styles.section}>
           <Text style={[styles.sectionLabel, { color: t.amberText }]}>Needs you</Text>
           {pending.map((p) => (
@@ -85,7 +125,7 @@ export default function Sessions() {
           ))}
         </View>
       ) : null}
-      {rest.length > 0 && pending.length > 0 ? <Text style={styles.sectionLabel}>Recent</Text> : null}
+      {!searching && rest.length > 0 && pending.length > 0 ? <Text style={styles.sectionLabel}>Recent</Text> : null}
     </View>
   );
 
@@ -120,7 +160,11 @@ export default function Sessions() {
             />
           }
           ListEmptyComponent={
-            pending.length === 0 ? <Text style={styles.empty}>No chats yet. Start one below.</Text> : undefined
+            searching ? (
+              <Text style={styles.empty}>No chats match.</Text>
+            ) : pending.length === 0 ? (
+              <Text style={styles.empty}>No chats yet. Start one below.</Text>
+            ) : undefined
           }
           ItemSeparatorComponent={() => <View style={styles.separator} />}
           renderItem={({ item }) => (
@@ -154,13 +198,15 @@ export default function Sessions() {
   );
 }
 
-function StatusPill({ demo }: { demo: boolean }) {
+function StatusPill({ demo, name }: { demo: boolean; name: string | null }) {
   const styles = useStyles();
   const t = useTheme();
   return (
     <View style={styles.pill}>
       <View style={[styles.pillDot, { backgroundColor: demo ? t.accent : t.success }]} />
-      <Text style={styles.pillText}>{demo ? 'Demo' : 'Connected'}</Text>
+      <Text style={styles.pillText} numberOfLines={1}>
+        {demo ? 'Demo' : (name ?? 'Connected')}
+      </Text>
     </View>
   );
 }
@@ -207,7 +253,7 @@ const useStyles = themed((t) =>
     backgroundColor: t.raised,
   },
   pillDot: { width: 7, height: 7, borderRadius: 4 },
-  pillText: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
+  pillText: { fontFamily: font.semibold, fontSize: 13, color: t.muted, maxWidth: 140 },
   section: { gap: 8 },
   sectionLabel: { fontFamily: font.bold, fontSize: 13, color: t.muted, textTransform: 'uppercase', letterSpacing: 1 },
   needs: {
@@ -234,6 +280,16 @@ const useStyles = themed((t) =>
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: t.divider, marginLeft: 20 },
   empty: { textAlign: 'center', marginTop: 48, fontSize: 15, color: t.muted },
   error: { fontSize: 14, lineHeight: 20, color: t.error },
+    search: {
+      borderWidth: 1,
+      borderColor: t.border,
+      borderRadius: radius.input,
+      backgroundColor: t.surface,
+      paddingHorizontal: 14,
+      paddingVertical: 10,
+      fontSize: 16,
+      color: t.text,
+    },
   footer: { position: 'absolute', left: 20, right: 20, bottom: 0 },
   }),
 );

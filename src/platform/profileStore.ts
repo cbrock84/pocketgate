@@ -1,34 +1,28 @@
 /**
- * Where the server profile lives: the iOS Keychain / Android Keystore via
- * expo-secure-store. The API key never touches AsyncStorage, logs, or a backend.
+ * Where the saved gateways live: the iOS Keychain / Android Keystore via
+ * expo-secure-store. Secrets never touch AsyncStorage, logs, or a backend.
  */
 import * as SecureStore from 'expo-secure-store';
 
-export type Profile = { mode: 'hermes'; baseUrl: string; apiKey: string } | { mode: 'demo' };
+import { emptyBook, parseBook, type GatewayBook } from '../core/gatewayBook';
 
-const KEY = 'pocketgate.profile.v1';
+const KEY = 'pocketgate.gateways.v2';
+/** The single profile builds before D10 stored; read once, then removed. */
+const LEGACY_KEY = 'pocketgate.profile.v1';
 
-export async function loadProfile(): Promise<Profile | null> {
+const OPTIONS = { keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY };
+
+export async function loadBook(): Promise<GatewayBook> {
   const raw = await SecureStore.getItemAsync(KEY);
-  if (!raw) return null;
-  try {
-    const p = JSON.parse(raw) as Partial<{ mode: string; baseUrl: string; apiKey: string }>;
-    if (p.mode === 'demo') return { mode: 'demo' };
-    if (p.mode === 'hermes' && typeof p.baseUrl === 'string' && typeof p.apiKey === 'string') {
-      return { mode: 'hermes', baseUrl: p.baseUrl, apiKey: p.apiKey };
-    }
-  } catch {
-    // Corrupt entry: treat as signed out.
-  }
-  return null;
+  if (raw) return parseBook(raw);
+  const legacy = await SecureStore.getItemAsync(LEGACY_KEY);
+  if (!legacy) return emptyBook;
+  const book = parseBook(legacy);
+  await saveBook(book);
+  await SecureStore.deleteItemAsync(LEGACY_KEY);
+  return book;
 }
 
-export async function saveProfile(profile: Profile): Promise<void> {
-  await SecureStore.setItemAsync(KEY, JSON.stringify(profile), {
-    keychainAccessible: SecureStore.AFTER_FIRST_UNLOCK_THIS_DEVICE_ONLY,
-  });
-}
-
-export async function clearProfile(): Promise<void> {
-  await SecureStore.deleteItemAsync(KEY);
+export async function saveBook(book: GatewayBook): Promise<void> {
+  await SecureStore.setItemAsync(KEY, JSON.stringify(book), OPTIONS);
 }

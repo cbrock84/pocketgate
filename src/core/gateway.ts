@@ -1,8 +1,8 @@
 /**
  * The seam between screens and a Hermes server.
  *
- * Two implementations: `HermesClient` (a real gateway over HTTP) and
- * `DemoGateway` (canned, offline, for App Review and first-run exploration).
+ * Three implementations: `DashboardClient` (the Hermes dashboard, D11),
+ * `HermesClient` (the gateway API server, "Basic" mode), and `DemoGateway` (canned, offline, for App Review and first-run exploration).
  * Screens only see this interface, so demo mode exercises the same UI paths.
  */
 
@@ -52,6 +52,10 @@ export interface Gateway {
   sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void): StreamHandle;
   stopRun(runId: string): Promise<void>;
   resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void>;
+  /** Close any open connection. Called when the person switches gateways or signs out. */
+  dispose?(): void;
+  /** Full-text search of stored sessions. Only the dashboard offers it (D11). */
+  searchSessions?(query: string): Promise<SessionSummary[]>;
 }
 
 /** Features the chat flow depends on. Missing ones are reported, not fatal. */

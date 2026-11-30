@@ -1,22 +1,40 @@
 import { fetch as expoFetch } from 'expo/fetch';
 import { AppState } from 'react-native';
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { ChatStore } from '../core/chatStore';
+import { DashboardClient } from '../core/dashboardClient';
 import { DemoGateway } from '../core/demoGateway';
 import type { Gateway } from '../core/gateway';
+import {
+  activeGateway,
+  emptyBook,
+  enterDemo,
+  forgetGateway,
+  hostOf,
+  leave,
+  renameGateway,
+  saveGateway,
+  switchGateway,
+  type GatewayBook,
+  type SavedGateway,
+} from '../core/gatewayBook';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
+import type { OpenSocket } from '../core/rpcSocket';
 import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
-import { clearProfile, loadProfile, saveProfile, type Profile } from './profileStore';
+import { loadBook, saveBook } from './profileStore';
 
 // expo/fetch streams response bodies on iOS and Android; the global fetch does not.
-const streamingFetch = expoFetch as unknown as FetchLike;
+export const streamingFetch = expoFetch as unknown as FetchLike;
+const openSocket: OpenSocket = (url) => new WebSocket(url) as unknown as ReturnType<OpenSocket>;
 
-export function gatewayFor(profile: Profile): Gateway {
-  return profile.mode === 'demo'
-    ? new DemoGateway()
-    : new HermesClient({ baseUrl: profile.baseUrl, apiKey: profile.apiKey, fetch: streamingFetch });
+export function gatewayFor(saved: Omit<SavedGateway, 'id' | 'name'>): Gateway {
+  return saved.transport === 'dashboard'
+    ? new DashboardClient({ baseUrl: saved.baseUrl, token: saved.secret, fetch: streamingFetch, openSocket })
+    : new HermesClient({ baseUrl: saved.baseUrl, apiKey: saved.secret, fetch: streamingFetch });
 }
+
+export type Profile = { mode: 'hermes'; gateway: SavedGateway } | { mode: 'demo' };
 
 type GatewayState =
   | { status: 'loading' }
@@ -25,23 +43,52 @@ type GatewayState =
 
 interface GatewayContextValue {
   state: GatewayState;
-  activate(profile: Profile): Promise<void>;
+  /** Every saved gateway, for the switcher (D10). */
+  book: GatewayBook;
+  /** Save a tested gateway and switch to it. */
+  connect(input: Omit<SavedGateway, 'id'>): Promise<void>;
+  switchTo(id: string): Promise<void>;
+  rename(id: string, name: string): Promise<void>;
+  forget(id: string): Promise<void>;
+  enterDemo(): Promise<void>;
+  /** Leave the gateway in use (or demo mode); saved gateways stay saved. */
   signOut(): Promise<void>;
 }
 
 const GatewayContext = createContext<GatewayContextValue | null>(null);
 
-function ready(profile: Profile): GatewayState {
-  const gateway = gatewayFor(profile);
-  return { status: 'ready', profile, gateway, chats: new ChatStore(gateway) };
+function stateFor(book: GatewayBook): GatewayState {
+  if (book.demo) {
+    const gateway = new DemoGateway();
+    return { status: 'ready', profile: { mode: 'demo' }, gateway, chats: new ChatStore(gateway) };
+  }
+  const saved = activeGateway(book);
+  if (!saved) return { status: 'signedOut' };
+  const gateway = gatewayFor(saved);
+  return { status: 'ready', profile: { mode: 'hermes', gateway: saved }, gateway, chats: new ChatStore(gateway) };
+}
+
+/** Same gateway in use: keep its open streams. */
+function sameTarget(a: GatewayState, book: GatewayBook): boolean {
+  if (a.status !== 'ready') return false;
+  if (a.profile.mode === 'demo') return book.demo;
+  const next = activeGateway(book);
+  const cur = a.profile.gateway;
+  return !!next && next.id === cur.id && next.secret === cur.secret && next.baseUrl === cur.baseUrl && next.transport === cur.transport;
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<GatewayState>({ status: 'loading' });
+  const [book, setBook] = useState<GatewayBook>(emptyBook);
+  const bookRef = useRef<GatewayBook>(emptyBook);
 
   useEffect(() => {
-    loadProfile()
-      .then((profile) => setState(profile ? ready(profile) : { status: 'signedOut' }))
+    loadBook()
+      .then((loaded) => {
+        bookRef.current = loaded;
+        setBook(loaded);
+        setState(stateFor(loaded));
+      })
       .catch(() => setState({ status: 'signedOut' }));
   }, []);
 
@@ -69,28 +116,39 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     };
   }, [chats]);
 
-  // A replaced or signed-out gateway must not keep streams (and its key) alive.
-  const replace = useCallback((next: GatewayState) => {
+  /** Persist a new book; a different gateway closes the old one's streams (and its key's socket). */
+  const commit = useCallback(async (next: GatewayBook) => {
+    await saveBook(next);
+    bookRef.current = next;
+    setBook(next);
     setState((prev) => {
-      if (prev.status === 'ready') prev.chats.dispose();
-      return next;
+      if (sameTarget(prev, next)) {
+        // Same server; a rename only changes the label.
+        return prev.status === 'ready' && prev.profile.mode === 'hermes'
+          ? { ...prev, profile: { mode: 'hermes', gateway: activeGateway(next)! } }
+          : prev;
+      }
+      if (prev.status === 'ready') {
+        prev.chats.dispose();
+        prev.gateway.dispose?.();
+      }
+      return stateFor(next);
     });
   }, []);
 
-  const activate = useCallback(
-    async (profile: Profile) => {
-      await saveProfile(profile);
-      replace(ready(profile));
-    },
-    [replace],
+  const value = useMemo<GatewayContextValue>(
+    () => ({
+      state,
+      book,
+      connect: (input) => commit(saveGateway(bookRef.current, input)),
+      switchTo: (id) => commit(switchGateway(bookRef.current, id)),
+      rename: (id, name) => commit(renameGateway(bookRef.current, id, name)),
+      forget: (id) => commit(forgetGateway(bookRef.current, id)),
+      enterDemo: () => commit(enterDemo(bookRef.current)),
+      signOut: () => commit(leave(bookRef.current)),
+    }),
+    [state, book, commit],
   );
-
-  const signOut = useCallback(async () => {
-    await clearProfile();
-    replace({ status: 'signedOut' });
-  }, [replace]);
-
-  const value = useMemo(() => ({ state, activate, signOut }), [state, activate, signOut]);
   return <GatewayContext.Provider value={value}>{children}</GatewayContext.Provider>;
 }
 
@@ -120,5 +178,7 @@ export function useChats(): ChatStore {
 export function useGatewayLabel(): string {
   const { state } = useGatewayContext();
   if (state.status !== 'ready' || state.profile.mode === 'demo') return 'Demo (no server)';
-  return state.profile.baseUrl.replace(/^https:\/\//i, '');
+  const g = state.profile.gateway;
+  const host = hostOf(g.baseUrl);
+  return g.name && g.name !== host ? `${g.name} · ${host}` : host;
 }

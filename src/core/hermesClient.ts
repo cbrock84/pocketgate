@@ -74,7 +74,7 @@ const POLL_INTERVAL_MS = 3000;
 const TERMINAL_RUN_STATUSES = ['completed', 'failed', 'cancelled', 'interrupted'] as const;
 
 /** A sleep that `wake()` cuts short, so returning to the app reconnects at once. */
-class Waker {
+export class Waker {
   private pending: (() => void) | null = null;
   sleep(ms: number): Promise<void> {
     return new Promise((resolve) => {
