@@ -6,6 +6,7 @@
  * The mode is detected the way the app does it (D11): a dashboard URL with its
  * session token runs over the dashboard WebSocket, a gateway URL with its API
  * key runs over the API server. POCKETGATE_TEST_MODE=dashboard|api forces one.
+ * POCKETGATE_TEST_TRACE=1 prints the shape of each dashboard socket frame.
  * A gated dashboard (one reachable from the network) signs in instead (D13):
  * POCKETGATE_TEST_USER and POCKETGATE_TEST_PASSWORD, with no key needed.
  *
@@ -87,7 +88,28 @@ async function main() {
   }
   const gated = detected.transport === 'dashboard' && detected.signIn === true;
   record('detect mode', true, `${detected.transport}${gated ? ' (sign-in)' : ''}`);
-  const openSocket = (u: string) => new WebSocket(u) as unknown as SocketLike;
+  // POCKETGATE_TEST_TRACE=1 prints the shape of every socket frame (method, event type, id, param keys),
+  // never values, so a run that hangs shows what the dashboard sent and the client ignored.
+  const trace = process.env.POCKETGATE_TEST_TRACE === '1';
+  const openSocket = (u: string) => {
+    const ws = new WebSocket(u);
+    if (trace) {
+      ws.addEventListener('message', (m: MessageEvent) => {
+        for (const line of String(m.data).split('\n')) {
+          if (!line.trim()) continue;
+          try {
+            const f = JSON.parse(line) as Record<string, unknown>;
+            const p = (f.params ?? {}) as Record<string, unknown>;
+            const kind = f.method === 'event' ? `event ${String(p.type)}` : f.method ? `request ${String(f.method)} id=${String(f.id)}` : `response id=${String(f.id)}`;
+            console.log(`    [frame] ${kind} keys=${Object.keys(p).join(',')}`);
+          } catch {
+            console.log('    [frame] (not JSON)');
+          }
+        }
+      });
+    }
+    return ws as unknown as SocketLike;
+  };
   if (gated) {
     const tokens = await signIn({
       baseUrl,
