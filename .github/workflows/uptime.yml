@@ -1,0 +1,34 @@
+name: Uptime
+# Checks the dashboard's /api/health every 5 minutes from outside the VPS (D18).
+# A failed run is the alert: GitHub emails the repository owner when a
+# scheduled workflow fails. Scheduled workflows run only from the default
+# branch, and GitHub can delay a run by several minutes under load.
+#
+# The address comes from the repository variable UPTIME_URL, so the server's
+# hostname stays out of this public file. Without it the job is skipped.
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+jobs:
+  health:
+    if: vars.UPTIME_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: GET /api/health
+        env:
+          URL: ${{ vars.UPTIME_URL }}
+        run: |
+          # Two tries 30 s apart, so one dropped packet does not page anyone.
+          for attempt in 1 2; do
+            body=$(curl -fsS --max-time 20 "$URL") && echo "$body" | grep -q '"ok": *true' && { echo "up: $body"; exit 0; }
+            echo "attempt $attempt failed"
+            [ "$attempt" = 1 ] && sleep 30
+          done
+          echo "::error::Health check failed for the dashboard"
+          exit 1
