@@ -22,8 +22,8 @@ The password is never accepted as a flag, so it stays out of shell history.
                     session token or API key in the code instead (HERMES_DASHBOARD_SESSION_TOKEN
                     or API_SERVER_KEY from --env-file).
 
-Needs Python 3.9+ and, to draw the code, `qrencode` (apt install qrencode) or the
-Python `qrcode` package. Standard library only otherwise.
+Needs only Python 3.9+: the QR code is drawn by the small encoder at the end of
+this file, so nothing has to be installed.
 """
 from __future__ import annotations
 
@@ -36,8 +36,6 @@ import json
 import os
 import secrets
 import select
-import shutil
-import subprocess
 import sys
 import time
 import urllib.parse
@@ -171,16 +169,7 @@ def link(fields: dict[str, str]) -> str:
 
 
 def draw(text: str) -> None:
-    if shutil.which("qrencode"):
-        subprocess.run(["qrencode", "-t", "ansiutf8", "-m", "2", "-l", "L"], input=text.encode(), check=True)
-        return
-    try:
-        import qrcode  # type: ignore
-    except ImportError:
-        raise PairError("Install a QR drawer first: apt install qrencode  (or: pip install qrcode)")
-    qr = qrcode.QRCode(border=2, error_correction=qrcode.constants.ERROR_CORRECT_L)
-    qr.add_data(text)
-    qr.print_ascii(invert=True)
+    print(qr_terminal(text))
 
 
 def clear_screen() -> None:
@@ -249,6 +238,272 @@ def main() -> int:
     clear_screen()
     print("Code cleared. Run this again to connect another device.")
     return 0
+
+
+# --- QR encoder ---------------------------------------------------------------
+
+# Minimal QR encoder: byte mode, error correction level L, versions 1-40.
+# After Project Nayuki's reference implementation (MIT).
+_ECC_L = [7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30]
+_BLOCKS_L = [1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25]
+
+
+def _raw_modules(ver):
+    r = (16 * ver + 128) * ver + 64
+    if ver >= 2:
+        n = ver // 7 + 2
+        r -= (25 * n - 10) * n - 55
+        if ver >= 7:
+            r -= 36
+    return r
+
+
+def _data_codewords(ver):
+    return _raw_modules(ver) // 8 - _ECC_L[ver - 1] * _BLOCKS_L[ver - 1]
+
+
+def _gf_mul(x, y):
+    z = 0
+    for i in range(7, -1, -1):
+        z = (z << 1) ^ ((z >> 7) * 0x11D)
+        z ^= ((y >> i) & 1) * x
+    return z
+
+
+def _rs_divisor(degree):
+    res = [0] * (degree - 1) + [1]
+    root = 1
+    for _ in range(degree):
+        for j in range(degree):
+            res[j] = _gf_mul(res[j], root)
+            if j + 1 < degree:
+                res[j] ^= res[j + 1]
+        root = _gf_mul(root, 0x02)
+    return res
+
+
+def _rs_remainder(data, div):
+    res = [0] * len(div)
+    for b in data:
+        factor = b ^ res.pop(0)
+        res.append(0)
+        for i, coef in enumerate(div):
+            res[i] ^= _gf_mul(coef, factor)
+    return res
+
+
+def _align_positions(ver):
+    if ver == 1:
+        return []
+    n = ver // 7 + 2
+    step = (ver * 8 + n * 3 + 5) // (n * 4 - 4) * 2
+    res = [ver * 4 + 10 - i * step for i in range(n - 1)] + [6]
+    return list(reversed(res))
+
+
+def qr_encode(text):
+    """Return the QR code for *text* as a list of rows of booleans (True = dark)."""
+    data = text.encode("utf-8")
+    for ver in range(1, 41):
+        cc_bits = 8 if ver <= 9 else 16
+        if 4 + cc_bits + len(data) * 8 <= _data_codewords(ver) * 8:
+            break
+    else:
+        raise ValueError("text too long for a QR code")
+    cap = _data_codewords(ver) * 8
+    bits = []
+
+    def put(val, n):
+        bits.extend((val >> i) & 1 for i in range(n - 1, -1, -1))
+
+    put(0b0100, 4)
+    put(len(data), cc_bits)
+    for b in data:
+        put(b, 8)
+    put(0, min(4, cap - len(bits)))
+    put(0, (8 - len(bits) % 8) % 8)
+    pad = 0xEC
+    while len(bits) < cap:
+        put(pad, 8)
+        pad ^= 0xEC ^ 0x11
+    codewords = [int("".join(map(str, bits[i:i + 8])), 2) for i in range(0, len(bits), 8)]
+
+    # Split into blocks, add error correction, interleave.
+    nblocks = _BLOCKS_L[ver - 1]
+    ecc_len = _ECC_L[ver - 1]
+    raw = _raw_modules(ver) // 8
+    nshort = nblocks - raw % nblocks
+    short_len = raw // nblocks
+    div = _rs_divisor(ecc_len)
+    blocks = []
+    k = 0
+    for i in range(nblocks):
+        dlen = short_len - ecc_len + (0 if i < nshort else 1)
+        dat = codewords[k:k + dlen]
+        k += dlen
+        ecc = _rs_remainder(dat, div)
+        if i < nshort:
+            dat = dat + [None]
+        blocks.append(dat + ecc)
+    final = []
+    for i in range(len(blocks[0])):
+        for blk in blocks:
+            if blk[i] is not None:
+                final.append(blk[i])
+
+    size = ver * 4 + 17
+    mods = [[False] * size for _ in range(size)]
+    func = [[False] * size for _ in range(size)]
+
+    def setf(x, y, dark):
+        mods[y][x] = dark
+        func[y][x] = True
+
+    for i in range(size):
+        setf(6, i, i % 2 == 0)
+        setf(i, 6, i % 2 == 0)
+
+    def finder(cx, cy):
+        for dy in range(-4, 5):
+            for dx in range(-4, 5):
+                x, y = cx + dx, cy + dy
+                if 0 <= x < size and 0 <= y < size:
+                    d = max(abs(dx), abs(dy))
+                    setf(x, y, d not in (2, 4))
+
+    finder(3, 3)
+    finder(size - 4, 3)
+    finder(3, size - 4)
+    al = _align_positions(ver)
+    n = len(al)
+    for i in range(n):
+        for j in range(n):
+            if (i == 0 and j == 0) or (i == 0 and j == n - 1) or (i == n - 1 and j == 0):
+                continue
+            for dy in range(-2, 3):
+                for dx in range(-2, 3):
+                    setf(al[i] + dx, al[j] + dy, max(abs(dx), abs(dy)) != 1)
+
+    def format_bits(mask):
+        d = (1 << 3) | mask  # level L = 01
+        rem = d
+        for _ in range(10):
+            rem = (rem << 1) ^ ((rem >> 9) * 0x537)
+        b = ((d << 10) | rem) ^ 0x5412
+        for i in range(6):
+            setf(8, i, (b >> i) & 1 == 1)
+        setf(8, 7, (b >> 6) & 1 == 1)
+        setf(8, 8, (b >> 7) & 1 == 1)
+        setf(7, 8, (b >> 8) & 1 == 1)
+        for i in range(9, 15):
+            setf(14 - i, 8, (b >> i) & 1 == 1)
+        for i in range(8):
+            setf(size - 1 - i, 8, (b >> i) & 1 == 1)
+        for i in range(8, 15):
+            setf(8, size - 15 + i, (b >> i) & 1 == 1)
+        setf(8, size - 8, True)
+
+    format_bits(0)  # reserve
+    if ver >= 7:
+        rem = ver
+        for _ in range(12):
+            rem = (rem << 1) ^ ((rem >> 11) * 0x1F25)
+        b = (ver << 12) | rem
+        for i in range(18):
+            bit = (b >> i) & 1 == 1
+            a, c = size - 11 + i % 3, i // 3
+            setf(a, c, bit)
+            setf(c, a, bit)
+
+    # Data, in the zigzag order.
+    i = 0
+    right = size - 1
+    while right >= 1:
+        if right == 6:
+            right = 5
+        for vert in range(size):
+            for j in range(2):
+                x = right - j
+                upward = ((right + 1) & 2) == 0
+                y = size - 1 - vert if upward else vert
+                if not func[y][x] and i < len(final) * 8:
+                    mods[y][x] = (final[i >> 3] >> (7 - (i & 7))) & 1 == 1
+                    i += 1
+        right -= 2
+
+    masks = [
+        lambda x, y: (x + y) % 2 == 0,
+        lambda x, y: y % 2 == 0,
+        lambda x, y: x % 3 == 0,
+        lambda x, y: (x + y) % 3 == 0,
+        lambda x, y: (x // 3 + y // 2) % 2 == 0,
+        lambda x, y: x * y % 2 + x * y % 3 == 0,
+        lambda x, y: (x * y % 2 + x * y % 3) % 2 == 0,
+        lambda x, y: ((x + y) % 2 + x * y % 3) % 2 == 0,
+    ]
+
+    def apply(m):
+        f = masks[m]
+        for y in range(size):
+            for x in range(size):
+                if not func[y][x] and f(x, y):
+                    mods[y][x] = not mods[y][x]
+
+    def penalty():
+        p = 0
+        lines = [row[:] for row in mods] + [[mods[y][x] for y in range(size)] for x in range(size)]
+        for line in lines:
+            run, prev = 0, None
+            for v in line:
+                if v == prev:
+                    run += 1
+                    if run == 5:
+                        p += 3
+                    elif run > 5:
+                        p += 1
+                else:
+                    run, prev = 1, v
+            s = "".join("1" if v else "0" for v in line)
+            for pat in ("10111010000", "00001011101"):
+                p += 40 * sum(1 for k in range(len(s) - 10) if s[k:k + 11] == pat)
+        for y in range(size - 1):
+            for x in range(size - 1):
+                c = mods[y][x]
+                if c == mods[y][x + 1] == mods[y + 1][x] == mods[y + 1][x + 1]:
+                    p += 3
+        dark = sum(sum(r) for r in mods)
+        total = size * size
+        p += (abs(dark * 20 - total * 10) + total - 1) // total * 10 - 10 if dark * 20 != total * 10 else 0
+        return p
+
+    best, best_p = 0, None
+    for m in range(8):
+        apply(m)
+        format_bits(m)
+        pen = penalty()
+        if best_p is None or pen < best_p:
+            best, best_p = m, pen
+        apply(m)
+    apply(best)
+    format_bits(best)
+    return mods
+
+
+def qr_terminal(text, border=4):
+    """The code drawn with half-block characters, dark modules as spaces on a light ground."""
+    m = qr_encode(text)
+    size = len(m)
+    def dark(x, y):
+        return 0 <= x < size and 0 <= y < size and m[y][x]
+    out = []
+    for y in range(-border, size + border, 2):
+        row = []
+        for x in range(-border, size + border):
+            top, bot = dark(x, y), dark(x, y + 1)
+            # Light modules are drawn, so the code reads on dark terminals.
+            row.append({(False, False): "█", (True, False): "▄", (False, True): "▀", (True, True): " "}[(top, bot)])
+        out.append("".join(row))
+    return "\n".join(out)
 
 
 if __name__ == "__main__":
