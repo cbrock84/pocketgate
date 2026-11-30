@@ -37,7 +37,6 @@ export default function Connect() {
   async function connect() {
     const check = normalizeBaseUrl(address);
     if (!check.ok) return setMessage(check.message);
-    if (!needsSignIn && apiKey.trim() === '') return setMessage('Enter the session token (or API key) from ~/.hermes/.env.');
     if (needsSignIn && (username.trim() === '' || password === '')) return setMessage('Enter the username and password.');
     setBusy(true);
     setMessage(null);
@@ -61,6 +60,8 @@ export default function Connect() {
           login: { refreshToken: tokens.refreshToken, provider: tokens.provider, username: username.trim() },
         };
       } else {
+        // Asked only once the server shows it is not a sign-in dashboard.
+        if (apiKey.trim() === '') return setMessage('Enter the session token (or API key) from ~/.hermes/.env.');
         saved = { baseUrl: check.baseUrl, secret: apiKey.trim(), transport: detected.transport };
       }
       // A refresh during the check rotates the tokens; keep the newest pair.
@@ -174,7 +175,9 @@ export default function Connect() {
                 textContentType="password"
                 style={styles.input}
               />
-              <Text style={styles.hint}>Stored only in this device’s secure keychain.</Text>
+              <Text style={styles.hint}>
+                Leave it empty for a dashboard with a sign-in page. Stored only in this device’s secure keychain.
+              </Text>
             </>
           )}
           <Text style={styles.label}>Name (optional)</Text>
