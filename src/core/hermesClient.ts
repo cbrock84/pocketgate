@@ -361,6 +361,7 @@ export class HermesClient implements Gateway {
     let failures = 0;
     let ended = false;
     let stale = false;
+    let reconnecting = false;
     const handle = (frame: SseFrame) => {
       if (frame.id !== undefined && /^\d+$/.test(frame.id)) lastSeq = Number(frame.id);
       const payload = asObject(safeJson(frame.data));
@@ -397,6 +398,10 @@ export class HermesClient implements Gateway {
           throw new RetryableError(err.message);
         }
         if (!res.body) throw new RetryableError('The gateway response has no stream body.');
+        if (reconnecting) {
+          reconnecting = false;
+          onEvent({ type: 'connection', state: 'live' });
+        }
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         const parser = new SseParser();
@@ -425,6 +430,10 @@ export class HermesClient implements Gateway {
         onEvent({ type: 'error', message: 'Lost the connection to the gateway. The run may still finish there; reopen this chat to see its result.' });
         stale = true;
         break;
+      }
+      if (!reconnecting && !signal.aborted) {
+        reconnecting = true;
+        onEvent({ type: 'connection', state: 'reconnecting' });
       }
       await waker.sleep(this.delay(failures));
     }

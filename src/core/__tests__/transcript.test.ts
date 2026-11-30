@@ -5,6 +5,16 @@ import { chatReducer, historyToItems, initialChatState, type ChatAction, type Ch
 const run = (actions: ChatAction[], from: ChatState = initialChatState) => actions.reduce(chatReducer, from);
 
 describe('chatReducer', () => {
+  it('shows a reconnecting run until the stream is live again or the run ends', () => {
+    const base = run([{ type: 'local.send', text: 'hi' }, { type: 'run.started', runId: 'r1' }]);
+    const dropped = chatReducer(base, { type: 'connection', state: 'reconnecting' });
+    expect(dropped.reconnecting).toBe(true);
+    expect(dropped.items).toBe(base.items);
+    expect(chatReducer(dropped, { type: 'connection', state: 'live' }).reconnecting).toBe(false);
+    expect(chatReducer(dropped, { type: 'done' }).reconnecting).toBe(false);
+    expect(chatReducer(dropped, { type: 'error', message: 'x' }).reconnecting).toBe(false);
+  });
+
   it('streams deltas into one assistant bubble and ends the run', () => {
     const s = run([
       { type: 'local.send', text: 'hi' },
