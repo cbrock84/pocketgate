@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Easing } from 'react-native';
+import { AccessibilityInfo, Easing, Platform } from 'react-native';
 
 /** Exponential ease-out for anything that rises into place. */
 export const riseEasing = Easing.out(Easing.exp);
@@ -27,6 +27,10 @@ export function useReduceMotion(): boolean {
   return useAccessibilityFlag(AccessibilityInfo.isReduceMotionEnabled, 'reduceMotionChanged');
 }
 
+// react-native-web cannot detect a screen reader and always answers true,
+// which would let one click approve a command (D15). Treat web as no reader.
+const readScreenReader = Platform.OS === 'web' ? () => Promise.resolve(false) : AccessibilityInfo.isScreenReaderEnabled;
+
 export function useScreenReader(): boolean {
-  return useAccessibilityFlag(AccessibilityInfo.isScreenReaderEnabled, 'screenReaderChanged');
+  return useAccessibilityFlag(readScreenReader, 'screenReaderChanged');
 }

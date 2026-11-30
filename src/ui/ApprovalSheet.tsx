@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Animated, findNodeHandle, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AccessibilityInfo, Animated, findNodeHandle, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CARD_SHEET_WIDTH } from '../core/layout';
@@ -50,7 +50,8 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
     if (!approvalKey) return;
     haptic.warning();
     const timer = setTimeout(() => {
-      const node = titleRef.current ? findNodeHandle(titleRef.current) : null;
+      // findNodeHandle throws on web; announce there instead.
+      const node = Platform.OS !== 'web' && titleRef.current ? findNodeHandle(titleRef.current) : null;
       if (node) AccessibilityInfo.setAccessibilityFocus(node);
       else AccessibilityInfo.announceForAccessibility('Your agent wants to run a command.');
     }, 450);

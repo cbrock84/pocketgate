@@ -116,6 +116,14 @@ export default function Sessions() {
     }, [load]),
   );
 
+  // In two-pane mode the list stays on screen: refresh it when the open chat's
+  // run starts or ends, so its title and preview follow the conversation.
+  const selectedLive = selected ? chats.isLive(selected.id) : false;
+  useEffect(() => {
+    if (twoPane && selected) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLive]);
+
   async function newChat() {
     try {
       const s = await gateway.createSession();
@@ -262,7 +270,7 @@ export default function Sessions() {
           {listPane}
           <View style={styles.detail}>
             {selected ? (
-              <ChatPane id={selected.id} title={selected.title || titleOf(selected.id) || 'Chat'} showTitleBar />
+              <ChatPane id={selected.id} title={titleOf(selected.id) || selected.title || 'Chat'} showTitleBar />
             ) : (
               <View style={styles.detailEmpty}>
                 <GateGlyph size={64} />
