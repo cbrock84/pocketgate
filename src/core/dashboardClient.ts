@@ -102,6 +102,11 @@ export class DashboardClient implements Gateway {
   private readonly retryDelays: readonly number[];
   private socket: RpcSocket | null = null;
   private connecting: Promise<RpcSocket> | null = null;
+  /**
+   * Approvals that arrived as `approval.request` events (Hermes 0.21), by request id, with the
+   * runtime session they belong to. They are answered with `approval.respond`, not a JSON-RPC response.
+   */
+  private readonly eventApprovals = new Map<string, string>();
 
   constructor(private readonly options: DashboardClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
@@ -276,6 +281,12 @@ export class DashboardClient implements Gateway {
   async resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void> {
     if (!approval.requestId) throw new HermesError('This approval has no request id to answer.');
     const socket = await this.connection();
+    const sessionId = this.eventApprovals.get(approval.requestId);
+    if (sessionId !== undefined) {
+      await socket.call('approval.respond', { session_id: sessionId, choice, request_id: approval.requestId });
+      this.eventApprovals.delete(approval.requestId);
+      return;
+    }
     socket.respond(approval.requestId, { choice });
   }
 
@@ -411,6 +422,15 @@ export class DashboardClient implements Gateway {
       const error = str(p.error) ?? str(p.failure_reason);
       onEvent({ type: 'run.terminal', runId: e.sessionId, status, ...(error ? { error } : {}) });
       return true;
+    }
+    if (e.type === 'approval.request') {
+      // Hermes 0.21 sends the approval as an event; newer builds send an `approval` server request.
+      const requestId = str(e.payload.request_id);
+      if (requestId && !this.eventApprovals.has(requestId)) {
+        this.eventApprovals.set(requestId, e.sessionId);
+        onEvent({ type: 'approval.request', approval: { ...approvalOf({ id: requestId, method: 'approval', params: e.payload }), runId: e.sessionId } });
+      }
+      return false;
     }
     const mapped = toTurnEvent(e);
     if (mapped) onEvent(mapped);

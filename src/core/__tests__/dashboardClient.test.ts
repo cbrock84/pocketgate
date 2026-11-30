@@ -199,6 +199,37 @@ describe('dashboard client (D11)', () => {
     await handle.done;
   });
 
+  it('surfaces an approval sent as an event (Hermes 0.21) and answers it with approval.respond', async () => {
+    const server = new FakeServer();
+    const responded: Record<string, unknown>[] = [];
+    server.handlers['approval.respond'] = (p) => {
+      responded.push(p);
+      return { resolved: 1 };
+    };
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      const payload = { request_id: 'ap-1', command: 'rm -rf build', description: 'Delete', choices: ['once', 'deny'] };
+      sock.event('tool.start', 'rt-1', 1, { name: 'terminal' });
+      sock.event('approval.request', 'rt-1', 2, payload);
+      sock.event('approval.request', 'rt-1', 3, payload);
+      return {};
+    };
+    const c = client(server);
+    const { events, on } = collect();
+    const handle = c.sendMessage('s', 'x', on);
+    await tick();
+    await tick();
+    await tick();
+    const requests = events.filter((e) => e.type === 'approval.request');
+    expect(requests).toHaveLength(1);
+    const approval = (requests[0] as Extract<ChatEvent, { type: 'approval.request' }>).approval;
+    expect(approval).toEqual({ runId: 'rt-1', requestId: 'ap-1', command: 'rm -rf build', description: 'Delete', choices: ['once', 'deny'] });
+    await c.resolveApproval(approval, 'deny');
+    expect(responded).toEqual([{ session_id: 'rt-1', choice: 'deny', request_id: 'ap-1' }]);
+    expect(server.last.sent.some((f) => f.id === 'ap-1' && 'result' in f)).toBe(false);
+    server.last.event('message.complete', 'rt-1', 9, { text: 'ok', status: 'complete' });
+    await handle.done;
+  });
+
   it('refuses questions it cannot answer, but leaves an unwatched approval open', async () => {
     const server = new FakeServer();
     const c = client(server);
