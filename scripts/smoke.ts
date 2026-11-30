@@ -6,12 +6,15 @@
  * The mode is detected the way the app does it (D11): a dashboard URL with its
  * session token runs over the dashboard WebSocket, a gateway URL with its API
  * key runs over the API server. POCKETGATE_TEST_MODE=dashboard|api forces one.
+ * A gated dashboard (one reachable from the network) signs in instead (D13):
+ * POCKETGATE_TEST_USER and POCKETGATE_TEST_PASSWORD, with no key needed.
  *
  * Steps: connection check, create a chat, stream a reply, trigger an approval
  * and DENY it, stop a run, delete the test chat. The key is never printed.
  */
+import { DashboardLogin, signIn } from '../src/core/dashboardAuth';
 import { DashboardClient } from '../src/core/dashboardClient';
-import { detectTransport } from '../src/core/detect';
+import { detectTransport, type Detection } from '../src/core/detect';
 import type { ChatEvent } from '../src/core/events';
 import type { Gateway } from '../src/core/gateway';
 import { HermesClient, type FetchLike } from '../src/core/hermesClient';
@@ -20,8 +23,10 @@ import { normalizeBaseUrl } from '../src/core/url';
 
 const url = process.env.POCKETGATE_TEST_URL ?? '';
 const key = process.env.POCKETGATE_TEST_KEY ?? '';
-if (!url || !key) {
-  console.error('Set POCKETGATE_TEST_URL and POCKETGATE_TEST_KEY.');
+const user = process.env.POCKETGATE_TEST_USER ?? '';
+const password = process.env.POCKETGATE_TEST_PASSWORD ?? '';
+if (!url || (!key && !(user && password))) {
+  console.error('Set POCKETGATE_TEST_URL and POCKETGATE_TEST_KEY (or POCKETGATE_TEST_USER and POCKETGATE_TEST_PASSWORD).');
   process.exit(2);
 }
 const checked = normalizeBaseUrl(url);
@@ -72,16 +77,39 @@ const APPROVAL_PROMPT =
 
 async function main() {
   const forced = process.env.POCKETGATE_TEST_MODE;
-  const detected = forced === 'dashboard' || forced === 'api' ? { ok: true as const, transport: forced } : await detectTransport(fetchLike, baseUrl);
+  const detected: Detection =
+    forced === 'dashboard' || forced === 'api'
+      ? { ok: true, transport: forced, signIn: forced === 'dashboard' && !key }
+      : await detectTransport(fetchLike, baseUrl);
   if (!detected.ok) {
     record('detect mode', false, detected.message);
     return;
   }
-  record('detect mode', true, detected.transport);
-  client =
-    detected.transport === 'dashboard'
-      ? new DashboardClient({ baseUrl, token: key, fetch: fetchLike, openSocket: (u) => new WebSocket(u) as unknown as SocketLike })
-      : new HermesClient({ baseUrl, apiKey: key, fetch: fetchLike });
+  const gated = detected.transport === 'dashboard' && detected.signIn === true;
+  record('detect mode', true, `${detected.transport}${gated ? ' (sign-in)' : ''}`);
+  const openSocket = (u: string) => new WebSocket(u) as unknown as SocketLike;
+  if (gated) {
+    const tokens = await signIn({
+      baseUrl,
+      fetch: fetchLike,
+      pkce: {
+        randomBytes: (n) => crypto.getRandomValues(new Uint8Array(n)),
+        sha256: async (d) => new Uint8Array(await crypto.subtle.digest('SHA-256', d as BufferSource)),
+      },
+      username: user,
+      password,
+    });
+    record('sign in', true, `provider ${tokens.provider}`);
+    const login = new DashboardLogin({ baseUrl, fetch: fetchLike, tokens });
+    // Exercise the refresh path once: rotate the pair before the first request.
+    await login.renew();
+    record('refresh sign-in', true, 'rotated');
+    client = new DashboardClient({ baseUrl, login, fetch: fetchLike, openSocket });
+  } else if (detected.transport === 'dashboard') {
+    client = new DashboardClient({ baseUrl, token: key, fetch: fetchLike, openSocket });
+  } else {
+    client = new HermesClient({ baseUrl, apiKey: key, fetch: fetchLike });
+  }
 
   const report = await client.testConnection();
   record('connection', report.ok, report.message);

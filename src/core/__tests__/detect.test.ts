@@ -13,7 +13,12 @@ const respond =
 describe('detecting the server (D11)', () => {
   it('recognizes the dashboard by its /api/health answer', async () => {
     const r = await detectTransport(respond(200, JSON.stringify({ ok: true, version: '1', auth_required: true })), 'https://h');
-    expect(r).toEqual({ ok: true, transport: 'dashboard' });
+    expect(r).toEqual({ ok: true, transport: 'dashboard', signIn: true });
+  });
+
+  it('asks for a sign-in only when the dashboard is gated (D13)', async () => {
+    const r = await detectTransport(respond(200, JSON.stringify({ ok: true, version: '1', auth_required: false })), 'https://h');
+    expect(r).toEqual({ ok: true, transport: 'dashboard', signIn: false });
   });
 
   it('falls back to the API server when /api/health is missing or is not the dashboard', async () => {

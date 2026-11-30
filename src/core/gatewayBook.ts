@@ -17,6 +17,11 @@ export interface SavedGateway {
   secret: string;
   /** Detected at connect (D11), never asked. */
   transport: Transport;
+  /**
+   * A gated dashboard's sign-in (D13). `secret` then holds the current access
+   * token; the refresh token renews it. The password is never stored.
+   */
+  login?: { refreshToken: string; provider: string; username: string };
 }
 
 export interface GatewayBook {
@@ -114,9 +119,38 @@ export function parseBook(raw: string | null): GatewayBook {
         baseUrl: g.baseUrl,
         secret: g.secret,
         transport: g.transport,
+        ...loginOf(g.login),
       });
     }
   }
   const activeId = typeof o.activeId === 'string' && gateways.some((g) => g.id === o.activeId) ? o.activeId : null;
   return { gateways, activeId, demo: o.demo === true };
+}
+
+function loginOf(raw: unknown): Pick<SavedGateway, 'login'> {
+  const l = raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  if (!l || typeof l.refreshToken !== 'string' || l.refreshToken === '') return {};
+  return {
+    login: {
+      refreshToken: l.refreshToken,
+      provider: typeof l.provider === 'string' ? l.provider : '',
+      username: typeof l.username === 'string' ? l.username : '',
+    },
+  };
+}
+
+/** Save a rotated token pair without touching anything else (D13). */
+export function updateTokens(
+  book: GatewayBook,
+  id: string,
+  tokens: { accessToken: string; refreshToken: string; provider: string },
+): GatewayBook {
+  return {
+    ...book,
+    gateways: book.gateways.map((g) =>
+      g.id === id && g.login
+        ? { ...g, secret: tokens.accessToken, login: { ...g.login, refreshToken: tokens.refreshToken, provider: tokens.provider } }
+        : g,
+    ),
+  };
 }

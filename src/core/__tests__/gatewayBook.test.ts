@@ -10,6 +10,7 @@ import {
   renameGateway,
   saveGateway,
   switchGateway,
+  updateTokens,
 } from '../gatewayBook';
 
 const home = { name: 'Home', baseUrl: 'https://home.ts.net', secret: 'k1', transport: 'api' as const };
@@ -75,6 +76,18 @@ describe('reading the stored book', () => {
     const raw = JSON.parse(JSON.stringify(book));
     raw.gateways.push({ id: 'bad', baseUrl: 'https://x', secret: 's', transport: 'ftp' });
     expect(parseBook(JSON.stringify(raw))).toEqual(book);
+  });
+
+  it('keeps a sign-in across a reload and saves rotated tokens in place (D13)', () => {
+    const signedIn = { name: 'Dash', baseUrl: 'https://dash.example', secret: 'at-0', transport: 'dashboard' as const, login: { refreshToken: 'rt-0', provider: 'basic', username: 'chris' } };
+    const book = saveGateway(saveGateway(emptyBook, home), signedIn);
+    const id = activeGateway(book)!.id;
+    expect(parseBook(JSON.stringify(book))).toEqual(book);
+    const rotated = updateTokens(book, id, { accessToken: 'at-1', refreshToken: 'rt-1', provider: 'basic' });
+    expect(activeGateway(rotated)).toMatchObject({ secret: 'at-1', login: { refreshToken: 'rt-1', username: 'chris' } });
+    expect(rotated.gateways[0]).toEqual(book.gateways[0]);
+    // A gateway with no sign-in never gains one.
+    expect(updateTokens(book, book.gateways[0]!.id, { accessToken: 'x', refreshToken: 'y', provider: 'p' })).toEqual(book);
   });
 
   it('treats corrupt or missing data as signed out', () => {

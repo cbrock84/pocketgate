@@ -9,7 +9,11 @@
 import type { Transport } from './gatewayBook';
 import type { FetchLike } from './hermesClient';
 
-export type Detection = { ok: true; transport: Transport } | { ok: false; message: string };
+/**
+ * `signIn`: a dashboard reachable from the network is gated and wants a username
+ * and password (D13); one bound to loopback takes its session token.
+ */
+export type Detection = { ok: true; transport: Transport; signIn?: boolean } | { ok: false; message: string };
 
 export async function detectTransport(fetch: FetchLike, baseUrl: string): Promise<Detection> {
   let res;
@@ -24,7 +28,9 @@ export async function detectTransport(fetch: FetchLike, baseUrl: string): Promis
   if (res.ok) {
     try {
       const body = JSON.parse(await res.text()) as Record<string, unknown>;
-      if (body && body.ok === true && 'auth_required' in body) return { ok: true, transport: 'dashboard' };
+      if (body && body.ok === true && 'auth_required' in body) {
+        return { ok: true, transport: 'dashboard', signIn: body.auth_required === true };
+      }
     } catch {
       // Not the dashboard's JSON: treat as the API server.
     }

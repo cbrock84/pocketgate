@@ -35,6 +35,7 @@ export interface FetchResponseLike {
   status: number;
   text(): Promise<string>;
   body: { getReader(): ByteReader } | null;
+  headers?: { get(name: string): string | null };
 }
 
 export interface FetchInitLike {
@@ -42,6 +43,10 @@ export interface FetchInitLike {
   headers: Record<string, string>;
   body?: string;
   signal?: AbortSignal;
+  /** Dashboard sign-in only: its first step answers with a redirect the app does not follow. */
+  redirect?: 'manual' | 'follow';
+  /** Dashboard sign-in only: lets the system cookie store carry the sign-in flow's cookie. */
+  credentials?: 'include' | 'omit';
 }
 
 export type FetchLike = (url: string, init: FetchInitLike) => Promise<FetchResponseLike>;

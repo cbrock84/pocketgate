@@ -22,6 +22,8 @@ HERMES_DASHBOARD_SESSION_TOKEN=<a long random token>
 
 Run `hermes dashboard`. It listens on `127.0.0.1:9119`. Give it an HTTPS address your phone can reach, for example with Tailscale: `tailscale serve 9119`. Then enter the `https://` address and token in the app.
 
+A dashboard bound to a public interface (for example on a VPS) ignores the token and asks for a sign-in. Pocketgate then asks for the dashboard's username and password once, keeps only a refresh token, and never stores the password (D13).
+
 **Basic (API server).** Add to `~/.hermes/.env`:
 
 ```bash

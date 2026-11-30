@@ -16,13 +16,19 @@
 
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, TerminalStatus } from './events';
 import type { ConnectionReport, Gateway, HistoryMessage, SessionSummary, StreamHandle } from './gateway';
+import { SignInExpired, type DashboardLogin } from './dashboardAuth';
 import { HermesError, Waker, toHistoryMessage, toSessionSummary, type FetchLike } from './hermesClient';
 import { RpcRefused, RpcSocket, type OpenSocket, type RpcEvent, type ServerRequest } from './rpcSocket';
 
 export interface DashboardClientOptions {
   baseUrl: string;
-  /** The dashboard's deployment session token. Sent only to `baseUrl`. */
-  token: string;
+  /**
+   * The dashboard's deployment session token, for a dashboard bound to loopback
+   * (behind `tailscale serve`). Sent only to `baseUrl`.
+   */
+  token?: string;
+  /** A signed-in session, for a gated dashboard (D13). Takes the place of `token`. */
+  login?: DashboardLogin;
   fetch: FetchLike;
   openSocket: OpenSocket;
   retryDelaysMs?: readonly number[];
@@ -92,7 +98,7 @@ export function toTurnEvent(event: RpcEvent): ChatEvent | null {
 export class DashboardClient implements Gateway {
   readonly kind = 'hermes' as const;
   private readonly baseUrl: string;
-  private readonly wsUrl: string;
+  private readonly wsBase: string;
   private readonly retryDelays: readonly number[];
   private socket: RpcSocket | null = null;
   private connecting: Promise<RpcSocket> | null = null;
@@ -100,18 +106,22 @@ export class DashboardClient implements Gateway {
   constructor(private readonly options: DashboardClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
     if (!/^https:\/\//i.test(this.baseUrl)) throw new HermesError('Pocketgate only connects over https:// (D4).');
-    this.wsUrl = `${this.baseUrl.replace(/^https:/i, 'wss:')}/api/ws?token=${encodeURIComponent(options.token)}`;
+    if (!options.login && !options.token) throw new HermesError('A dashboard needs a session token or a sign-in.');
+    this.wsBase = `${this.baseUrl.replace(/^https:/i, 'wss:')}/api/ws`;
     this.retryDelays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
   }
 
   // ── REST ───────────────────────────────────────────────────────────────────
 
-  private async request(method: string, path: string, body?: unknown): Promise<unknown> {
-    const headers: Record<string, string> = { Authorization: `Bearer ${this.options.token}`, Accept: 'application/json' };
+  private bearer(): string {
+    return this.options.login ? this.options.login.accessToken : (this.options.token ?? '');
+  }
+
+  private async send(method: string, path: string, body?: unknown) {
+    const headers: Record<string, string> = { Authorization: `Bearer ${this.bearer()}`, Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    let res;
     try {
-      res = await this.options.fetch(`${this.baseUrl}${path}`, {
+      return await this.options.fetch(`${this.baseUrl}${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
@@ -119,9 +129,20 @@ export class DashboardClient implements Gateway {
     } catch {
       throw new HermesError(`Could not reach ${this.baseUrl}. Check that the dashboard is running and reachable from this phone.`);
     }
+  }
+
+  private async request(method: string, path: string, body?: unknown): Promise<unknown> {
+    let res = await this.send(method, path, body);
+    // A signed-in session renews its expired access token once, then retries.
+    if (res.status === 401 && this.options.login) {
+      await this.options.login.renew();
+      res = await this.send(method, path, body);
+    }
     const text = await res.text();
     if (!res.ok) {
-      if (res.status === 401) throw new HermesError('The dashboard refused the session token.', 401);
+      if (res.status === 401) {
+        throw this.options.login ? new SignInExpired() : new HermesError('The dashboard refused the session token.', 401);
+      }
       let detail: string | undefined;
       try {
         const b = obj(JSON.parse(text));
@@ -137,6 +158,18 @@ export class DashboardClient implements Gateway {
     } catch {
       throw new HermesError(`${method} ${path} returned a response that is not JSON. Is this a Hermes dashboard?`);
     }
+  }
+
+  /**
+   * Where the socket connects. A gated dashboard takes a single-use, 30-second
+   * ticket, so no lasting credential is written into a URL; a loopback one takes
+   * its session token.
+   */
+  private async socketUrl(): Promise<string> {
+    if (!this.options.login) return `${this.wsBase}?token=${encodeURIComponent(this.options.token ?? '')}`;
+    const ticket = str(obj(await this.request('POST', '/api/auth/ws-ticket', {})).ticket);
+    if (!ticket) throw new HermesError('The dashboard did not issue a connection ticket.');
+    return `${this.wsBase}?ticket=${encodeURIComponent(ticket)}`;
   }
 
   async testConnection(): Promise<ConnectionReport> {
@@ -205,16 +238,24 @@ export class DashboardClient implements Gateway {
   private connection(): Promise<RpcSocket> {
     if (this.socket && !this.socket.closed) return Promise.resolve(this.socket);
     if (this.connecting) return this.connecting;
-    const socket = new RpcSocket(this.options.openSocket(this.wsUrl), this.options.timers);
-    this.connecting = socket.ready.then(
-      () => {
-        this.socket = socket;
-        this.connecting = null;
-        return socket;
+    this.connecting = this.socketUrl().then(
+      (url) => {
+        const socket = new RpcSocket(this.options.openSocket(url), this.options.timers);
+        return socket.ready.then(
+          () => {
+            this.socket = socket;
+            this.connecting = null;
+            return socket;
+          },
+          (e: Error) => {
+            this.connecting = null;
+            socket.close();
+            throw e;
+          },
+        );
       },
       (e: Error) => {
         this.connecting = null;
-        socket.close();
         throw e;
       },
     );
@@ -333,7 +374,7 @@ export class DashboardClient implements Gateway {
         try {
           socket = await this.connection();
         } catch (e) {
-          if (e instanceof RpcRefused) throw e;
+          if (e instanceof RpcRefused || e instanceof SignInExpired) throw e;
           continue;
         }
         failures = 0;

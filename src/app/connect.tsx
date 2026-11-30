@@ -2,9 +2,11 @@ import { router } from 'expo-router';
 import { useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import { signIn, type DashboardTokens } from '../core/dashboardAuth';
 import { detectTransport } from '../core/detect';
+import type { SavedGateway } from '../core/gatewayBook';
 import { normalizeBaseUrl } from '../core/url';
-import { gatewayFor, streamingFetch, useGatewayContext } from '../platform/GatewayProvider';
+import { gatewayFor, pkce, streamingFetch, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { useReduceMotion } from '../ui/motion';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
@@ -20,6 +22,10 @@ export default function Connect() {
   const [address, setAddress] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [name, setName] = useState('');
+  // D13: a dashboard reachable from the network asks for the username and password of its web page.
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -31,23 +37,51 @@ export default function Connect() {
   async function connect() {
     const check = normalizeBaseUrl(address);
     if (!check.ok) return setMessage(check.message);
-    if (apiKey.trim() === '') return setMessage('Enter the session token (or API key) from ~/.hermes/.env.');
+    if (!needsSignIn && apiKey.trim() === '') return setMessage('Enter the session token (or API key) from ~/.hermes/.env.');
+    if (needsSignIn && (username.trim() === '' || password === '')) return setMessage('Enter the username and password.');
     setBusy(true);
     setMessage(null);
-    // D11: the server says which kind it is; the person is never asked.
-    const detected = await detectTransport(streamingFetch, check.baseUrl);
-    if (!detected.ok) {
+    try {
+      // D11: the server says which kind it is; the person is never asked.
+      const detected = await detectTransport(streamingFetch, check.baseUrl);
+      if (!detected.ok) return setMessage(detected.message);
+      let saved: Omit<SavedGateway, 'id' | 'name'>;
+      if (detected.transport === 'dashboard' && detected.signIn) {
+        if (!needsSignIn) {
+          if (!reduceMotion) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+          setNeedsSignIn(true);
+          return setMessage('This dashboard asks you to sign in. Use the username and password of its web page.');
+        }
+        const tokens = await signIn({ baseUrl: check.baseUrl, fetch: streamingFetch, pkce, username: username.trim(), password });
+        setPassword('');
+        saved = {
+          baseUrl: check.baseUrl,
+          secret: tokens.accessToken,
+          transport: 'dashboard',
+          login: { refreshToken: tokens.refreshToken, provider: tokens.provider, username: username.trim() },
+        };
+      } else {
+        saved = { baseUrl: check.baseUrl, secret: apiKey.trim(), transport: detected.transport };
+      }
+      // A refresh during the check rotates the tokens; keep the newest pair.
+      let latest: DashboardTokens | null = null;
+      const probe = gatewayFor(saved, (t) => {
+        latest = t;
+      });
+      const report = await probe.testConnection();
+      probe.dispose?.();
+      if (!report.ok) return setMessage(report.message);
+      const renewed = latest as DashboardTokens | null;
+      if (renewed && saved.login) {
+        saved = { ...saved, secret: renewed.accessToken, login: { ...saved.login, refreshToken: renewed.refreshToken, provider: renewed.provider } };
+      }
+      await save({ ...saved, name: name.trim() });
+      router.replace('/sessions');
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
       setBusy(false);
-      return setMessage(detected.message);
     }
-    const saved = { baseUrl: check.baseUrl, secret: apiKey.trim(), transport: detected.transport };
-    const probe = gatewayFor(saved);
-    const report = await probe.testConnection();
-    probe.dispose?.();
-    setBusy(false);
-    if (!report.ok) return setMessage(report.message);
-    await save({ ...saved, name: name.trim() });
-    router.replace('/sessions');
   }
 
   return (
@@ -64,6 +98,9 @@ export default function Connect() {
             line to ~/.hermes/.env, then run hermes dashboard.
           </Text>
           <Code>{'HERMES_DASHBOARD_SESSION_TOKEN=<a long random token>'}</Code>
+          <Text style={styles.body}>
+            A dashboard on a public address asks for the username and password of its web page instead.
+          </Text>
           <Text style={styles.body}>Or use the API server (Basic mode), then restart with hermes gateway:</Text>
           <Code>{'API_SERVER_ENABLED=true\nAPI_SERVER_KEY=<a long random key>'}</Code>
           <Button label="Done" variant="quiet" compact onPress={() => go(1)} />
@@ -83,7 +120,10 @@ export default function Connect() {
           <Text style={styles.label}>Gateway address</Text>
           <TextInput
             value={address}
-            onChangeText={setAddress}
+            onChangeText={(v) => {
+              setAddress(v);
+              setNeedsSignIn(false);
+            }}
             placeholder="https://my-box.tailnet.ts.net"
             placeholderTextColor={t.muted}
             autoCapitalize="none"
@@ -92,19 +132,51 @@ export default function Connect() {
             textContentType="URL"
             style={styles.input}
           />
-          <Text style={styles.label}>Session token or API key</Text>
-          <TextInput
-            value={apiKey}
-            onChangeText={setApiKey}
-            placeholder="From ~/.hermes/.env"
-            placeholderTextColor={t.muted}
-            autoCapitalize="none"
-            autoCorrect={false}
-            secureTextEntry
-            textContentType="password"
-            style={styles.input}
-          />
-          <Text style={styles.hint}>Stored only in this device’s secure keychain.</Text>
+          {needsSignIn ? (
+            <>
+              <Text style={styles.label}>Username</Text>
+              <TextInput
+                value={username}
+                onChangeText={setUsername}
+                autoCapitalize="none"
+                autoCorrect={false}
+                textContentType="username"
+                autoComplete="username"
+                style={styles.input}
+              />
+              <Text style={styles.label}>Password</Text>
+              <TextInput
+                value={password}
+                onChangeText={setPassword}
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                textContentType="password"
+                autoComplete="password"
+                style={styles.input}
+              />
+              <Text style={styles.hint}>
+                Your password goes only to this dashboard and is not saved. Pocketgate keeps the sign-in in this
+                device’s secure keychain.
+              </Text>
+            </>
+          ) : (
+            <>
+              <Text style={styles.label}>Session token or API key</Text>
+              <TextInput
+                value={apiKey}
+                onChangeText={setApiKey}
+                placeholder="From ~/.hermes/.env"
+                placeholderTextColor={t.muted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                textContentType="password"
+                style={styles.input}
+              />
+              <Text style={styles.hint}>Stored only in this device’s secure keychain.</Text>
+            </>
+          )}
           <Text style={styles.label}>Name (optional)</Text>
           <TextInput
             value={name}

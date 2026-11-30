@@ -1,8 +1,10 @@
+import * as Crypto from 'expo-crypto';
 import { fetch as expoFetch } from 'expo/fetch';
 import { AppState } from 'react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { ChatStore } from '../core/chatStore';
+import { DashboardLogin, type DashboardTokens, type PkceTools } from '../core/dashboardAuth';
 import { DashboardClient } from '../core/dashboardClient';
 import { DemoGateway } from '../core/demoGateway';
 import type { Gateway } from '../core/gateway';
@@ -16,6 +18,7 @@ import {
   renameGateway,
   saveGateway,
   switchGateway,
+  updateTokens,
   type GatewayBook,
   type SavedGateway,
 } from '../core/gatewayBook';
@@ -28,10 +31,24 @@ import { loadBook, saveBook } from './profileStore';
 export const streamingFetch = expoFetch as unknown as FetchLike;
 const openSocket: OpenSocket = (url) => new WebSocket(url) as unknown as ReturnType<OpenSocket>;
 
-export function gatewayFor(saved: Omit<SavedGateway, 'id' | 'name'>): Gateway {
-  return saved.transport === 'dashboard'
-    ? new DashboardClient({ baseUrl: saved.baseUrl, token: saved.secret, fetch: streamingFetch, openSocket })
-    : new HermesClient({ baseUrl: saved.baseUrl, apiKey: saved.secret, fetch: streamingFetch });
+/** PKCE for the dashboard sign-in (D13), from the platform's secure random source. */
+export const pkce: PkceTools = {
+  randomBytes: (count) => Crypto.getRandomBytes(count),
+  sha256: async (data) =>
+    new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, data as BufferSource)),
+};
+
+/** `onRenew` receives a signed-in gateway's rotated tokens so they can be saved. */
+export function gatewayFor(saved: Omit<SavedGateway, 'id' | 'name'>, onRenew?: (tokens: DashboardTokens) => void): Gateway {
+  if (saved.transport === 'api') return new HermesClient({ baseUrl: saved.baseUrl, apiKey: saved.secret, fetch: streamingFetch });
+  if (!saved.login) return new DashboardClient({ baseUrl: saved.baseUrl, token: saved.secret, fetch: streamingFetch, openSocket });
+  const login = new DashboardLogin({
+    baseUrl: saved.baseUrl,
+    fetch: streamingFetch,
+    tokens: { accessToken: saved.secret, refreshToken: saved.login.refreshToken, provider: saved.login.provider },
+    onRenew,
+  });
+  return new DashboardClient({ baseUrl: saved.baseUrl, login, fetch: streamingFetch, openSocket });
 }
 
 export type Profile = { mode: 'hermes'; gateway: SavedGateway } | { mode: 'demo' };
@@ -57,14 +74,16 @@ interface GatewayContextValue {
 
 const GatewayContext = createContext<GatewayContextValue | null>(null);
 
-function stateFor(book: GatewayBook): GatewayState {
+type OnRenew = (id: string, tokens: DashboardTokens) => void;
+
+function stateFor(book: GatewayBook, onRenew: OnRenew): GatewayState {
   if (book.demo) {
     const gateway = new DemoGateway();
     return { status: 'ready', profile: { mode: 'demo' }, gateway, chats: new ChatStore(gateway) };
   }
   const saved = activeGateway(book);
   if (!saved) return { status: 'signedOut' };
-  const gateway = gatewayFor(saved);
+  const gateway = gatewayFor(saved, (tokens) => onRenew(saved.id, tokens));
   return { status: 'ready', profile: { mode: 'hermes', gateway: saved }, gateway, chats: new ChatStore(gateway) };
 }
 
@@ -82,15 +101,29 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   const [book, setBook] = useState<GatewayBook>(emptyBook);
   const bookRef = useRef<GatewayBook>(emptyBook);
 
+  // A signed-in gateway rotated its tokens (D13): save them, and keep the open client and its streams.
+  const onRenew = useCallback<OnRenew>((id, tokens) => {
+    const next = updateTokens(bookRef.current, id, tokens);
+    bookRef.current = next;
+    setBook(next);
+    void saveBook(next);
+    const saved = next.gateways.find((g) => g.id === id);
+    setState((prev) =>
+      prev.status === 'ready' && prev.profile.mode === 'hermes' && prev.profile.gateway.id === id && saved
+        ? { ...prev, profile: { mode: 'hermes', gateway: saved } }
+        : prev,
+    );
+  }, []);
+
   useEffect(() => {
     loadBook()
       .then((loaded) => {
         bookRef.current = loaded;
         setBook(loaded);
-        setState(stateFor(loaded));
+        setState(stateFor(loaded, onRenew));
       })
       .catch(() => setState({ status: 'signedOut' }));
-  }, []);
+  }, [onRenew]);
 
   // Returning to the app reconnects any run stream the OS dropped while suspended (D9).
   const chats = state.status === 'ready' ? state.chats : null;
@@ -132,9 +165,9 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
         prev.chats.dispose();
         prev.gateway.dispose?.();
       }
-      return stateFor(next);
+      return stateFor(next, onRenew);
     });
-  }, []);
+  }, [onRenew]);
 
   const value = useMemo<GatewayContextValue>(
     () => ({
