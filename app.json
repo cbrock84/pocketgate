@@ -43,6 +43,15 @@
       "expo-font",
       "expo-notifications",
       [
+        "expo-camera",
+        {
+          "cameraPermission": "Pocketgate uses the camera only to scan the QR code that connects it to your server.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
+        }
+      ],
+      [
         "expo-splash-screen",
         {
           "backgroundColor": "#F7F6FB",

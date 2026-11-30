@@ -268,3 +268,26 @@ export class DashboardLogin {
     this.o.onRenew?.(this.current);
   }
 }
+
+/**
+ * Sign this device out on the server: Hermes revokes the refresh and access
+ * tokens it finds in its session cookies, so they are sent as those cookies.
+ * Best effort: a device that is offline still forgets its tokens locally.
+ */
+export async function revokeSession(o: { baseUrl: string; fetch: FetchLike; tokens: DashboardTokens }): Promise<boolean> {
+  const base = o.baseUrl.replace(/\/+$/, '');
+  if (!/^https:\/\//i.test(base)) return false;
+  const cookie = [`hermes_session_at=${o.tokens.accessToken}`, `hermes_session_rt=${o.tokens.refreshToken}`];
+  if (o.tokens.provider) cookie.push(`hermes_session_provider=${o.tokens.provider}`);
+  try {
+    const res = await o.fetch(`${base}/auth/logout`, {
+      method: 'POST',
+      headers: { Cookie: cookie.join('; '), Accept: 'application/json' },
+      redirect: 'manual',
+    });
+    // Hermes answers with a redirect to its login page once the tokens are revoked.
+    return res.status < 400;
+  } catch {
+    return false;
+  }
+}

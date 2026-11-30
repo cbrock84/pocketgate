@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { DashboardLogin, SignInExpired, base64url, cookiesFrom, signIn, type PkceTools } from '../dashboardAuth';
+import { DashboardLogin, SignInExpired, base64url, cookiesFrom, revokeSession, signIn, type PkceTools } from '../dashboardAuth';
 import { DashboardClient } from '../dashboardClient';
 import type { FetchInitLike, FetchLike, FetchResponseLike } from '../hermesClient';
 
@@ -181,5 +181,31 @@ describe('a signed-in dashboard client', () => {
     await expect(client.createSession('x')).rejects.toThrow();
     expect(opened).toEqual(['wss://dash.example/api/ws?ticket=tk-1']);
     expect(opened[0]).not.toContain('at-0');
+  });
+});
+
+describe('signing a device out', () => {
+  it('sends both tokens as the session cookies Hermes revokes on /auth/logout', async () => {
+    const calls: Call[] = [];
+    const fetch: FetchLike = async (url, init) => {
+      calls.push({ url, init });
+      return res(302, '', { location: '/login' });
+    };
+    const ok = await revokeSession({ baseUrl: 'https://d.example/', fetch, tokens: { accessToken: 'AT', refreshToken: 'RT', provider: 'basic' } });
+    expect(ok).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.url).toBe('https://d.example/auth/logout');
+    expect(calls[0]?.init.method).toBe('POST');
+    expect(calls[0]?.init.headers.Cookie).toBe('hermes_session_at=AT; hermes_session_rt=RT; hermes_session_provider=basic');
+  });
+
+  it('reports failure without throwing when the server is unreachable or refuses', async () => {
+    const down: FetchLike = async () => {
+      throw new Error('offline');
+    };
+    const tokens = { accessToken: 'AT', refreshToken: 'RT', provider: '' };
+    expect(await revokeSession({ baseUrl: 'https://d.example', fetch: down, tokens })).toBe(false);
+    expect(await revokeSession({ baseUrl: 'https://d.example', fetch: async () => res(403, {}), tokens })).toBe(false);
+    expect(await revokeSession({ baseUrl: 'http://d.example', fetch: async () => res(302, ''), tokens })).toBe(false);
   });
 });

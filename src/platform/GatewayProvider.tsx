@@ -4,7 +4,7 @@ import { AppState } from 'react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { ChatStore } from '../core/chatStore';
-import { DashboardLogin, type DashboardTokens, type PkceTools } from '../core/dashboardAuth';
+import { DashboardLogin, revokeSession, type DashboardTokens, type PkceTools } from '../core/dashboardAuth';
 import { DashboardClient } from '../core/dashboardClient';
 import { DemoGateway } from '../core/demoGateway';
 import type { Gateway } from '../core/gateway';
@@ -176,7 +176,15 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       connect: (input) => commit(saveGateway(bookRef.current, input)),
       switchTo: (id) => commit(switchGateway(bookRef.current, id)),
       rename: (id, name) => commit(renameGateway(bookRef.current, id, name)),
-      forget: (id) => commit(forgetGateway(bookRef.current, id)),
+      forget: (id) => {
+        // A signed-in dashboard also ends this device's session on the server, best effort.
+        const g = bookRef.current.gateways.find((x) => x.id === id);
+        if (g?.login) {
+          const tokens = { accessToken: g.secret, refreshToken: g.login.refreshToken, provider: g.login.provider };
+          void revokeSession({ baseUrl: g.baseUrl, fetch: streamingFetch, tokens });
+        }
+        return commit(forgetGateway(bookRef.current, id));
+      },
       enterDemo: () => commit(enterDemo(bookRef.current)),
       signOut: () => commit(leave(bookRef.current)),
     }),

@@ -15,10 +15,15 @@ export default function Settings() {
   const activeId = profile?.mode === 'hermes' ? profile.gateway.id : null;
 
   const confirmForget = (g: SavedGateway) =>
-    Alert.alert(`Forget ${g.name}?`, 'Its key is removed from this phone. Chats stay on the server.', [
+    Alert.alert(
+      g.login ? `Sign this device out of ${g.name}?` : `Forget ${g.name}?`,
+      g.login
+        ? 'The server ends this device’s sign-in, and it is removed from this device. Chats stay on the server.'
+        : 'Its key is removed from this device. Chats stay on the server.',
+      [
       { text: 'Cancel', style: 'cancel' },
       {
-        text: 'Forget',
+        text: g.login ? 'Sign out' : 'Forget',
         style: 'destructive',
         onPress: () =>
           void forget(g.id).then(() => {
@@ -56,8 +61,8 @@ export default function Settings() {
                   </Text>
                 </View>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Forget ${g.name}`} hitSlop={8} onPress={() => confirmForget(g)}>
-                <Text style={[styles.small, { color: t.error }]}>Forget</Text>
+              <Pressable accessibilityRole="button" accessibilityLabel={`${g.login ? 'Sign out of' : 'Forget'} ${g.name}`} hitSlop={8} onPress={() => confirmForget(g)}>
+                <Text style={[styles.small, { color: t.error }]}>{g.login ? 'Sign out' : 'Forget'}</Text>
               </Pressable>
             </View>
           );
