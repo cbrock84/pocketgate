@@ -1,0 +1,49 @@
+{
+  "$comment": "Feeds https://chrisbrockllc.com/pocketgate/roadmap. Milestone status: shipped | in-progress | planned | exploring. Item status: done | in-progress | planned. A milestone is shown as shipped automatically once its version is live in the App Store or dated in CHANGELOG.md. Only list work that has been decided; label anything undecided as exploring.",
+  "updated": "2026-12-01",
+  "milestones": [
+    {
+      "version": "1.0",
+      "title": "First store release",
+      "status": "in-progress",
+      "summary": "A dependable gate for the agent you run: see every step, approve on purpose, and get back in after a dropped connection.",
+      "items": [
+        { "title": "Chat with streaming replies and a steps row for tool calls", "status": "done" },
+        { "title": "Hold-to-allow approvals, with \"Needs you\" and local alerts", "status": "done" },
+        { "title": "QR sign-in from your server", "status": "done" },
+        { "title": "Several gateways; dashboard first, API server as fallback", "status": "done" },
+        { "title": "Demo mode", "status": "done" },
+        { "title": "Answer the agent's questions, secret and sudo requests inline", "status": "in-progress" },
+        { "title": "Model picker per chat", "status": "in-progress" },
+        { "title": "Photo and file attachments", "status": "in-progress" },
+        { "title": "On-device dictation", "status": "in-progress" },
+        { "title": "Drafts kept per chat", "status": "in-progress" },
+        { "title": "Rename chats, day groups, full tool output, copy and share", "status": "in-progress" },
+        { "title": "Connection check that names the failing step", "status": "in-progress" },
+        { "title": "iPad and foldable layouts; approvals by keyboard and switch control", "status": "in-progress" },
+        { "title": "New Portcullis app icon", "status": "in-progress" }
+      ]
+    },
+    {
+      "version": "1.1",
+      "title": "Alerts with the app closed",
+      "status": "planned",
+      "summary": "Know the moment your agent waits for you, even when Pocketgate is closed, without a Pocketgate server.",
+      "items": [
+        { "title": "Approval alerts through your own ntfy or Pushover", "status": "planned" }
+      ]
+    },
+    {
+      "version": "Later",
+      "title": "Under consideration",
+      "status": "exploring",
+      "summary": "Ideas we are weighing. Not promised, and not in any order.",
+      "items": [
+        { "title": "Server tab: host stats, token usage and scheduled jobs", "status": "planned" },
+        { "title": "Read-only lists of scheduled tasks and skills", "status": "planned" },
+        { "title": "Sign-in for dashboards that use only single sign-on (OIDC)", "status": "planned" },
+        { "title": "Sign in on the dashboard's own page (needs a Hermes change)", "status": "planned" }
+      ]
+    }
+  ]
+}

@@ -6,6 +6,8 @@
   <a href="https://chrisbrockllc.com/pocketgate">Website</a> ·
   <a href="#set-up-your-server">Set up</a> ·
   <a href="https://chrisbrockllc.com/support/pocketgate">Support</a> ·
+  <a href="https://chrisbrockllc.com/pocketgate/roadmap">Roadmap</a> ·
+  <a href="https://chrisbrockllc.com/pocketgate/changelog">Changelog</a> ·
   <a href="https://chrisbrockllc.com/privacy/pocketgate">Privacy</a> ·
   <a href="LICENSE">MIT</a>
 </p>
@@ -33,7 +35,7 @@ Pocketgate is an independent project from Chris Brock LLC. It is not affiliated 
 - **Dashboard first.** Uses the Hermes dashboard when available (search, resumable sessions), the API server otherwise (D11). It never touches the dashboard's admin screens.
 - **Markdown replies**, a Stop button, and **demo mode** with scripted chats, a tool call, and an approval.
 
-Not yet: image attachments, model picker, chat rename, scheduled jobs.
+What's next is on the [roadmap](https://chrisbrockllc.com/pocketgate/roadmap) (source: [docs/roadmap.json](docs/roadmap.json)); what shipped is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Set up your server
 
