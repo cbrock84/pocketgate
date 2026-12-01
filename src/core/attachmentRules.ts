@@ -52,7 +52,25 @@ export function admit(picked: PickedFile, alreadyAttached: number): Admitted {
   if (bytes > MAX_ATTACHMENT_BYTES) {
     return { ok: false, reason: `${picked.name} is ${sizeLabel(bytes)}. The limit is ${sizeLabel(MAX_ATTACHMENT_BYTES)} per file.` };
   }
-  const name = picked.name.trim() || 'file';
+  const name = plainFileName(picked.name);
   const mime = picked.mime || 'application/octet-stream';
   return { ok: true, file: { kind: attachmentKind(mime, name), name, mime, base64: picked.base64, bytes } };
+}
+
+const MAX_NAME = 120;
+
+/**
+ * The last path segment, with control and bidi-override characters removed and
+ * the length capped (extension kept). The name goes to a shell-capable agent
+ * on the server, so it should never carry folders or text that renders reversed.
+ */
+export function plainFileName(raw: string): string {
+  // eslint-disable-next-line no-control-regex
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '');
+  const last = (cleaned.split(/[\\/]/).pop() ?? '').trim();
+  if (last === '' || /^\.+$/.test(last)) return 'file';
+  if (last.length <= MAX_NAME) return last;
+  const dot = last.lastIndexOf('.');
+  const ext = dot > 0 && last.length - dot <= 10 ? last.slice(dot) : '';
+  return last.slice(0, MAX_NAME - ext.length) + ext;
 }

@@ -51,4 +51,18 @@ describe('attachment rules', () => {
     expect(admit({ name: 'a', mime: '', base64: 'YQ==' }, MAX_ATTACHMENTS).ok).toBe(false);
     expect(admit({ name: 'a', mime: '', base64: 'YQ==' }, MAX_ATTACHMENTS - 1).ok).toBe(true);
   });
+
+  it('sends a plain file name: no folders, control characters or overlong names', () => {
+    const b64 = 'YWJj';
+    const name = (n: string) => {
+      const r = admit({ name: n, mime: 'text/plain', base64: b64 }, 0);
+      return r.ok ? r.file.name : '';
+    };
+    expect(name('../../etc/passwd')).toBe('passwd');
+    expect(name('C:\\Users\\me\\notes.txt')).toBe('notes.txt');
+    expect(name('a\u0000b\u202Ec.txt')).toBe('abc.txt');
+    expect(name('..')).toBe('file');
+    expect(name('x'.repeat(300) + '.txt').length).toBeLessThanOrEqual(120);
+    expect(name('x'.repeat(300) + '.txt').endsWith('.txt')).toBe(true);
+  });
 });

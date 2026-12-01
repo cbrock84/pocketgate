@@ -44,7 +44,7 @@ export interface FetchInitLike {
   body?: string;
   signal?: AbortSignal;
   /** Dashboard sign-in only: its first step answers with a redirect the app does not follow. */
-  redirect?: 'manual' | 'follow';
+  redirect?: 'manual' | 'follow' | 'error';
   /** Dashboard sign-in only: lets the system cookie store carry the sign-in flow's cookie. */
   credentials?: 'include' | 'omit';
 }

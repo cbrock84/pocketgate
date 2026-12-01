@@ -20,6 +20,7 @@ import { detectTransport, type Detection } from '../src/core/detect';
 import type { ChatEvent } from '../src/core/events';
 import type { Gateway } from '../src/core/gateway';
 import { HermesClient, type FetchLike } from '../src/core/hermesClient';
+import { refuseRedirects } from '../src/core/noRedirects';
 import type { SocketLike } from '../src/core/rpcSocket';
 import { normalizeBaseUrl } from '../src/core/url';
 
@@ -35,7 +36,8 @@ const checked = normalizeBaseUrl(url);
 if (!checked.ok) throw new Error(checked.message);
 const baseUrl = checked.baseUrl;
 
-const fetchLike = globalThis.fetch as unknown as FetchLike;
+// Same redirect policy as the app (D31), so the live run proves it.
+const fetchLike = refuseRedirects(globalThis.fetch as unknown as FetchLike);
 let client: Gateway;
 const results: Array<[string, boolean, string]> = [];
 const record = (step: string, ok: boolean, detail: string) => {

@@ -3,6 +3,8 @@
 export type UrlCheck = { ok: true; baseUrl: string } | { ok: false; message: string };
 
 const SCHEME = /^([a-z][a-z0-9+.-]*):\/\//i;
+/** A DNS name (letters, digits, dots, hyphens) or a bracketed IPv6 literal, then an optional port. */
+const HOST = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.?|\[[0-9a-f:.]+\])(?::\d{1,5})?$/i;
 
 /**
  * Normalize what a person typed into a base URL with no trailing slash.
@@ -27,8 +29,16 @@ export function normalizeBaseUrl(input: string): UrlCheck {
   value = value.replace(/\/+$/, '');
   // A pasted OpenAI-style base URL ends in /v1; the app adds its own paths.
   value = value.replace(/\/v1$/i, '');
-  const host = value.replace(SCHEME, '').split('/')[0] ?? '';
+  const rest = value.replace(SCHEME, '');
+  const slash = rest.indexOf('/');
+  const host = slash === -1 ? rest : rest.slice(0, slash);
+  const path = slash === -1 ? '' : rest.slice(slash);
   if (host === '' || /\s/.test(host)) return { ok: false, message: 'That address has no host name.' };
   if (/@/.test(host)) return { ok: false, message: 'Put the API key in the key field, not in the address.' };
+  // Only characters every URL parser agrees on: a backslash, `?`, `#` or an
+  // escape in the host can make iOS, Android and the person read different hosts.
+  if (!HOST.test(host)) return { ok: false, message: 'That address has characters a server name cannot have.' };
+  if (/[?#\\\s]/.test(path)) return { ok: false, message: 'Use the server address only, without ? or # parts.' };
+  value = `https://${host.toLowerCase()}${path}`;
   return { ok: true, baseUrl: value };
 }

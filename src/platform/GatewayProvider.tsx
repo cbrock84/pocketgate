@@ -23,13 +23,15 @@ import {
   type SavedGateway,
 } from '../core/gatewayBook';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
+import { refuseRedirects } from '../core/noRedirects';
 import type { OpenSocket } from '../core/rpcSocket';
 import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
 import { clearDrafts, draftStoreFor } from './draftStore';
 import { loadBook, saveBook } from './profileStore';
 
 // expo/fetch streams response bodies on iOS and Android; the global fetch does not.
-export const streamingFetch = expoFetch as unknown as FetchLike;
+// Every gateway request refuses redirects (D31); the sign-in step that needs one asks for 'manual'.
+export const streamingFetch = refuseRedirects(expoFetch as unknown as FetchLike);
 const openSocket: OpenSocket = (url) => new WebSocket(url) as unknown as ReturnType<OpenSocket>;
 
 /** PKCE for the dashboard sign-in (D13), from the platform's secure random source. */
