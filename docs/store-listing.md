@@ -84,13 +84,13 @@ Entered in App Store Connect 2026-12-01; calculated rating 13+. Apple's form had
 
 ## Screenshots
 
-First set in the project files under `pocketgate/store-screens/`, rendered from the web build of this branch in demo mode, light and dark:
+Current set (re-rendered 2026-12-01 from commit b2c3d3c) in the project files under `pocketgate/store-screens/`, rendered from the web build of this branch in demo mode, light and dark:
 
 - `ios-6.9/` at 1320 × 2868 (App Store 6.9" display)
 - `android/` at 1080 × 2400 (Play phone)
 - `ipad-13/` at 2064 × 2752 (App Store 13" iPad), from the PR 6 branch, two-pane layout
 
-Order: 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 connect checklist.
+Order: 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 a multi-step turn ending in a script, 5 connect. These are web renders of the real screens, not captures from a device; fonts and the status bar differ slightly from an iPhone.
 
 ## Unresolved
 
