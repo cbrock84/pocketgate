@@ -373,7 +373,12 @@ export class DashboardClient implements Gateway {
       let outcome = await firstWatch;
 
       let failures = 0;
+      let reconnecting = false;
       while (outcome === 'closed' && !finished && !isStopped()) {
+        if (!reconnecting) {
+          reconnecting = true;
+          onEvent({ type: 'connection', state: 'reconnecting' });
+        }
         failures += 1;
         if (failures > MAX_RECONNECT_FAILURES) {
           onEvent({ type: 'error', message: 'Lost the connection to the dashboard. The agent may still be working; pull to refresh later.' });
@@ -389,6 +394,8 @@ export class DashboardClient implements Gateway {
           continue;
         }
         failures = 0;
+        reconnecting = false;
+        onEvent({ type: 'connection', state: 'live' });
         const next = watch(socket);
         const caughtUp = await this.catchUp(socket, runtimeId, storedId, lastSeq, onEvent, surfaced);
         if (caughtUp.runtimeId !== runtimeId) {

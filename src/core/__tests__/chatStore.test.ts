@@ -15,6 +15,33 @@ async function setup() {
 }
 
 describe('ChatStore', () => {
+  it('reports a dropped stream on any chat', async () => {
+    const { store, id } = await setup();
+    expect(store.anyReconnecting()).toBe(false);
+    store.dispatch(id, { type: 'connection', state: 'reconnecting' });
+    expect(store.anyReconnecting()).toBe(true);
+    store.dispatch(id, { type: 'connection', state: 'live' });
+    expect(store.anyReconnecting()).toBe(false);
+  });
+
+  it('reports a chat as loaded only after its transcript arrives', async () => {
+    const { store, id } = await setup();
+    expect(store.isLoaded(id)).toBe(false);
+    await store.load(id);
+    expect(store.isLoaded(id)).toBe(true);
+  });
+
+  it('keeps a draft per chat until it is sent', async () => {
+    const { store, id } = await setup();
+    store.setDraft(id, 'half a thought');
+    store.setDraft('other', 'elsewhere');
+    expect(store.draft(id)).toBe('half a thought');
+    expect(store.send(id, store.draft(id))).toBe(true);
+    expect(store.draft(id)).toBe('');
+    expect(store.draft('other')).toBe('elsewhere');
+    await until(() => !store.isLive(id) || store.pendingApprovals().length > 0);
+  });
+
   it('lists a run waiting on the person as pending, and clears it once resolved', async () => {
     const { store, id } = await setup();
     store.send(id, 'free some disk');

@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { hostOf, type SavedGateway } from '../core/gatewayBook';
+import { READABLE_WIDTH } from '../core/layout';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { themed, useTheme, font, radius } from '../ui/theme';
@@ -91,7 +92,7 @@ export default function Settings() {
 const useStyles = themed((t) =>
   StyleSheet.create({
     flex: { flex: 1, backgroundColor: t.bg },
-    screen: { padding: 20, gap: 16 },
+    screen: { padding: 20, gap: 16, width: '100%', maxWidth: READABLE_WIDTH, alignSelf: 'center' },
     card: { backgroundColor: t.surface, borderRadius: radius.card, paddingHorizontal: 16, paddingVertical: 4 },
     row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
     rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.divider },

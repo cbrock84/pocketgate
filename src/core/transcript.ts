@@ -23,6 +23,8 @@ export interface ChatState {
   /** Run the stop and approval controls address; set by `run.started`. */
   runId?: string;
   busy: boolean;
+  /** The run's stream dropped and is retrying. */
+  reconnecting: boolean;
   nextId: number;
 }
 
@@ -36,7 +38,7 @@ export type LocalAction =
 
 export type ChatAction = ChatEvent | LocalAction;
 
-export const initialChatState: ChatState = { items: [], busy: false, nextId: 1 };
+export const initialChatState: ChatState = { items: [], busy: false, reconnecting: false, nextId: 1 };
 
 function withItem(state: ChatState, make: (id: string) => ChatItem): ChatState {
   const id = `i${state.nextId}`;
@@ -61,6 +63,7 @@ function endRun(state: ChatState): ChatState {
   return {
     ...state,
     busy: false,
+    reconnecting: false,
     runId: undefined,
     items: state.items.map((item) => {
       if (item.kind === 'assistant' && item.streaming) return { ...item, streaming: false };
@@ -199,7 +202,12 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return notice(endRun(state), action.message, 'error');
 
     case 'done':
-      return state.busy ? endRun(state) : state;
+      return state.busy ? endRun(state) : state.reconnecting ? { ...state, reconnecting: false } : state;
+
+    case 'connection': {
+      const reconnecting = action.state === 'reconnecting';
+      return state.reconnecting === reconnecting ? state : { ...state, reconnecting };
+    }
 
     case 'unknown':
       return state;

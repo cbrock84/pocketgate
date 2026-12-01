@@ -21,6 +21,8 @@ export class ChatStore {
   private readonly chats = new Map<string, ChatState>();
   private readonly loadErrors = new Map<string, string>();
   private readonly streams = new Map<string, StreamHandle>();
+  private readonly drafts = new Map<string, string>();
+  private readonly loaded = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private version = 0;
   private disposed = false;
@@ -43,8 +45,33 @@ export class ChatStore {
     return this.loadErrors.get(sessionId);
   }
 
+  /**
+   * The unsent text for a chat. Kept here, not in the screen, so folding a
+   * phone or resizing a window (which can remount the chat) keeps it. Writing
+   * it does not notify listeners: only the composer reads it.
+   */
+  draft(sessionId: string): string {
+    return this.drafts.get(sessionId) ?? '';
+  }
+
+  setDraft(sessionId: string, text: string): void {
+    if (text === '') this.drafts.delete(sessionId);
+    else this.drafts.set(sessionId, text);
+  }
+
+  /** True once the transcript has been read, or a message sent: before that an empty chat may just be loading. */
+  isLoaded(sessionId: string): boolean {
+    return this.loaded.has(sessionId) || this.streams.has(sessionId);
+  }
+
   isLive(sessionId: string): boolean {
     return this.streams.has(sessionId);
+  }
+
+  /** True while any open run's stream is dropped and retrying. */
+  anyReconnecting(): boolean {
+    for (const state of this.chats.values()) if (state.reconnecting) return true;
+    return false;
   }
 
   /** Approvals waiting on the person, newest chat activity first is the caller's concern. */
@@ -74,6 +101,7 @@ export class ChatStore {
       // A message sent while the history was loading wins over the older history.
       if (this.streams.has(sessionId) || this.get(sessionId).busy) return;
       this.loadErrors.delete(sessionId);
+      this.loaded.add(sessionId);
       this.dispatch(sessionId, { type: 'local.history', items: historyToItems(messages) });
     } catch (e) {
       this.loadErrors.set(sessionId, (e as Error).message);
@@ -84,6 +112,8 @@ export class ChatStore {
   send(sessionId: string, text: string): boolean {
     const trimmed = text.trim();
     if (trimmed === '' || this.get(sessionId).busy || this.disposed) return false;
+    this.drafts.delete(sessionId);
+    this.loaded.add(sessionId);
     this.dispatch(sessionId, { type: 'local.send', text: trimmed });
     let reload = false;
     const handle = this.gateway.sendMessage(sessionId, trimmed, (event) => {

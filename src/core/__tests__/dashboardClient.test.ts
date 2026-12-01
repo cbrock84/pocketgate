@@ -262,6 +262,10 @@ describe('dashboard client (D11)', () => {
     const { events, on } = collect();
     await client(server).sendMessage('s', 'x', on).done;
     expect(server.sockets).toHaveLength(2);
+    expect(events.filter((e) => e.type === 'connection')).toEqual([
+      { type: 'connection', state: 'reconnecting' },
+      { type: 'connection', state: 'live' },
+    ]);
     expect(events.filter((e) => e.type === 'assistant.delta').map((e) => (e as { delta: string }).delta)).toEqual(['A', 'B']);
     expect(events).toContainEqual({ type: 'run.terminal', runId: 'rt-1', status: 'completed' });
     expect(events.some((e) => e.type === 'history.reload')).toBe(false);

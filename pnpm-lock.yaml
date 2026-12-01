@@ -14,12 +14,18 @@ importers:
       '@expo-google-fonts/manrope':
         specifier: ^0.4.3
         version: 0.4.3
+      '@react-native-menu/menu':
+        specifier: ^2.3.6
+        version: 2.3.6(react-native@0.88.1(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
       expo:
         specifier: ~58.1.0
         version: 58.1.0(@babel/core@7.29.16)(@expo/metro-runtime@58.0.17)(expo-router@58.0.33)(react-native@0.88.1(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)(typescript@6.0.3)
       expo-camera:
         specifier: ~58.0.14
         version: 58.0.14(expo@58.1.0)(react-native@0.88.1(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
+      expo-clipboard:
+        specifier: ~58.0.4
+        version: 58.0.4(expo@58.1.0)(react-native@0.88.1(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)
       expo-constants:
         specifier: ~58.0.16
         version: 58.0.16(expo@58.1.0)(react-native@0.88.1(@types/react@19.3.3)(react@19.3.0))(typescript@6.0.3)
@@ -1049,6 +1055,12 @@ packages:
       '@types/react':
         optional: true
 
+  '@react-native-menu/menu@2.3.6':
+    resolution: {integrity: sha512-wxSVlu3F8SITk3rFaAcP1mHdZRsfDsowOm3qT/U1s1YhI4oJcon/B5ulyqsr30gFcOiwf9Dws01ZDhN/N+6BZw==}
+    peerDependencies:
+      react: '*'
+      react-native: '*'
+
   '@react-native/asset-utils@0.88.1':
     resolution: {integrity: sha512-BLb5FF7NgggGYiCsA7KKkK2qFhn0K+6iGXOI+4Ucd+G7Robzw9Gt4WsWwxLt+Od+G+/hyqfz8ASokyWFZ6VcLw==}
     engines: {node: ^22.13.0 || ^24.3.0 || >= 26.0.0}
@@ -1708,6 +1720,13 @@ packages:
     peerDependenciesMeta:
       react-native-web:
         optional: true
+
+  expo-clipboard@58.0.4:
+    resolution: {integrity: sha512-b2eEJMwdWXLTrmrkg/otsmL2OV6s9D90tytSNBsY87UswrWf6JwxcB2OaWegyUWD9XnvtBVNeVK7lej0zZh+5A==}
+    peerDependencies:
+      expo: '*'
+      react: '*'
+      react-native: '*'
 
   expo-constants@58.0.16:
     resolution: {integrity: sha512-sVETnE1ktBMclc2Ve3qNrHhOCCio75a9JdghnJYGbqblmKfrrfE+lO9K4g9kNtmslIBLTK9Dyty6PbubkXs3Yw==}
@@ -4135,6 +4154,11 @@ snapshots:
     optionalDependencies:
       '@types/react': 19.3.3
 
+  '@react-native-menu/menu@2.3.6(react-native@0.88.1(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)':
+    dependencies:
+      react: 19.3.0
+      react-native: 0.88.1(@types/react@19.3.3)(react@19.3.0)
+
   '@react-native/asset-utils@0.88.1': {}
 
   '@react-native/babel-plugin-codegen@0.88.1':
@@ -4779,6 +4803,12 @@ snapshots:
   expo-camera@58.0.14(expo@58.1.0)(react-native@0.88.1(@types/react@19.3.3)(react@19.3.0))(react@19.3.0):
     dependencies:
       barcode-detector: 3.2.5
+      expo: 58.1.0(@babel/core@7.29.16)(@expo/metro-runtime@58.0.17)(expo-router@58.0.33)(react-native@0.88.1(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)(typescript@6.0.3)
+      react: 19.3.0
+      react-native: 0.88.1(@types/react@19.3.3)(react@19.3.0)
+
+  expo-clipboard@58.0.4(expo@58.1.0)(react-native@0.88.1(@types/react@19.3.3)(react@19.3.0))(react@19.3.0):
+    dependencies:
       expo: 58.1.0(@babel/core@7.29.16)(@expo/metro-runtime@58.0.17)(expo-router@58.0.33)(react-native@0.88.1(@types/react@19.3.3)(react@19.3.0))(react@19.3.0)(typescript@6.0.3)
       react: 19.3.0
       react-native: 0.88.1(@types/react@19.3.3)(react@19.3.0)

@@ -1,0 +1,7 @@
+{
+  "name": "pocketgate-keys",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Hardware keyboard shortcuts for Pocketgate (UIKeyCommand on iOS, a Window.Callback wrapper on Android).",
+  "main": "index.ts"
+}

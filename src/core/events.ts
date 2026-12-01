@@ -37,6 +37,8 @@ export type ChatEvent =
   | { type: 'error'; message: string }
   /** Events were missed (expired or truncated backlog): the stored transcript is the record. */
   | { type: 'history.reload' }
+  /** The stream dropped and is retrying, or came back. Lets the screen say so instead of going quiet. */
+  | { type: 'connection'; state: 'reconnecting' | 'live' }
   | { type: 'done' }
   | { type: 'unknown'; name: string };
 
