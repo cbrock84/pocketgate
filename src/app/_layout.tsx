@@ -70,6 +70,10 @@ function RootStack() {
           <Stack.Screen name="sessions" options={{ title: '', headerBackVisible: false }} />
           <Stack.Screen name="chat/[id]" options={{ title: 'Chat' }} />
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+          <Stack.Screen
+            name="model"
+            options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}
+          />
         </Stack.Protected>
       </Stack>
     </>

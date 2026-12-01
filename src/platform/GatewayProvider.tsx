@@ -25,6 +25,7 @@ import {
 import { HermesClient, type FetchLike } from '../core/hermesClient';
 import type { OpenSocket } from '../core/rpcSocket';
 import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
+import { clearDrafts, draftStoreFor } from './draftStore';
 import { loadBook, saveBook } from './profileStore';
 
 // expo/fetch streams response bodies on iOS and Android; the global fetch does not.
@@ -79,12 +80,12 @@ type OnRenew = (id: string, tokens: DashboardTokens) => void;
 function stateFor(book: GatewayBook, onRenew: OnRenew): GatewayState {
   if (book.demo) {
     const gateway = new DemoGateway();
-    return { status: 'ready', profile: { mode: 'demo' }, gateway, chats: new ChatStore(gateway) };
+    return { status: 'ready', profile: { mode: 'demo' }, gateway, chats: new ChatStore(gateway, draftStoreFor('demo')) };
   }
   const saved = activeGateway(book);
   if (!saved) return { status: 'signedOut' };
   const gateway = gatewayFor(saved, (tokens) => onRenew(saved.id, tokens));
-  return { status: 'ready', profile: { mode: 'hermes', gateway: saved }, gateway, chats: new ChatStore(gateway) };
+  return { status: 'ready', profile: { mode: 'hermes', gateway: saved }, gateway, chats: new ChatStore(gateway, draftStoreFor(saved.id)) };
 }
 
 /** Same gateway in use: keep its open streams. */
@@ -129,8 +130,13 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   const chats = state.status === 'ready' ? state.chats : null;
   useEffect(() => {
     if (!chats) return;
+    // A reopened app starts with no streams: ask the server what is running so a
+    // run that was waiting on the person shows under "Needs you" again (D19).
+    void chats.resync();
     const sub = AppState.addEventListener('change', (next) => {
-      if (next === 'active') chats.wakeAll();
+      if (next !== 'active') return;
+      chats.wakeAll();
+      void chats.resync();
     });
     return () => sub.remove();
   }, [chats]);
@@ -141,7 +147,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     if (!chats) return;
     const stopAlerts = startApprovalAlerts(chats);
     const unsubscribe = chats.subscribe(() => {
-      if (AppState.currentState === 'active' && chats.pendingApprovals().length > 0) void askForAlertsOnce();
+      if (AppState.currentState === 'active' && (chats.pendingApprovals().length > 0 || chats.pendingPrompts().length > 0)) void askForAlertsOnce();
     });
     return () => {
       unsubscribe();
@@ -183,6 +189,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
           const tokens = { accessToken: g.secret, refreshToken: g.login.refreshToken, provider: g.login.provider };
           void revokeSession({ baseUrl: g.baseUrl, fetch: streamingFetch, tokens });
         }
+        clearDrafts(id);
         return commit(forgetGateway(bookRef.current, id));
       },
       enterDemo: () => commit(enterDemo(bookRef.current)),

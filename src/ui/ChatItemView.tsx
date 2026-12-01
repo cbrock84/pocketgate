@@ -1,10 +1,14 @@
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
-import { Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { LayoutAnimation, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 
+import type { PromptAnswer } from '../core/events';
 import type { Row } from '../core/rows';
 import { haptic } from './haptics';
+import { ClipIcon } from './Icons';
 import { Markdown } from './Markdown';
+import { useReduceMotion } from './motion';
+import { PromptCard } from './PromptCard';
 import { StepsChip } from './StepsChip';
 import { themed, useTheme, font, radius } from './theme';
 
@@ -12,18 +16,29 @@ interface Props {
   row: Row;
   /** Reopen the approval sheet for this item. */
   onReview(itemId: string): void;
+  onAnswer(itemId: string, answer: PromptAnswer): void;
 }
 
-export function ChatItemView({ row, onReview }: Props) {
+export function ChatItemView({ row, onReview, onAnswer }: Props) {
   const styles = useStyles();
   const t = useTheme();
   switch (row.kind) {
     case 'user':
       return (
         <View style={[styles.bubble, styles.user]}>
-          <Text selectable style={[styles.text, { color: t.userText }]}>
-            {row.text}
-          </Text>
+          {row.text ? (
+            <Text selectable style={[styles.text, { color: t.userText }]}>
+              {row.text}
+            </Text>
+          ) : null}
+          {row.attachments?.map((name, i) => (
+            <View key={`${i}-${name}`} style={styles.attachedRow}>
+              <ClipIcon color={t.userText} />
+              <Text numberOfLines={1} style={styles.attached}>
+                {name}
+              </Text>
+            </View>
+          ))}
         </View>
       );
     case 'assistant':
@@ -37,6 +52,10 @@ export function ChatItemView({ row, onReview }: Props) {
       );
     case 'steps':
       return <StepsChip row={row} />;
+    case 'reasoning':
+      return <Reasoning text={row.text} streaming={row.streaming} />;
+    case 'prompt':
+      return <PromptCard item={row} onAnswer={onAnswer} />;
     case 'approval': {
       const { status, approval } = row;
       const waiting = status === 'pending' || status === 'sending';
@@ -73,6 +92,37 @@ export function ChatItemView({ row, onReview }: Props) {
     case 'notice':
       return <Text style={[styles.notice, { color: row.tone === 'error' ? t.error : t.muted }]}>{row.text}</Text>;
   }
+}
+
+/** The model's own notes on a turn: one quiet line, open on request. Never mixed into the reply. */
+function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
+  const styles = useStyles();
+  const reduceMotion = useReduceMotion();
+  const [open, setOpen] = useState(false);
+  return (
+    <View style={styles.reasoning}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={streaming ? 'Thinking' : 'Show the thinking behind this reply'}
+        hitSlop={8}
+        onPress={() => {
+          if (!reduceMotion) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+          setOpen((o) => !o);
+        }}
+        style={({ pressed }) => [styles.reasoningHead, pressed && { opacity: 0.6 }]}
+      >
+        <Text style={styles.reasoningLabel}>
+          {streaming ? 'Thinking…' : 'Thought it through'} {open ? '▴' : '▾'}
+        </Text>
+      </Pressable>
+      {open ? (
+        <Text selectable style={styles.reasoningText}>
+          {text}
+        </Text>
+      ) : null}
+    </View>
+  );
 }
 
 /** Copy and Share under a finished reply: visible, so nobody has to discover a long press. */
@@ -127,6 +177,12 @@ const useStyles = themed((t) =>
     borderBottomLeftRadius: 8,
   },
   text: { fontSize: 16, lineHeight: 24, color: t.text },
+  attachedRow: { flexDirection: 'row', alignItems: 'center', gap: 6, opacity: 0.9 },
+  attached: { flexShrink: 1, fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: t.userText },
+  reasoning: { alignSelf: 'flex-start', maxWidth: '100%', marginVertical: 2 },
+  reasoningHead: { minHeight: 32, justifyContent: 'center' },
+  reasoningLabel: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
+  reasoningText: { fontSize: 14, lineHeight: 21, color: t.muted, paddingLeft: 10, borderLeftWidth: 2, borderLeftColor: t.border, marginBottom: 4 },
   agentWrap: { alignSelf: 'flex-start', maxWidth: '88%' },
   actions: { flexDirection: 'row', gap: 18, paddingHorizontal: 8, marginBottom: 4 },
   action: { minHeight: 28, justifyContent: 'center' },

@@ -44,4 +44,43 @@ describe('DemoGateway', () => {
     await handle.done;
     expect(events.at(-2)).toMatchObject({ type: 'run.terminal', status: 'cancelled' });
   });
+
+  it('asks a question on the second turn and uses the answer', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const session = await demo.createSession();
+    const first: ChatEvent[] = [];
+    const one = demo.sendMessage(session.id, 'free some disk', (e) => first.push(e));
+    await until(() => first.some((e) => e.type === 'approval.request'));
+    const req = first.find((e) => e.type === 'approval.request');
+    if (req?.type !== 'approval.request') throw new Error('no approval');
+    await demo.resolveApproval(req.approval, 'deny');
+    await one.done;
+
+    const events: ChatEvent[] = [];
+    const two = demo.sendMessage(session.id, 'keep it tidy', (e) => events.push(e));
+    await until(() => events.some((e) => e.type === 'prompt.request'));
+    const asked = events.find((e) => e.type === 'prompt.request');
+    if (asked?.type !== 'prompt.request') throw new Error('no question');
+    expect(asked.prompt.questions?.[0]?.choices).toContain('Sunday 3 AM');
+    await demo.answerPrompt(asked.prompt, { kind: 'clarify', answers: { when: 'Sunday 3 AM' } });
+    await two.done;
+    const state = events.reduce(chatReducer, initialChatState);
+    expect(state.items.some((i) => i.kind === 'reasoning')).toBe(true);
+    expect(state.items.at(-1)).toMatchObject({ kind: 'assistant', text: expect.stringMatching(/Sunday 3 AM/) });
+  });
+
+  it('names an attached file back without spending a scripted turn', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const session = await demo.createSession();
+    const events: ChatEvent[] = [];
+    const file = { kind: 'file' as const, name: 'notes.txt', mime: 'text/plain', base64: 'YQ==', bytes: 1 };
+    await demo.sendMessage(session.id, '', (e) => events.push(e), [file]).done;
+    const state = events.reduce(chatReducer, initialChatState);
+    expect(state.items.at(-1)).toMatchObject({ kind: 'assistant', text: expect.stringMatching(/notes\.txt/) });
+    // The scripted approval turn is still next.
+    const next: ChatEvent[] = [];
+    const handle = demo.sendMessage(session.id, 'go', (e) => next.push(e));
+    await until(() => next.some((e) => e.type === 'approval.request'));
+    handle.abort();
+  });
 });

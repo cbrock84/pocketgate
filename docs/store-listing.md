@@ -61,7 +61,19 @@ Draft copy for the App Store and Google Play. Every claim below is checked again
 
 ## App Review notes
 
-> Pocketgate connects to a self-hosted Hermes Agent gateway, which reviewers won't have. Tap "Try the demo" on the first screen to see the full app with scripted chats, a tool call, and a command approval. No sign-in is needed.
+> Pocketgate connects to a self-hosted Hermes Agent gateway, which reviewers won't have. Tap "Try the demo" on the first screen. No sign-in is needed, and demo mode shows every feature:
+>
+> 1. Open the first chat, or start a new one and send any message. The agent runs a tool and then asks to run a command: this is the approval sheet. Hold "Allow once", or tap Deny.
+> 2. Send a second message. The agent asks a question with three choices; tap one.
+> 3. Tap + beside the message box for Photo, File, Change model and Share chat. An attached file is named back and never leaves the device in demo mode.
+> 4. The microphone button (shown when the message box is empty) dictates into the message box. Speech is recognized on the device; audio is not sent anywhere.
+>
+> The app has no account, no server of its own, and no analytics. Chat content goes only to the gateway address the person enters, which they operate; the developer never receives it. It is not shared with any third-party AI service by the app (5.1.2).
+> Microphone and Speech Recognition are used only for dictation. Photos are read only through the system photo picker. The camera is used only to scan a QR code that connects the app to the person's server.
+
+## Age rating answers
+
+Chosen 2026-12-01 (decision card): AI chatbot capability Yes; unrestricted web access No (the app has no browser); user-generated content No; mature themes Infrequent, because agent output is unfiltered text from the person's own model. Apple computes the rating from these.
 
 ## Screenshots
 
@@ -76,7 +88,8 @@ Order: 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 connect c
 
 - **"Hermes" in keywords.** Left out on purpose. App Store guideline 2.3.7 bars other apps' and companies' names in keywords. The subtitle uses "Hermes Agent" to describe what the app connects to, which Chris set. Store review may still question it.
 - **Privacy answers.** Accurate by reading the code, not yet confirmed against what a device sends.
-- **Age rating.** The agent can show arbitrary text it generates. The questionnaire answer for "user-generated or unrestricted content" needs a decision.
-- **Privacy policy URL.** Drafted at https://chrisbrockllc.com/privacy/pocketgate (support: /support/pocketgate) in cbrock84/chrisbrockllc-com PR 19; live once deployed. Not reviewed by a lawyer.
+- **EU trader status.** Chris chose to declare as a trader (LLC address and phone shown on EU listings). Only the account holder can submit it.
+- **iPad screenshots.** The app supports iPad, so a 13-inch set (2064 × 2752) is required. Not made yet.
+- **Privacy policy URL.** Drafted at https://chrisbrockllc.com/privacy/pocketgate (support: /support/pocketgate) in cbrock84/chrisbrockllc-com PR 19; live once deployed. Chris chose on 2026-12-01 to wait for that site, so submission waits on it. Not reviewed by a lawyer.
 - **Category.** Developer Tools is a guess. Productivity is the alternative.
 - **Screenshots come from the web build, not a device.** They show the same screens but no system status bar. Retake them from the TestFlight build before submitting.

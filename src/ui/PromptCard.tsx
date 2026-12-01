@@ -1,0 +1,254 @@
+import { useEffect, useState } from 'react';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+
+import type { ClarifyQuestion, PromptAnswer, PromptRequest } from '../core/events';
+import type { ChatItem } from '../core/transcript';
+import { Button } from './Button';
+import { haptic } from './haptics';
+import { themed, useTheme, font, mono, radius } from './theme';
+
+type PromptItem = Extract<ChatItem, { kind: 'prompt' }>;
+
+interface Props {
+  item: PromptItem;
+  onAnswer(itemId: string, answer: PromptAnswer): void;
+}
+
+const OUTCOME = { answered: 'Answered', skipped: 'Skipped', expired: 'Question expired' } as const;
+
+/** What a finished prompt leaves in the transcript. Never the value that was typed. */
+function recordFor(prompt: PromptRequest, status: 'answered' | 'skipped' | 'expired'): string {
+  const what =
+    prompt.kind === 'clarify'
+      ? (prompt.questions?.[0]?.question ?? 'Question')
+      : prompt.kind === 'secret'
+        ? `Value for ${prompt.envVar ?? 'a secret'}`
+        : prompt.kind === 'sudo'
+          ? 'Administrator password'
+          : 'Request';
+  return `${OUTCOME[status]} · ${what}`;
+}
+
+/**
+ * A run that stopped to ask the person something (D19). It sits in the
+ * transcript where the agent asked, in the "needs you" amber, and answers in
+ * place: no sheet to dismiss by accident, and the question stays readable next
+ * to the conversation that led to it.
+ */
+export function PromptCard({ item, onAnswer }: Props) {
+  const styles = useStyles();
+  const { prompt, status } = item;
+  // The card arriving is the event; one haptic, with it.
+  useEffect(() => {
+    if (status === 'pending') haptic.warning();
+    // Only when this prompt first appears.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item.id]);
+
+  if (status !== 'pending' && status !== 'sending') {
+    return <Text style={styles.record}>{recordFor(prompt, status)}</Text>;
+  }
+  const sending = status === 'sending';
+  const answer = (a: PromptAnswer) => onAnswer(item.id, a);
+
+  return (
+    <View accessibilityRole="alert" style={styles.card}>
+      <Text style={styles.eyebrow}>Your agent is waiting for you</Text>
+      {prompt.kind === 'clarify' ? (
+        <Questions questions={prompt.questions ?? []} sending={sending} onAnswer={answer} />
+      ) : prompt.kind === 'secret' || prompt.kind === 'sudo' ? (
+        <SecretEntry prompt={prompt} sending={sending} onAnswer={answer} />
+      ) : (
+        <>
+          <Text style={styles.question}>The agent asked for something this app cannot show yet.</Text>
+          {prompt.label ? <Text style={[styles.hint, mono]}>{prompt.label}</Text> : null}
+          <Text style={styles.hint}>Skip it to let the run continue without an answer, or stop the run.</Text>
+          <Button label="Skip" variant="secondary" compact busy={sending} onPress={() => answer({ kind: 'skip' })} />
+        </>
+      )}
+    </View>
+  );
+}
+
+function Questions({
+  questions,
+  sending,
+  onAnswer,
+}: {
+  questions: ClarifyQuestion[];
+  sending: boolean;
+  onAnswer(a: PromptAnswer): void;
+}) {
+  const styles = useStyles();
+  const t = useTheme();
+  const [picked, setPicked] = useState<Record<string, string[]>>({});
+  const [typed, setTyped] = useState<Record<string, string>>({});
+
+  const valueOf = (q: ClarifyQuestion): string | null => {
+    const text = typed[q.qid]?.trim();
+    if (text) return text;
+    const chosen = picked[q.qid] ?? [];
+    return chosen.length > 0 ? chosen.join(', ') : null;
+  };
+  const submit = (override?: Record<string, string>) => {
+    const answers: Record<string, string | null> = {};
+    for (const q of questions) answers[q.qid] = override?.[q.qid] ?? valueOf(q);
+    onAnswer({ kind: 'clarify', answers });
+  };
+  const single = questions.length === 1 ? questions[0] : undefined;
+  // One question with fixed choices and one pick answers on the tap itself.
+  const oneTap = !!single && !single.multi && single.choices.length > 0;
+  const ready = questions.every((q) => valueOf(q) !== null);
+
+  const toggle = (q: ClarifyQuestion, choice: string) => {
+    haptic.tap();
+    if (oneTap) return submit({ [q.qid]: choice });
+    setTyped((s) => ({ ...s, [q.qid]: '' }));
+    setPicked((s) => {
+      const cur = s[q.qid] ?? [];
+      const next = q.multi ? (cur.includes(choice) ? cur.filter((c) => c !== choice) : [...cur, choice]) : [choice];
+      return { ...s, [q.qid]: next };
+    });
+  };
+
+  return (
+    <>
+      {questions.map((q) => {
+        const chosen = picked[q.qid] ?? [];
+        return (
+          <View key={q.qid} style={styles.block}>
+            <Text style={styles.question}>{q.question}</Text>
+            {q.multi && q.choices.length > 0 ? <Text style={styles.hint}>Pick any that apply.</Text> : null}
+            {q.choices.map((choice) => {
+              const on = chosen.includes(choice);
+              return (
+                <Pressable
+                  key={choice}
+                  accessibilityRole={q.multi ? 'checkbox' : 'button'}
+                  accessibilityState={{ checked: q.multi ? on : undefined, selected: !q.multi && on, disabled: sending }}
+                  disabled={sending}
+                  onPress={() => toggle(q, choice)}
+                  style={({ pressed }) => [styles.choice, on && styles.choiceOn, pressed && styles.pressed]}
+                >
+                  <Text style={[styles.choiceText, on && { color: t.amberInk }]}>{choice}</Text>
+                </Pressable>
+              );
+            })}
+            <TextInput
+              value={typed[q.qid] ?? ''}
+              onChangeText={(text) => {
+                setTyped((s) => ({ ...s, [q.qid]: text }));
+                if (text) setPicked((s) => ({ ...s, [q.qid]: [] }));
+              }}
+              editable={!sending}
+              placeholder={q.choices.length > 0 ? 'Or type your own answer' : 'Type your answer'}
+              placeholderTextColor={t.muted}
+              accessibilityLabel={`Answer: ${q.question}`}
+              multiline
+              style={styles.input}
+            />
+          </View>
+        );
+      })}
+      <View style={styles.actions}>
+        <Button label="Send answer" variant="amber" compact busy={sending} disabled={!ready} onPress={() => submit()} style={styles.grow} />
+        <Button label="Skip" variant="secondary" compact disabled={sending} onPress={() => onAnswer({ kind: 'skip' })} />
+      </View>
+    </>
+  );
+}
+
+function SecretEntry({ prompt, sending, onAnswer }: { prompt: PromptRequest; sending: boolean; onAnswer(a: PromptAnswer): void }) {
+  const styles = useStyles();
+  const t = useTheme();
+  // Held only while this card is on screen; never written to the transcript, a draft or storage.
+  const [value, setValue] = useState('');
+  const sudo = prompt.kind === 'sudo';
+  const send = () => {
+    onAnswer({ kind: 'value', value });
+    setValue('');
+  };
+  return (
+    <>
+      <Text style={styles.question}>{sudo ? 'A command needs the administrator password' : (prompt.label ?? 'The agent needs a value it does not have')}</Text>
+      {sudo && prompt.label ? (
+        <View style={styles.command}>
+          <Text selectable style={[styles.commandText, mono]}>
+            <Text style={{ color: t.codePrompt }}>$ </Text>
+            {prompt.label}
+          </Text>
+        </View>
+      ) : null}
+      {!sudo && prompt.envVar ? <Text style={styles.hint}>Saved on your server as {prompt.envVar}.</Text> : null}
+      <Text style={styles.hint}>It goes to your server and nowhere else. This app does not keep it.</Text>
+      <TextInput
+        value={value}
+        onChangeText={setValue}
+        editable={!sending}
+        secureTextEntry
+        autoCapitalize="none"
+        autoCorrect={false}
+        autoComplete="off"
+        textContentType="none"
+        placeholder={sudo ? 'Password' : 'Value'}
+        placeholderTextColor={t.muted}
+        accessibilityLabel={sudo ? 'Administrator password' : 'Secret value'}
+        returnKeyType="send"
+        onSubmitEditing={() => value !== '' && send()}
+        style={styles.input}
+      />
+      <View style={styles.actions}>
+        <Button label="Send" variant="amber" compact busy={sending} disabled={value === ''} onPress={send} style={styles.grow} />
+        <Button label="Skip" variant="secondary" compact disabled={sending} onPress={() => onAnswer({ kind: 'skip' })} />
+      </View>
+    </>
+  );
+}
+
+const useStyles = themed((t) =>
+  StyleSheet.create({
+    card: {
+      alignSelf: 'stretch',
+      marginVertical: 8,
+      padding: 16,
+      gap: 12,
+      borderRadius: radius.card,
+      borderWidth: 1,
+      borderColor: t.amberBorder,
+      backgroundColor: t.amberBg,
+    },
+    eyebrow: { fontFamily: font.bold, fontSize: 13, letterSpacing: 0.4, color: t.amberText },
+    block: { gap: 8 },
+    question: { fontFamily: font.bold, fontSize: 17, lineHeight: 24, color: t.text },
+    hint: { fontSize: 14, lineHeight: 20, color: t.muted },
+    choice: {
+      minHeight: 48,
+      justifyContent: 'center',
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: radius.button,
+      borderWidth: 1,
+      borderColor: t.amberBorder,
+      backgroundColor: t.surface,
+    },
+    choiceOn: { backgroundColor: t.amber, borderColor: t.amber },
+    choiceText: { fontFamily: font.semibold, fontSize: 16, lineHeight: 22, color: t.text },
+    pressed: { opacity: 0.85, transform: [{ scale: 0.98 }] },
+    input: {
+      minHeight: 48,
+      borderWidth: 1,
+      borderColor: t.border,
+      backgroundColor: t.fieldBg,
+      borderRadius: radius.input,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      fontSize: 16,
+      color: t.text,
+    },
+    command: { backgroundColor: t.codeBg, borderRadius: radius.input, borderWidth: 1, borderColor: t.codeBorder, padding: 12 },
+    commandText: { fontSize: 14, lineHeight: 21, color: t.codeText },
+    actions: { flexDirection: 'row', gap: 10 },
+    grow: { flex: 1 },
+    record: { alignSelf: 'flex-start', marginVertical: 4, fontFamily: font.medium, fontSize: 13, color: t.muted },
+  }),
+);

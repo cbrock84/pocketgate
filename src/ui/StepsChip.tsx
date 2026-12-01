@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import * as Clipboard from 'expo-clipboard';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, LayoutAnimation, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import type { StepsRow } from '../core/rows';
+import type { StepsRow, ToolItem } from '../core/rows';
+import { haptic } from './haptics';
 import { useReduceMotion } from './motion';
 import { themed, useTheme, font, mono } from './theme';
 
@@ -36,24 +38,71 @@ export function StepsChip({ row }: { row: StepsRow }) {
       {open ? (
         <View style={styles.panel}>
           {row.steps.map((step) => (
-            <View key={step.id} style={styles.step}>
-              <View style={styles.stepHead}>
-                <StatusMark status={step.status} />
-                <Text style={styles.stepTool}>{step.tool}</Text>
-              </View>
-              {step.args ? (
-                <Text selectable style={[styles.code, mono, { color: t.codeText }]}>
-                  $ {step.args}
-                </Text>
-              ) : null}
-              {step.result ? (
-                <Text selectable numberOfLines={14} style={[styles.code, mono, { color: t.codeMuted }]}>
-                  {step.result}
-                </Text>
-              ) : null}
-            </View>
+            <Step key={step.id} step={step} />
           ))}
         </View>
+      ) : null}
+    </View>
+  );
+}
+
+function seconds(value: number): string {
+  if (value < 1) return `${Math.round(value * 1000)} ms`;
+  return value < 60 ? `${Math.round(value * 10) / 10} s` : `${Math.floor(value / 60)} min ${Math.round(value % 60)} s`;
+}
+
+/** One tool call: what was run, what came back, how long it took. Output is capped until asked for. */
+function Step({ step }: { step: ToolItem }) {
+  const styles = useStyles();
+  const t = useTheme();
+  const [all, setAll] = useState(false);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const input = step.input ?? step.args;
+  const output = step.output ?? step.result;
+  const long = !!output && (output.length > 700 || output.split('\n').length > 14);
+  return (
+    <View style={styles.step}>
+      <View style={styles.stepHead}>
+        <StatusMark status={step.status} />
+        <Text style={styles.stepTool}>{step.tool}</Text>
+        {step.seconds !== undefined ? <Text style={styles.stepTime}>{seconds(step.seconds)}</Text> : null}
+        <View style={{ flex: 1 }} />
+        {output ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={copied ? 'Copied' : 'Copy output'}
+            hitSlop={10}
+            onPress={() =>
+              void Clipboard.setStringAsync(output).then(() => {
+                haptic.tap();
+                setCopied(true);
+              })
+            }
+            style={({ pressed }) => pressed && { opacity: 0.6 }}
+          >
+            <Text style={styles.stepAction}>{copied ? 'Copied' : 'Copy'}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+      {input ? (
+        <Text selectable style={[styles.code, mono, { color: t.codeText }]}>
+          {step.input ? input : `$ ${input}`}
+        </Text>
+      ) : null}
+      {output ? (
+        <Text selectable numberOfLines={all ? undefined : 14} style={[styles.code, mono, { color: t.codeMuted }]}>
+          {output}
+        </Text>
+      ) : null}
+      {long ? (
+        <Pressable accessibilityRole="button" hitSlop={10} onPress={() => setAll((v) => !v)} style={({ pressed }) => pressed && { opacity: 0.6 }}>
+          <Text style={styles.stepAction}>{all ? 'Show less' : 'Show all output'}</Text>
+        </Pressable>
       ) : null}
     </View>
   );
@@ -89,6 +138,8 @@ const useStyles = themed((t) =>
   step: { gap: 6 },
   stepHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   stepTool: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
+  stepTime: { fontSize: 13, color: t.muted },
+  stepAction: { fontFamily: font.semibold, fontSize: 13, color: t.link },
   code: { fontSize: 12.5, lineHeight: 18, backgroundColor: t.codeBg, borderRadius: 8, padding: 8 },
   }),
 );

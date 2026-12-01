@@ -8,7 +8,7 @@
  */
 
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
-import type { CheckStep, ConnectionReport, Gateway, HistoryMessage, ModelChoice, ModelList, SessionSummary, StreamHandle } from './gateway';
+import type { Attachment, CheckStep, ConnectionReport, Gateway, HistoryMessage, ModelChoice, ModelList, SessionSummary, StreamHandle } from './gateway';
 
 export interface DemoOptions {
   /** Milliseconds between scripted steps. Tests pass 0. */
@@ -47,6 +47,8 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
 
 export class DemoGateway implements Gateway {
   readonly kind = 'demo' as const;
+  /** Files are accepted and named back; nothing leaves the phone. */
+  readonly attachments = true;
   private readonly stepMs: number;
   private readonly now: () => number;
   private sessions: DemoSession[] = [];
@@ -112,7 +114,7 @@ export class DemoGateway implements Gateway {
     return this.find(sessionId).messages.map((m) => ({ ...m }));
   }
 
-  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void): StreamHandle {
+  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void, attachments?: readonly Attachment[]): StreamHandle {
     const session = this.find(sessionId);
     const runId = `demo-run-${this.nextId++}`;
     let cancelled = false;
@@ -158,18 +160,23 @@ export class DemoGateway implements Gateway {
       }
     };
 
-    session.messages.push({ id: `${sessionId}-${session.messages.length}`, role: 'user', content: text });
-    if (!session.summary.title) session.summary.title = text.slice(0, 40);
-    session.summary.preview = text;
+    const files = attachments ?? [];
+    const said = text || files.map((f) => f.name).join(', ');
+    session.messages.push({ id: `${sessionId}-${session.messages.length}`, role: 'user', content: said });
+    if (!session.summary.title) session.summary.title = said.slice(0, 40);
+    session.summary.preview = said;
     session.summary.lastActive = this.now();
-    const firstTurn = session.turns === 0;
-    session.turns += 1;
+    const firstTurn = session.turns === 0 && files.length === 0;
+    if (files.length === 0) session.turns += 1;
 
     const run = async () => {
       let answer: string;
       onEvent({ type: 'run.started', runId, sessionId });
       try {
-        if (firstTurn) {
+        if (files.length > 0) {
+          const names = files.map((f) => `**${f.name}**`).join(', ');
+          answer = `I received ${names}. This is demo mode, so ${files.length === 1 ? 'the file' : 'the files'} stayed on this phone. On your own server the agent reads what you attach.`;
+        } else if (firstTurn) {
           await streamText('I’ll check disk usage first. ');
           await sleep();
           onEvent({ type: 'tool.started', runId, tool: 'terminal', preview: 'df -h /', toolId: `${runId}-t1`, input: 'df -h /' });

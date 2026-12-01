@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'rea
 import { ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { PendingApproval } from '../core/chatStore';
+import { shortWhen, withDayHeaders, type Grouped } from '../core/dayGroups';
 import type { SessionSummary } from '../core/gateway';
 import { SIDEBAR_WIDTH } from '../core/layout';
 import { useKeyCommands } from '../platform/keyCommands';
@@ -16,11 +16,6 @@ import { haptic } from '../ui/haptics';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
 import { useHover } from '../ui/useHover';
 import { useLayout } from '../ui/useLayout';
-
-function when(seconds: number | null): string {
-  if (!seconds) return '';
-  return new Date(seconds * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
 
 function pushChat(id: string, title: string | null) {
   router.push({ pathname: '/chat/[id]', params: { id, title: title ?? '' } });
@@ -113,7 +108,8 @@ export default function Sessions() {
   useFocusEffect(
     useCallback(() => {
       void load();
-    }, [load]),
+      void chats.resync();
+    }, [load, chats]),
   );
 
   // In two-pane mode the list stays on screen: refresh it when the open chat's
@@ -133,6 +129,27 @@ export default function Sessions() {
     } catch (e) {
       setError((e as Error).message);
     }
+  }
+
+  function rename(s: SessionSummary) {
+    // Alert.prompt is iOS only; Android keeps the server's title until it has a native prompt.
+    Alert.prompt(
+      'Rename chat',
+      undefined,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Save',
+          onPress: (text?: string) => {
+            const title = text?.trim();
+            if (!title || title === s.title) return;
+            gateway.renameSession(s.id, title).then(load, (e: Error) => setError(e.message));
+          },
+        },
+      ],
+      'plain-text',
+      s.title ?? '',
+    );
   }
 
   function confirmDelete(s: SessionSummary) {
@@ -160,11 +177,22 @@ export default function Sessions() {
     focused,
   );
 
-  const pending = chats.pendingApprovals();
-  const waiting = new Set(pending.map((p) => p.sessionId));
-  const titleOf = (id: string) => sessions?.find((s) => s.id === id)?.title ?? null;
+  const titleOf = (id: string) => chats.get(id).title || (sessions?.find((s) => s.id === id)?.title ?? null);
+  // One row per chat that needs the person: the exact command or question when this
+  // app is watching the run, and a plain "waiting" row when the server reports one it is not.
+  const needs: Need[] = [];
+  const waiting = chats.waitingChats();
+  for (const p of chats.pendingApprovals()) needs.push({ key: p.itemId, sessionId: p.sessionId, detail: p.approval.command ?? 'Wants to run a command', code: true, action: 'Review' });
+  for (const p of chats.pendingPrompts()) {
+    const q = p.prompt;
+    const detail = q.kind === 'clarify' ? (q.questions?.[0]?.question ?? 'Has a question for you') : q.kind === 'sudo' ? 'Needs the administrator password' : q.kind === 'secret' ? 'Needs a value from you' : 'Is waiting for you';
+    needs.push({ key: p.itemId, sessionId: p.sessionId, detail, code: false, action: 'Answer' });
+  }
+  for (const id of waiting) if (!needs.some((n) => n.sessionId === id)) needs.push({ key: `waiting-${id}`, sessionId: id, detail: 'Is waiting for you', code: false, action: 'Open' });
+  const pending = needs;
   const searching = results !== null;
   const rest = searching ? results : (sessions ?? []).filter((s) => !waiting.has(s.id));
+  const rows: Grouped<SessionSummary>[] = searching ? rest.map((item) => ({ kind: 'item', id: item.id, item })) : withDayHeaders(rest, new Date());
 
   const header = (
     <View style={styles.header}>
@@ -194,11 +222,10 @@ export default function Sessions() {
         <View style={styles.section}>
           <Text style={[styles.sectionLabel, { color: t.amberText }]}>Needs you</Text>
           {pending.map((p) => (
-            <NeedsYouRow key={p.itemId} pending={p} title={titleOf(p.sessionId)} onOpen={openChat} />
+            <NeedsYouRow key={p.key} need={p} title={titleOf(p.sessionId)} onOpen={openChat} />
           ))}
         </View>
       ) : null}
-      {!searching && rest.length > 0 && pending.length > 0 ? <Text style={styles.sectionLabel}>Recent</Text> : null}
     </View>
   );
 
@@ -208,8 +235,8 @@ export default function Sessions() {
         <ActivityIndicator style={{ marginTop: 32 }} color={t.accent} />
       ) : (
         <FlatList
-          data={rest}
-          keyExtractor={(s) => s.id}
+          data={rows}
+          keyExtractor={(r) => r.id}
           ListHeaderComponent={header}
           contentContainerStyle={{ paddingBottom: 120 + insets.bottom }}
           refreshControl={
@@ -218,7 +245,7 @@ export default function Sessions() {
               refreshing={refreshing}
               onRefresh={async () => {
                 setRefreshing(true);
-                await load();
+                await Promise.all([load(), chats.resync()]);
                 setRefreshing(false);
               }}
             />
@@ -234,16 +261,27 @@ export default function Sessions() {
               </View>
             ) : undefined
           }
-          ItemSeparatorComponent={() => <View style={styles.separator} />}
-          renderItem={({ item }) => (
-            <SessionRow
-              item={item}
-              live={chats.isLive(item.id)}
-              selected={twoPane && selected?.id === item.id}
-              onOpen={() => openChat(item.id, item.title)}
-              onDelete={() => confirmDelete(item)}
-            />
-          )}
+          ItemSeparatorComponent={({ leadingItem }: { leadingItem: Grouped<SessionSummary> }) =>
+            leadingItem.kind === 'item' ? <View style={styles.separator} /> : null
+          }
+          renderItem={({ item: row }) =>
+            row.kind === 'header' ? (
+              <Text accessibilityRole="header" style={[styles.sectionLabel, styles.dayHeader]}>
+                {row.title}
+              </Text>
+            ) : (
+              <SessionRow
+                item={row.item}
+                title={titleOf(row.item.id)}
+                live={chats.isLive(row.item.id)}
+                draft={chats.hasDraft(row.item.id)}
+                selected={twoPane && selected?.id === row.item.id}
+                onOpen={() => openChat(row.item.id, titleOf(row.item.id))}
+                onRename={Platform.OS === 'ios' ? () => rename(row.item) : undefined}
+                onDelete={() => confirmDelete(row.item)}
+              />
+            )
+          }
         />
       )}
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
@@ -287,17 +325,32 @@ export default function Sessions() {
   );
 }
 
+interface Need {
+  key: string;
+  sessionId: string;
+  detail: string;
+  /** A command, drawn in the mono face. */
+  code: boolean;
+  action: 'Review' | 'Answer' | 'Open';
+}
+
 function SessionRow({
   item,
+  title,
   live,
+  draft,
   selected,
   onOpen,
+  onRename,
   onDelete,
 }: {
   item: SessionSummary;
+  title: string | null;
   live: boolean;
+  draft: boolean;
   selected: boolean;
   onOpen(): void;
+  onRename?(): void;
   onDelete(): void;
 }) {
   const styles = useStyles();
@@ -309,15 +362,21 @@ function SessionRow({
       shouldOpenOnLongPress
       actions={[
         { id: 'open', title: 'Open' },
+        ...(onRename ? [{ id: 'rename', title: 'Rename' }] : []),
         { id: 'delete', title: 'Delete', attributes: { destructive: true } },
       ]}
-      onPressAction={({ nativeEvent }) => (nativeEvent.event === 'delete' ? onDelete() : onOpen())}
+      onPressAction={({ nativeEvent }) =>
+        nativeEvent.event === 'delete' ? onDelete() : nativeEvent.event === 'rename' ? onRename?.() : onOpen()
+      }
     >
       <Pressable
         accessibilityRole="button"
         accessibilityState={{ selected }}
-        accessibilityActions={[{ name: 'delete', label: 'Delete chat' }]}
-        onAccessibilityAction={(e) => e.nativeEvent.actionName === 'delete' && onDelete()}
+        accessibilityActions={[
+          ...(onRename ? [{ name: 'rename', label: 'Rename chat' }] : []),
+          { name: 'delete', label: 'Delete chat' },
+        ]}
+        onAccessibilityAction={(e) => (e.nativeEvent.actionName === 'delete' ? onDelete() : e.nativeEvent.actionName === 'rename' ? onRename?.() : undefined)}
         onPress={onOpen}
         {...hover}
         style={({ pressed }) => [
@@ -328,10 +387,11 @@ function SessionRow({
       >
         <View style={styles.rowTop}>
           <Text numberOfLines={1} style={styles.rowTitle}>
-            {item.title || 'Untitled chat'}
+            {title || 'Untitled chat'}
           </Text>
           {live ? <View style={styles.liveDot} accessibilityLabel="Running" /> : null}
-          <Text style={styles.meta}>{when(item.lastActive)}</Text>
+          {draft ? <Text style={styles.draft}>Draft</Text> : null}
+          <Text style={styles.meta}>{shortWhen(item.lastActive, new Date())}</Text>
         </View>
         {item.preview ? (
           <Text numberOfLines={2} style={styles.preview}>
@@ -366,15 +426,7 @@ function StatusPill({ demo, name, reconnecting }: { demo: boolean; name: string 
   );
 }
 
-function NeedsYouRow({
-  pending,
-  title,
-  onOpen,
-}: {
-  pending: PendingApproval;
-  title: string | null;
-  onOpen(id: string, title: string | null): void;
-}) {
+function NeedsYouRow({ need, title, onOpen }: { need: Need; title: string | null; onOpen(id: string, title: string | null): void }) {
   const styles = useStyles();
   return (
     <View style={styles.needs}>
@@ -382,17 +434,17 @@ function NeedsYouRow({
         <Text numberOfLines={1} style={styles.needsTitle}>
           {title || 'Chat'}
         </Text>
-        <Text numberOfLines={1} style={[styles.needsCommand, mono]}>
-          {pending.approval.command ?? 'Wants to run a command'}
+        <Text numberOfLines={need.code ? 1 : 2} style={[styles.needsCommand, need.code && mono]}>
+          {need.detail}
         </Text>
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Review the command in ${title || 'this chat'}`}
-        onPress={() => onOpen(pending.sessionId, title)}
-        style={({ pressed }) => [styles.review, pressed && { opacity: 0.85 }]}
+        accessibilityLabel={`${need.action} ${title || 'this chat'}`}
+        onPress={() => onOpen(need.sessionId, title)}
+        style={({ pressed }) => [styles.review, pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] }]}
       >
-        <Text style={styles.reviewText}>Review</Text>
+        <Text style={styles.reviewText}>{need.action}</Text>
       </Pressable>
     </View>
   );
@@ -439,6 +491,8 @@ const useStyles = themed((t) =>
   rowTitle: { flex: 1, fontFamily: font.semibold, fontSize: 16, color: t.text },
   liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.accent },
   meta: { fontSize: 13, color: t.muted },
+  draft: { fontFamily: font.bold, fontSize: 12, color: t.accent },
+  dayHeader: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 4 },
   preview: { fontSize: 14, lineHeight: 20, color: t.muted },
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: t.divider, marginLeft: 20 },
   empty: { textAlign: 'center', marginTop: 48, fontSize: 15, color: t.muted },

@@ -4,7 +4,7 @@
     "slug": "pocketgate",
     "owner": "chris-brock-llc",
     "scheme": "pocketgate",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
@@ -16,6 +16,37 @@
       },
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
+      },
+      "privacyManifests": {
+        "NSPrivacyTracking": false,
+        "NSPrivacyTrackingDomains": [],
+        "NSPrivacyCollectedDataTypes": [],
+        "NSPrivacyAccessedAPITypes": [
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "CA92.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryFileTimestamp",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "C617.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategorySystemBootTime",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "35F9.1"
+            ]
+          },
+          {
+            "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryDiskSpace",
+            "NSPrivacyAccessedAPITypeReasons": [
+              "E174.1"
+            ]
+          }
+        ]
       }
     },
     "android": {
@@ -33,14 +64,19 @@
     },
     "plugins": [
       "expo-router",
-      "expo-secure-store",
+      [
+        "expo-secure-store",
+        {
+          "faceIDPermission": false
+        }
+      ],
       "expo-font",
       "expo-notifications",
       [
         "expo-camera",
         {
           "cameraPermission": "Pocketgate uses the camera only to scan the QR code that connects it to your server.",
-          "microphonePermission": false,
+          "microphonePermission": "Pocketgate uses the microphone only while you dictate a message. Speech is turned into text on this device.",
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
         }
@@ -52,6 +88,25 @@
           "dark": {
             "backgroundColor": "#14112A"
           }
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Pocketgate reads only the photo you pick, to send it to your agent on your server.",
+          "cameraPermission": false,
+          "microphonePermission": "Pocketgate uses the microphone only while you dictate a message. Speech is turned into text on this device."
+        }
+      ],
+      [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "Pocketgate uses the microphone only while you dictate a message. Speech is turned into text on this device.",
+          "speechRecognitionPermission": "Pocketgate turns your speech into message text on this device. Audio is not sent anywhere.",
+          "androidSpeechServicePackages": [
+            "com.google.android.googlequicksearchbox",
+            "com.google.android.as"
+          ]
         }
       ]
     ],

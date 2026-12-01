@@ -1,6 +1,7 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
 
+import { useChats } from '../../platform/GatewayProvider';
 import { ChatPane } from '../../ui/ChatPane';
 import { useLayout } from '../../ui/useLayout';
 
@@ -13,6 +14,8 @@ import { useLayout } from '../../ui/useLayout';
 export default function Chat() {
   const { id, title } = useLocalSearchParams<{ id: string; title?: string }>();
   const { mode } = useLayout();
+  // The server names a chat after its first exchange; show that as soon as it arrives.
+  const shown = useChats().get(id).title || title || 'Chat';
 
   useEffect(() => {
     if (mode === 'twoPane') router.dismissTo({ pathname: '/sessions', params: { open: id, title: title ?? '' } });
@@ -20,8 +23,8 @@ export default function Chat() {
 
   return (
     <>
-      <Stack.Screen options={{ title: title || 'Chat' }} />
-      <ChatPane id={id} title={title ?? ''} />
+      <Stack.Screen options={{ title: shown }} />
+      <ChatPane id={id} title={shown} />
     </>
   );
 }
