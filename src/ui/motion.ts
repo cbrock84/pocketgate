@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Easing, Platform } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AccessibilityInfo, Animated, Easing, Platform } from 'react-native';
+
+import { springFor } from '../core/gesture';
 
 /** Exponential ease-out for anything that rises into place. */
 export const riseEasing = Easing.out(Easing.exp);
@@ -33,4 +35,33 @@ const readScreenReader = Platform.OS === 'web' ? () => Promise.resolve(false) : 
 
 export function useScreenReader(): boolean {
   return useAccessibilityFlag(readScreenReader, 'screenReaderChanged');
+}
+
+/** Settles without overshoot: sheets and rows coming to rest on their own. */
+export const settleSpring = springFor(0.3, 1);
+/** A little give, for a release that carries the finger's speed. */
+export const flickSpring = springFor(0.35, 0.8);
+
+/**
+ * A control that answers the moment a finger lands, not when it lifts (D29):
+ * it sinks slightly on touch-down and springs back on release. With Reduce
+ * Motion on it does not move; the caller's pressed color is the feedback.
+ */
+export function usePressScale(to = 0.97) {
+  const reduceMotion = useReduceMotion();
+  const scale = useRef(new Animated.Value(1)).current;
+  return useMemo(
+    () => ({
+      scale,
+      onPressIn: () => {
+        if (reduceMotion) return;
+        Animated.timing(scale, { toValue: to, duration: 90, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+      },
+      onPressOut: () => {
+        if (reduceMotion) return;
+        Animated.spring(scale, { toValue: 1, ...springFor(0.25, 0.7), useNativeDriver: true }).start();
+      },
+    }),
+    [scale, to, reduceMotion],
+  );
 }

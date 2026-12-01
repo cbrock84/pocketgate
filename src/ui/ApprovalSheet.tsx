@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, Animated, findNodeHandle, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { AccessibilityInfo, Animated, findNodeHandle, Modal, PanResponder, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { rubberBand, sheetShouldDismiss } from '../core/gesture';
 import { CARD_SHEET_WIDTH } from '../core/layout';
 import { useKeyCommands } from '../platform/keyCommands';
 import { haptic } from './haptics';
@@ -11,7 +12,7 @@ import type { ApprovalChoice, ApprovalRequest } from '../core/events';
 import { Button } from './Button';
 import { GateGlyph } from './GateGlyph';
 import { HoldButton } from './HoldButton';
-import { riseEasing, useReduceMotion } from './motion';
+import { flickSpring, riseEasing, settleSpring, useReduceMotion } from './motion';
 import { themed, useTheme, font, mono, radius } from './theme';
 
 interface Props {
@@ -29,7 +30,9 @@ interface Props {
  * v1 offers only Allow once and Deny (D3), the two choices that cannot widen
  * what the agent may do later. On a wide window (iPad, an unfolded iPhone Duo,
  * a tablet) it is a centered card instead (D15). Dismissing it, by the scrim,
- * Escape or Android back, only hides it: nothing but Allow ever approves.
+ * Escape, Android back or dragging it down by its header, only hides it:
+ * nothing but Allow ever approves. The sheet follows the finger, can be caught
+ * while it moves, and keeps the finger's speed when let go (D29).
  */
 export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }: Props) {
   const styles = useStyles();
@@ -39,6 +42,17 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
   const layout = useLayout();
   const card = layout.cardSheet;
   const rise = useRef(new Animated.Value(0)).current;
+  // How far the finger has pulled the sheet down, in points.
+  const drag = useRef(new Animated.Value(0)).current;
+  const dragNow = useRef(0);
+  const dragFrom = useRef(0);
+  const [sheetHeight, setSheetHeight] = useState(520);
+  const heightRef = useRef(sheetHeight);
+  heightRef.current = sheetHeight;
+  const dismissRef = useRef(onDismiss);
+  dismissRef.current = onDismiss;
+  const reduceRef = useRef(reduceMotion);
+  reduceRef.current = reduceMotion;
   const titleRef = useRef<ComponentRef<typeof Text>>(null);
   // Keep the last approval on screen while the sheet animates out.
   const [shown, setShown] = useState<ApprovalRequest | null>(approval);
@@ -62,24 +76,82 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
 
   useEffect(() => {
     if (approval) setShown(approval);
+    if (visible) {
+      drag.setValue(0);
+      dragNow.current = 0;
+    }
     if (reduceMotion) {
-      rise.setValue(visible ? 1 : 0);
-      if (!visible) setShown(null);
+      // No travel: the sheet fades in place.
+      Animated.timing(rise, { toValue: visible ? 1 : 0, duration: 200, useNativeDriver: true }).start(
+        ({ finished }) => finished && !visible && setShown(null),
+      );
       return;
     }
-    Animated.timing(rise, {
-      toValue: visible ? 1 : 0,
-      duration: visible ? 420 : 220,
-      easing: riseEasing,
-      useNativeDriver: true,
-    }).start(({ finished }) => finished && !visible && setShown(null));
-  }, [approval, visible, reduceMotion, rise]);
+    if (visible) {
+      Animated.spring(rise, { toValue: 1, ...settleSpring, useNativeDriver: true }).start();
+      return;
+    }
+    Animated.timing(rise, { toValue: 0, duration: 220, easing: riseEasing, useNativeDriver: true }).start(
+      ({ finished }) => finished && setShown(null),
+    );
+  }, [approval, visible, reduceMotion, rise, drag]);
+
+  // Only the header drags, so a finger that drifts while holding Allow never moves the sheet.
+  const pan = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => true,
+        onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dy) > 4,
+        onPanResponderTerminationRequest: () => false,
+        onPanResponderGrant: () => {
+          // Catch it mid-flight: start from wherever it is now.
+          drag.stopAnimation((v) => {
+            dragFrom.current = v;
+          });
+          dragFrom.current = dragNow.current;
+        },
+        onPanResponderMove: (_e, g) => {
+          const y = dragFrom.current + g.dy;
+          const next = y < 0 ? -rubberBand(-y, 80) : y;
+          dragNow.current = next;
+          drag.setValue(next);
+        },
+        onPanResponderRelease: (_e, g) => settle(g.vy * 1000),
+        onPanResponderTerminate: () => settle(0),
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [drag],
+  );
+
+  function settle(velocity: number) {
+    const height = heightRef.current;
+    if (sheetShouldDismiss(dragNow.current, velocity, height)) {
+      haptic.light();
+      dragNow.current = height;
+      if (reduceRef.current) {
+        dismissRef.current();
+        return;
+      }
+      Animated.spring(drag, { toValue: height, velocity, ...flickSpring, overshootClamping: true, useNativeDriver: true }).start(() =>
+        dismissRef.current(),
+      );
+      return;
+    }
+    dragNow.current = 0;
+    Animated.spring(drag, { toValue: 0, velocity, ...(velocity ? flickSpring : settleSpring), useNativeDriver: true }).start();
+  }
 
   if (!shown) return null;
   const canAllow = shown.choices.includes('once');
-  const translateY = rise.interpolate({ inputRange: [0, 1], outputRange: card ? [24, 0] : [480, 0] });
+  const translateY = rise.interpolate({ inputRange: [0, 1], outputRange: card ? [24, 0] : [reduceMotion ? 0 : sheetHeight, 0] });
   const scale = rise.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] });
-  const motion = card ? { opacity: rise, transform: [{ translateY }, { scale }] } : { transform: [{ translateY }] };
+  const motion = card
+    ? { opacity: rise, transform: [{ translateY }, { scale }] }
+    : { opacity: reduceMotion ? rise : 1, transform: [{ translateY: Animated.add(translateY, drag) }] };
+  // The scrim clears as the sheet is pulled away.
+  const scrimOpacity = card
+    ? rise
+    : Animated.multiply(rise, drag.interpolate({ inputRange: [0, sheetHeight], outputRange: [1, 0], extrapolate: 'clamp' }));
 
   return (
     <Modal
@@ -91,26 +163,32 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
       supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}
       onRequestClose={onDismiss}
     >
-      <Animated.View style={[styles.scrim, { opacity: rise }]}>
+      <Animated.View style={[styles.scrim, { opacity: scrimOpacity }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Decide later" style={StyleSheet.absoluteFill} onPress={onDismiss} />
       </Animated.View>
       <View style={card ? styles.cardWrap : styles.sheetWrap} pointerEvents="box-none">
       <Animated.View
         accessibilityViewIsModal
+        onLayout={(e) => {
+          const h = Math.round(e.nativeEvent.layout.height);
+          if (h > 0 && Math.abs(h - heightRef.current) > 1) setSheetHeight(h);
+        }}
         style={[
           card ? styles.card : styles.sheet,
           card ? { maxHeight: layout.height - insets.top - insets.bottom - 48 } : { paddingBottom: Math.max(insets.bottom, 16) + 8 },
           motion,
         ]}
       >
-        {card ? null : <View style={styles.grabber} />}
-        <ScrollView bounces={false} contentContainerStyle={styles.content}>
+        <View style={[styles.handle, card && { paddingTop: 22 }]} {...(card ? {} : pan.panHandlers)}>
+          {card ? null : <View style={styles.grabber} />}
           <View style={styles.head}>
             <GateGlyph joint={t.surface} />
             <Text ref={titleRef} accessibilityRole="header" style={[styles.title, { flex: 1 }]}>
               Your agent wants to run a command
             </Text>
           </View>
+        </View>
+        <ScrollView bounces={false} contentContainerStyle={styles.content}>
 
           {shown.command ? (
             <View style={styles.command}>
@@ -177,8 +255,9 @@ const useStyles = themed((t) =>
     borderBottomWidth: 0,
     borderColor: t.surfaceBorder,
   },
-  grabber: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: t.border, marginTop: 10 },
-  content: { padding: 22, gap: 18 },
+  handle: { paddingHorizontal: 22, paddingTop: 10, paddingBottom: 18, gap: 12 },
+  grabber: { alignSelf: 'center', width: 40, height: 5, borderRadius: 3, backgroundColor: t.border },
+  content: { paddingHorizontal: 22, paddingBottom: 22, gap: 18 },
   head: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   title: { fontFamily: font.heavy, fontSize: 22, lineHeight: 27, color: t.text, letterSpacing: -0.4 },
   command: { backgroundColor: t.codeBg, borderRadius: radius.input, borderWidth: 1, borderColor: t.codeBorder, padding: 14 },

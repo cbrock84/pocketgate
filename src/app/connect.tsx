@@ -9,6 +9,7 @@ import { hasPairingParams, parsePairing, type Pairing } from '../core/pairing';
 import { normalizeBaseUrl } from '../core/url';
 import { gatewayFor, pkce, streamingFetch, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
+import { haptic } from '../ui/haptics';
 import { useReduceMotion } from '../ui/motion';
 import { QrScanner } from '../ui/QrScanner';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
@@ -58,11 +59,15 @@ export default function Connect() {
     });
     const report = await probe.testConnection();
     probe.dispose?.();
-    if (!report.ok) return setMessage(report.message);
+    if (!report.ok) {
+      haptic.error();
+      return setMessage(report.message);
+    }
     const renewed = latest as DashboardTokens | null;
     if (renewed && saved.login) {
       saved = { ...saved, secret: renewed.accessToken, login: { ...saved.login, refreshToken: renewed.refreshToken, provider: renewed.provider } };
     }
+    haptic.success();
     await save({ ...saved, name: label.trim() || (editing?.name ?? ''), id: editing?.id });
     router.replace('/sessions');
   }

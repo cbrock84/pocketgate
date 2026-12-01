@@ -15,6 +15,7 @@ import { Button } from '../ui/Button';
 import { ChatPane } from '../ui/ChatPane';
 import { GateGlyph } from '../ui/GateGlyph';
 import { haptic } from '../ui/haptics';
+import { closeSwipeRows, SwipeRow, swipeJustHappened } from '../ui/SwipeRow';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
 import { useHover } from '../ui/useHover';
 import { useLayout } from '../ui/useLayout';
@@ -242,6 +243,7 @@ export default function Sessions() {
           keyExtractor={(r) => r.id}
           ListHeaderComponent={header}
           contentContainerStyle={{ paddingBottom: 120 + insets.bottom }}
+          onScrollBeginDrag={closeSwipeRows}
           refreshControl={
             <RefreshControl
               tintColor={t.muted}
@@ -383,7 +385,13 @@ function SessionRow({
   const t = useTheme();
   const [hovered, hover] = useHover();
   return (
-    // Long press on touch, or a secondary click with a trackpad or mouse, opens a native menu.
+    // Swipe left for the quick path. Long press on touch, or a secondary click with a trackpad or mouse, opens a native menu.
+    <SwipeRow
+      actions={[
+        ...(onRename ? [{ label: 'Rename', onPress: onRename }] : []),
+        { label: 'Delete', destructive: true, onPress: onDelete },
+      ]}
+    >
     <MenuView
       shouldOpenOnLongPress
       actions={[
@@ -403,7 +411,7 @@ function SessionRow({
           { name: 'delete', label: 'Delete chat' },
         ]}
         onAccessibilityAction={(e) => (e.nativeEvent.actionName === 'delete' ? onDelete() : e.nativeEvent.actionName === 'rename' ? onRename?.() : undefined)}
-        onPress={onOpen}
+        onPress={() => (swipeJustHappened() ? undefined : onOpen())}
         {...hover}
         style={({ pressed }) => [
           styles.row,
@@ -426,6 +434,7 @@ function SessionRow({
         ) : null}
       </Pressable>
     </MenuView>
+    </SwipeRow>
   );
 }
 

@@ -108,6 +108,7 @@ function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
         hitSlop={8}
         onPress={() => {
           if (!reduceMotion) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+          haptic.tap();
           setOpen((o) => !o);
         }}
         style={({ pressed }) => [styles.reasoningHead, pressed && { opacity: 0.6 }]}

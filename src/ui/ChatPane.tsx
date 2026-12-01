@@ -116,6 +116,11 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
         last?.kind === 'notice' && last.tone === 'error' ? `Run ended. ${last.text}` : 'Your agent replied.',
       );
     }
+    // A reply that finishes while this chat is on screen lands with one soft tap.
+    if (wasBusy.current && !state.busy) {
+      const last = state.items[state.items.length - 1];
+      if (!(last?.kind === 'notice' && last.tone === 'error')) haptic.light();
+    }
     wasBusy.current = state.busy;
   }, [state.busy, state.items, screenReader]);
 
@@ -192,7 +197,13 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
     if (near !== following) setFollowing(near);
   };
 
+  const stop = () => {
+    haptic.light();
+    void chats.stop(id);
+  };
+
   const jumpToLatest = () => {
+    haptic.tap();
     followingRef.current = true;
     setFollowing(true);
     list.current?.scrollToEnd({ animated: true });
@@ -247,6 +258,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
                 accessibilityRole="button"
                 accessibilityHint="Puts this in the message box"
                 onPress={() => {
+                  haptic.tap();
                   setDraft(s);
                   input.current?.focus();
                 }}
@@ -349,7 +361,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
             style={styles.input}
           />
           {state.busy ? (
-            <Button label="Stop" compact onPress={() => void chats.stop(id)} accessibilityLabel="Stop the run" />
+            <Button label="Stop" compact onPress={stop} accessibilityLabel="Stop the run" />
           ) : dictation.listening || (canDictate && !canSend) ? (
             <Pressable
               accessibilityRole="button"
@@ -380,7 +392,12 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
         approval={sheetItem?.approval ?? null}
         sending={sheetItem?.status === 'sending'}
         where={where}
-        onChoose={(choice) => sheetItem && void chats.resolve(id, sheetItem.id, choice)}
+        onChoose={(choice) => {
+          if (!sheetItem) return;
+          // Allow already confirmed with its own haptic in the hold button.
+          if (choice === 'deny') haptic.light();
+          void chats.resolve(id, sheetItem.id, choice);
+        }}
         onDismiss={() => sheetItem && setDismissed((d) => new Set(d).add(sheetItem.id))}
       />
     </KeyboardAvoidingView>

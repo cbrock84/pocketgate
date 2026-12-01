@@ -96,7 +96,11 @@ export default function Settings() {
                 accessibilityState={{ selected: active }}
                 accessibilityLabel={`${g.name}, ${g.transport === 'dashboard' ? 'dashboard' : 'basic mode'}${active ? ', in use' : ''}`}
                 accessibilityHint={active ? undefined : 'Switches to this gateway'}
-                onPress={() => (active ? undefined : void switchTo(g.id).then(() => router.replace('/sessions')))}
+                onPress={() => {
+                  if (active) return;
+                  haptic.tap();
+                  void switchTo(g.id).then(() => router.replace('/sessions'));
+                }}
                 style={styles.rowMain}
               >
                 <View style={[styles.dot, { backgroundColor: active ? t.accent : 'transparent', borderColor: active ? t.accent : t.border }]} />

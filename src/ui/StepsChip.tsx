@@ -17,6 +17,7 @@ export function StepsChip({ row }: { row: StepsRow }) {
   const reduceMotion = useReduceMotion();
   const toggle = () => {
     if (!reduceMotion) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    haptic.tap();
     setOpen((o) => !o);
   };
   return (
