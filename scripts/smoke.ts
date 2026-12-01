@@ -138,7 +138,7 @@ async function main() {
   record('connection', report.ok, report.message);
   if (!report.ok) return;
 
-  const session = await client.createSession('Pocketgate smoke test');
+  const session = await client.createSession(`Pocketgate smoke ${new Date().toISOString().slice(0, 19)}`);
   record('create session', true, session.id);
   try {
     // D28: a chat the server has not stored yet must read as empty, not "Session not found".
@@ -169,10 +169,12 @@ async function main() {
     const history = await client.getMessages(session.id);
     record('history', history.length >= 2, `${history.length} messages`);
 
-    await client.renameSession(session.id, 'Pocketgate smoke renamed').then(
+    // The server refuses a title another chat already has, so both titles carry the time.
+    const renamed = `Pocketgate smoke renamed ${Date.now()}`;
+    await client.renameSession(session.id, renamed).then(
       async () => {
         const row = (await client.listSessions()).find((x) => x.id === session.id);
-        record('rename and list', row?.title === 'Pocketgate smoke renamed', `listed title: ${row?.title ?? '(chat not listed)'}`);
+        record('rename and list', row?.title === renamed, `listed title: ${row?.title ?? '(chat not listed)'}`);
       },
       (err: Error) => record('rename and list', false, err.message),
     );
