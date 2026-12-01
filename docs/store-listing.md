@@ -24,7 +24,7 @@ Draft copy for the App Store and Google Play. Every claim below is checked again
 
 **Description:**
 
-> Pocketgate is a free, open-source client for a Hermes Agent gateway that you run yourself. Point it at your gateway's HTTPS address, enter its key, and chat with your agent from anywhere.
+> Pocketgate is a free, open-source client for a Hermes Agent gateway that you run yourself. Scan the code your server shows, or enter its HTTPS address, and talk to your agent from anywhere.
 >
 > SEE WHAT YOUR AGENT DOES
 > Replies stream in as they are written. Each turn's tool calls fold into one steps row you can open to see every command and its output.
@@ -33,16 +33,19 @@ Draft copy for the App Store and Google Play. Every claim below is checked again
 > When your agent asks to run a command, Pocketgate shows the exact command, where it runs, and what the approval covers. Allowing it takes a short press and hold, so a stray tap can't run anything. Deny is one tap. With VoiceOver on, a single activation allows.
 >
 > NEVER MISS A REQUEST
-> Runs keep going when you leave a chat. A chat that is waiting on you appears under "Needs you" on the Chats list, with a Review button.
+> Runs keep going when you leave a chat. A chat that is waiting on you appears under "Needs you" on the Chats list, with a Review button. Questions from your agent are answered right in the chat.
+>
+> ATTACH, DICTATE, SWITCH MODELS
+> Attach photos and files, dictate with on-device speech recognition, and change the model for a single chat. Save more than one gateway and switch between them.
 >
 > PRIVATE BY DESIGN
-> There is no Pocketgate account, server, analytics, or relay. The app talks only to the gateway address you enter, and only over HTTPS. Your key is stored in the iOS Keychain.
+> There is no Pocketgate account, server, analytics, or relay. The app talks only to the gateway address you enter, and only over HTTPS. Your sign-in is stored in the iOS Keychain.
 >
 > TRY IT FIRST
 > Demo mode runs scripted chats, including a tool call and an approval, with no gateway needed.
 >
 > WHAT YOU NEED
-> A Hermes Agent gateway with its API server enabled, reachable over HTTPS (for example with Tailscale Serve). Setup steps are in the README on GitHub.
+> A Hermes Agent dashboard or gateway API server that you run, reachable over HTTPS (for example with Tailscale Serve). Setup steps are in the README on GitHub.
 >
 > Pocketgate is an independent project. It is not affiliated with or endorsed by Nous Research.
 
@@ -88,6 +91,8 @@ First set in the project files under `pocketgate/store-screens/`, rendered from 
 Order: 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 connect checklist.
 
 ## Unresolved
+
+- **Entered in App Store Connect 2026-12-01:** promotional text, description and keywords (saved on version 1.0), and the App Privacy answer "Data Not Collected" (saved, not yet published). Screenshots and review notes are not entered.
 
 - **"Hermes" in keywords.** Left out on purpose. App Store guideline 2.3.7 bars other apps' and companies' names in keywords. The subtitle uses "Hermes Agent" to describe what the app connects to, which Chris set. Store review may still question it.
 - **Privacy answers.** Accurate by reading the code, not yet confirmed against what a device sends.
