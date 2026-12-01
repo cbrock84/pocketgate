@@ -304,7 +304,7 @@ export default function Connect() {
           </Step>
           <Step index={1} current={step} title="Give it an HTTPS address" onOpen={() => go(1)}>
             <Text style={styles.body}>
-              The dashboard listens on 127.0.0.1:9119 (the API server on 8642). Tailscale gives it an address your phone
+              The dashboard listens on 127.0.0.1:9119 (the API server on 8642). Tailscale gives it an address this device
               can reach, with a valid certificate:
             </Text>
             <Code>{'tailscale serve 9119'}</Code>

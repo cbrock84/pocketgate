@@ -180,7 +180,7 @@ class RetryableError extends HermesError {}
 function refusal(err: HermesError): HermesError {
   if (err.code === 'permission_denied') {
     err.message =
-      'This conversation belongs to another Hermes surface (CLI, desktop, or messaging). Start a new chat to talk from your phone.';
+      'This conversation belongs to another Hermes surface (CLI, desktop, or messaging). Start a new chat to talk from here.';
   }
   return err;
 }
@@ -229,7 +229,7 @@ export class HermesClient implements Gateway {
       });
     } catch (cause) {
       throw new HermesError(
-        `Could not reach ${this.baseUrl}. Check that the gateway is running and that this phone can reach it (for example, over Tailscale).`,
+        `Could not reach ${this.baseUrl}. Check that the gateway is running and that this device can reach it (for example, over Tailscale).`,
       );
     }
     if (!res.ok) throw await errorFrom(res, `${method} ${path} failed with HTTP ${res.status}.`);

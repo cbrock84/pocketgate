@@ -170,7 +170,7 @@ export default function Settings() {
           <View style={styles.card}>
             {steps === null ? (
               <Text style={[styles.small, styles.cardNote]}>
-                Checks each step between this phone and your server, and says which one fails.
+                Checks each step between this device and your server, and says which one fails.
               </Text>
             ) : (
               steps.map((step, i) => (

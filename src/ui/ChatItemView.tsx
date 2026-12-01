@@ -14,12 +14,14 @@ import { themed, useTheme, font, radius } from './theme';
 
 interface Props {
   row: Row;
+  /** Show Copy and Share under this reply: only a turn's last one gets them. */
+  actions?: boolean;
   /** Reopen the approval sheet for this item. */
   onReview(itemId: string): void;
   onAnswer(itemId: string, answer: PromptAnswer): void;
 }
 
-export function ChatItemView({ row, onReview, onAnswer }: Props) {
+export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props) {
   const styles = useStyles();
   const t = useTheme();
   switch (row.kind) {
@@ -47,7 +49,7 @@ export function ChatItemView({ row, onReview, onAnswer }: Props) {
           <View style={[styles.bubble, styles.agent]}>
             <Markdown text={row.text} trailing={row.streaming ? <Text style={{ color: t.accent }}> ▍</Text> : null} />
           </View>
-          {row.streaming ? null : <ReplyActions text={row.text} />}
+          {actions && !row.streaming ? <ReplyActions text={row.text} /> : null}
         </View>
       );
     case 'steps':

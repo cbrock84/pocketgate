@@ -200,7 +200,7 @@ export class DemoGateway implements Gateway {
       try {
         if (files.length > 0) {
           const names = files.map((f) => `**${f.name}**`).join(', ');
-          answer = `I received ${names}. This is demo mode, so ${files.length === 1 ? 'the file' : 'the files'} stayed on this phone. On your own server the agent reads what you attach.`;
+          answer = `I received ${names}. This is demo mode, so ${files.length === 1 ? 'the file' : 'the files'} stayed on this device. On your own server the agent reads what you attach.`;
         } else if (firstTurn) {
           await streamText('I’ll check disk usage first. ');
           await sleep();

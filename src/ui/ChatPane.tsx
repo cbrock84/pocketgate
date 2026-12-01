@@ -20,9 +20,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { isNearBottom, readableInset } from '../core/layout';
+import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
 import { sizeLabel } from '../core/attachmentRules';
-import { toRows } from '../core/rows';
+import { finalReplyIds, toRows } from '../core/rows';
 import { transcriptMarkdown } from '../core/transcriptText';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { dictationAvailable, useDictation } from '../platform/dictation';
@@ -69,6 +69,8 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
   const list = useRef<FlatList>(null);
   const input = useRef<ComponentRef<typeof TextInput>>(null);
   const followingRef = useRef(true);
+  // Web has no drag events for a wheel or trackpad, so every scroll there counts as the reader's.
+  const readerScrolling = useRef(Platform.OS === 'web');
   const [refreshing, setRefreshing] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
   const dictation = useDictation();
@@ -100,6 +102,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
   const state = chats.get(id);
   const loadError = chats.loadError(id);
   const rows = useMemo(() => toRows(state.items), [state.items]);
+  const finalReplies = useMemo(() => finalReplyIds(rows, state.busy), [rows, state.busy]);
 
   const pending = state.items.find(
     (i) => i.kind === 'approval' && (i.status === 'pending' || i.status === 'sending'),
@@ -193,8 +196,9 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
     const near = isNearBottom(contentOffset.y, layoutMeasurement.height, contentSize.height);
-    followingRef.current = near;
-    if (near !== following) setFollowing(near);
+    const next = stillFollowing(followingRef.current, near, readerScrolling.current);
+    followingRef.current = next;
+    if (next !== following) setFollowing(next);
   };
 
   const stop = () => {
@@ -279,6 +283,16 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
           keyboardShouldPersistTaps="handled"
           onScroll={onScroll}
           scrollEventThrottle={64}
+          // Only the reader's own drag or fling may stop the transcript following a reply.
+          onScrollBeginDrag={() => {
+            readerScrolling.current = true;
+          }}
+          onScrollEndDrag={(e) => {
+            if (Math.abs(e.nativeEvent.velocity?.y ?? 0) < 0.05) readerScrolling.current = false;
+          }}
+          onMomentumScrollEnd={() => {
+            readerScrolling.current = false;
+          }}
           refreshControl={
             <RefreshControl
               tintColor={t.muted}
@@ -294,10 +308,15 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
           onContentSizeChange={() => {
             if (followingRef.current) list.current?.scrollToEnd({ animated: false });
           }}
+          // The keyboard opening shrinks the list; keep the newest message in view.
+          onLayout={() => {
+            if (followingRef.current) list.current?.scrollToEnd({ animated: false });
+          }}
           ListHeaderComponent={loadError ? <Text style={[styles.banner, { color: t.error }]}>{loadError}</Text> : undefined}
           renderItem={({ item }) => (
             <ChatItemView
               row={item}
+              actions={finalReplies.has(item.id)}
               onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
               onReview={(itemId) =>
                 setDismissed((d) => {

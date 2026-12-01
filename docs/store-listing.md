@@ -94,7 +94,7 @@ Order: 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 connect c
 
 ## Unresolved
 
-- **Entered in App Store Connect 2026-12-01:** promotional text, description and keywords (saved on version 1.0), and the App Privacy answer "Data Not Collected" (saved, not yet published). Screenshots and review notes are not entered.
+- **Entered in App Store Connect 2026-12-01:** promotional text, description and keywords (saved on version 1.0), and the App Privacy answer "Data Not Collected" (published 2026-12-01 on the owner's instruction). Screenshots and review notes are not entered.
 
 - **"Hermes" in keywords.** Left out on purpose. App Store guideline 2.3.7 bars other apps' and companies' names in keywords. The subtitle uses "Hermes Agent" to describe what the app connects to, which Chris set. Store review may still question it.
 - **Privacy answers.** Accurate by reading the code, not yet confirmed against what a device sends.

@@ -22,7 +22,7 @@ const QUIET_ERRORS = new Set(['aborted', 'no-speech']);
 
 function messageFor(code: string): string {
   if (code === 'not-allowed') return 'Dictation needs microphone and speech recognition access. Turn them on in Settings.';
-  if (code === 'language-not-supported') return 'This phone has no on-device dictation for your language.';
+  if (code === 'language-not-supported') return 'This device has no on-device dictation for your language.';
   return 'Dictation stopped. Try again.';
 }
 

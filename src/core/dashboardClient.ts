@@ -262,7 +262,7 @@ export class DashboardClient implements Gateway {
         body: body === undefined ? undefined : JSON.stringify(body),
       });
     } catch {
-      throw new HermesError(`Could not reach ${this.baseUrl}. Check that the dashboard is running and reachable from this phone.`);
+      throw new HermesError(`Could not reach ${this.baseUrl}. Check that the dashboard is running and reachable from this device.`);
     }
   }
 

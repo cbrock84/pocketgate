@@ -107,8 +107,8 @@ export async function checkDashboard(check: DashboardCheck): Promise<CheckStep[]
       failed(
         'reach',
         slow
-          ? `${host} did not answer in ${Math.round(timeoutMs / 1000)} seconds. Check that the server is up, and that this phone is on the network or VPN that can reach it (Tailscale switched on, for a tailnet address).`
-          : `Could not reach ${host}. Causes, most likely first: this phone is off the network or VPN that reaches the server, the server or its proxy is down, the address is misspelled, or its certificate is not trusted by this phone.`,
+          ? `${host} did not answer in ${Math.round(timeoutMs / 1000)} seconds. Check that the server is up, and that this device is on the network or VPN that can reach it (Tailscale switched on, for a tailnet address).`
+          : `Could not reach ${host}. Causes, most likely first: this device is off the network or VPN that reaches the server, the server or its proxy is down, the address is misspelled, or its certificate is not trusted by this device.`,
       ),
     ]);
   }
