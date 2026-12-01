@@ -83,6 +83,7 @@ First set in the project files under `pocketgate/store-screens/`, rendered from 
 
 - `ios-6.9/` at 1320 × 2868 (App Store 6.9" display)
 - `android/` at 1080 × 2400 (Play phone)
+- `ipad-13/` at 2064 × 2752 (App Store 13" iPad), from the PR 6 branch, two-pane layout
 
 Order: 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 connect checklist.
 
@@ -92,8 +93,8 @@ Order: 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 connect c
 - **Privacy answers.** Accurate by reading the code, not yet confirmed against what a device sends.
 - **EU trader status.** Settled 2026-12-01: App Store Connect shows the developer identified as a trader for this app.
 - **China mainland.** Settled 2026-12-01: Chris chose to exclude it. Availability is set to 174 countries or regions without China mainland, which avoids the Security Assessment and AI content filings.
-- **Price.** No price is set in App Store Connect yet. The app is free; set the $0.00 tier before submitting.
-- **iPad screenshots.** The app supports iPad, so a 13-inch set (2064 × 2752) is required. Not made yet.
+- **Price.** Settled 2026-12-01: Free in all countries. Privacy and support URLs are entered in App Store Connect.
+- **iPad screenshots.** Made 2026-12-01 from the web build (`ipad-13/`). Same caveat as the phone set: retake from a device build if time allows.
 - **Privacy policy URL.** Drafted at https://chrisbrockllc.com/privacy/pocketgate (support: /support/pocketgate) in cbrock84/chrisbrockllc-com PR 19; live once deployed. Chris chose on 2026-12-01 to wait for that site, so submission waits on it. Not reviewed by a lawyer.
 - **Category.** Developer Tools is a guess. Productivity is the alternative.
 - **Screenshots come from the web build, not a device.** They show the same screens but no system status bar. Retake them from the TestFlight build before submitting.
