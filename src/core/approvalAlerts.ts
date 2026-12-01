@@ -10,7 +10,7 @@
  * notification shows on the lock screen, so it is only shown inside the app.
  */
 
-import type { PendingApproval } from './chatStore';
+import type { PendingApproval, PendingPrompt } from './chatStore';
 
 export interface ApprovalAlert {
   /** Stable per approval, so the platform can replace or clear it. */
@@ -28,19 +28,21 @@ export interface AlertSink {
 
 export interface ApprovalSource {
   pendingApprovals(): PendingApproval[];
+  /** Questions and input requests alert the same way: the run is just as stuck. */
+  pendingPrompts?(): PendingPrompt[];
   subscribe(listener: () => void): () => void;
 }
 
-export function alertKey(p: PendingApproval): string {
+export function alertKey(p: { sessionId: string; itemId: string }): string {
   return `${p.sessionId}:${p.itemId}`;
 }
 
-export function alertFor(p: PendingApproval): ApprovalAlert {
+export function alertFor(p: PendingApproval | PendingPrompt): ApprovalAlert {
   return {
     key: alertKey(p),
     sessionId: p.sessionId,
     title: 'Your agent is waiting for you',
-    body: 'A command needs your approval before it runs.',
+    body: 'approval' in p ? 'A command needs your approval before it runs.' : 'It has a question it cannot go on without.',
   };
 }
 
@@ -71,7 +73,7 @@ export class ApprovalAlerts {
   }
 
   private sync(): void {
-    const pending = this.source.pendingApprovals();
+    const pending: (PendingApproval | PendingPrompt)[] = [...this.source.pendingApprovals(), ...(this.source.pendingPrompts?.() ?? [])];
     const live = new Set(pending.map(alertKey));
     for (const key of [...this.alerted]) {
       if (!live.has(key)) {

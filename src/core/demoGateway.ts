@@ -7,8 +7,8 @@
  * here touches the network. Every reply is labeled as a demo in the UI.
  */
 
-import type { ApprovalChoice, ApprovalRequest, ChatEvent } from './events';
-import type { ConnectionReport, Gateway, HistoryMessage, SessionSummary, StreamHandle } from './gateway';
+import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
+import type { CheckStep, ConnectionReport, Gateway, HistoryMessage, ModelChoice, ModelList, SessionSummary, StreamHandle } from './gateway';
 
 export interface DemoOptions {
   /** Milliseconds between scripted steps. Tests pass 0. */
@@ -53,6 +53,8 @@ export class DemoGateway implements Gateway {
   private nextId = 1;
   private pending = new Map<string, (choice: ApprovalChoice) => void>();
   private cancels = new Map<string, () => void>();
+  private asked = new Map<string, (answer: PromptAnswer) => void>();
+  private model = 'demo-large';
 
   constructor(options: DemoOptions = {}) {
     this.stepMs = options.stepMs ?? 350;
@@ -140,6 +142,15 @@ export class DemoGateway implements Gateway {
         };
       });
 
+    const waitForAnswer = (prompt: PromptRequest) =>
+      new Promise<PromptAnswer>((resolve, reject) => {
+        this.asked.set(prompt.requestId, resolve);
+        wake = () => {
+          this.asked.delete(prompt.requestId);
+          reject(new Cancelled());
+        };
+      });
+
     const streamText = async (value: string) => {
       for (const word of value.split(/(?<= )/)) {
         await sleep();
@@ -161,13 +172,16 @@ export class DemoGateway implements Gateway {
         if (firstTurn) {
           await streamText('I’ll check disk usage first. ');
           await sleep();
-          onEvent({ type: 'tool.started', runId, tool: 'terminal', preview: 'df -h /' });
+          onEvent({ type: 'tool.started', runId, tool: 'terminal', preview: 'df -h /', toolId: `${runId}-t1`, input: 'df -h /' });
           await sleep();
           onEvent({
             type: 'tool.completed',
             runId,
             tool: 'terminal',
+            toolId: `${runId}-t1`,
             preview: 'Filesystem  Size  Used  Avail  Use%\n/dev/sda1   100G   91G   9.0G   91%',
+            output: 'Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1       100G   91G  9.0G  91% /',
+            seconds: 0.2,
             failed: false,
           });
           await streamText('The disk is 91% full. The pip cache is the largest item I can safely clear. ');
@@ -190,6 +204,22 @@ export class DemoGateway implements Gateway {
             onEvent({ type: 'tool.completed', runId, tool: 'terminal', preview: '', failed: false });
             answer = 'Done. I cleared the pip cache and freed about **6 GB**. The disk is now `85%` full.';
           }
+        } else if (session.turns === 2) {
+          onEvent({ type: 'assistant.reasoning', runId, delta: 'A weekly cleanup would keep the disk from filling again. The schedule is theirs to pick.' });
+          await sleep();
+          const prompt: PromptRequest = {
+            runId,
+            requestId: `${runId}-question`,
+            kind: 'clarify',
+            questions: [{ qid: 'when', question: 'When should the weekly cleanup run?', choices: ['Sunday 3 AM', 'Monday 3 AM', 'Do not schedule it'], multi: false }],
+          };
+          onEvent({ type: 'prompt.request', prompt });
+          const reply = await waitForAnswer(prompt);
+          const picked = reply.kind === 'clarify' ? (reply.answers.when ?? '') : '';
+          answer =
+            picked === '' || picked === 'Do not schedule it'
+              ? 'No schedule set. This is demo mode, so nothing would have changed anyway.'
+              : `Noted: **${picked}**. This is demo mode, so nothing was scheduled. Connect your own Hermes gateway in Settings to talk to your agent.`;
         } else {
           answer =
             'This is demo mode, so replies are scripted. Connect your own Hermes gateway in Settings to talk to your agent.';
@@ -205,6 +235,7 @@ export class DemoGateway implements Gateway {
       } finally {
         this.cancels.delete(runId);
         this.pending.delete(runId);
+        this.asked.delete(`${runId}-question`);
         onEvent({ type: 'done' });
       }
     };
@@ -221,6 +252,33 @@ export class DemoGateway implements Gateway {
     if (!resolve) throw new Error('This approval is no longer pending.');
     this.pending.delete(approval.runId);
     resolve(choice);
+  }
+
+  async answerPrompt(prompt: PromptRequest, answer: PromptAnswer): Promise<void> {
+    const resolve = this.asked.get(prompt.requestId);
+    if (!resolve) throw new Error('This question is no longer open.');
+    this.asked.delete(prompt.requestId);
+    resolve(answer);
+  }
+
+  async listModels(): Promise<ModelList> {
+    const choices: ModelChoice[] = ['demo-large', 'demo-small'].map((model) => ({
+      model,
+      provider: 'demo',
+      providerName: 'Demo models',
+      current: model === this.model,
+      price: model === 'demo-small' ? 'Free' : '$3 in · $15 out',
+    }));
+    return { model: this.model, provider: 'demo', choices };
+  }
+
+  async setModel(_sessionId: string, choice: Pick<ModelChoice, 'model' | 'provider'>): Promise<{ needsConfirm?: string; warning?: string }> {
+    this.model = choice.model;
+    return {};
+  }
+
+  async diagnose(): Promise<CheckStep[]> {
+    return [{ id: 'live', label: 'Demo mode', status: 'ok', detail: 'No server is contacted in demo mode.' }];
   }
 
   private find(id: string): DemoSession {
