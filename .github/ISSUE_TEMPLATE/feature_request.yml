@@ -1,0 +1,19 @@
+name: Feature request
+description: Suggest something Pocketgate should do.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What are you trying to do, and what gets in the way today?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like
+  - type: markdown
+    attributes:
+      value: |
+        Pocketgate won't add accounts, analytics, a relay server, or controls that change a server's keys or config. Requests that need one of those will be closed with an explanation.
