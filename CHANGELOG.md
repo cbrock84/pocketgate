@@ -1,0 +1,21 @@
+# Changelog
+
+All notable changes to Pocketgate. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
+
+This file feeds the public changelog at https://chrisbrockllc.com/pocketgate/changelog. A version appears there once it is live in the App Store (detected automatically) or once its heading carries a release date. Write entries for people who use the app, not for contributors: one line per change, starting with a verb.
+
+How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day the version goes live in a store, and add a fresh `## [Unreleased]` above it.
+
+## [Unreleased]
+
+### Added
+- Chat with the Hermes Agent gateway you run, with replies that stream in as they are written.
+- See each turn's tool calls in one steps row, with every command and its output.
+- Approve commands with a press and hold; deny with one tap. A single activation allows under VoiceOver or TalkBack.
+- Find chats waiting on you under "Needs you", with a local alert that never shows the command on the lock screen.
+- Sign in by scanning a QR code from your server, so your password never reaches the phone.
+- Save several gateways and switch between them.
+- Connect through the Hermes dashboard when your server runs one, or the API server otherwise.
+- Read agent replies with Markdown formatting.
+- Stop a run that is in progress.
+- Try every screen in demo mode, with no server.
