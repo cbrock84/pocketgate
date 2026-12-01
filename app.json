@@ -57,7 +57,13 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "allowBackup": false,
+      "blockedPermissions": [
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE"
+      ]
     },
     "web": {
       "favicon": "./assets/favicon.png"
@@ -94,7 +100,7 @@
         "expo-image-picker",
         {
           "photosPermission": "Pocketgate reads only the photo you pick, to send it to your agent on your server.",
-          "cameraPermission": false,
+          "cameraPermission": "Pocketgate uses the camera only to scan the QR code that connects it to your server.",
           "microphonePermission": "Pocketgate uses the microphone only while you dictate a message. Speech is turned into text on this device."
         }
       ],

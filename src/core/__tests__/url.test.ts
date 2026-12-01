@@ -25,4 +25,27 @@ describe('normalizeBaseUrl', () => {
     expect(normalizeBaseUrl('   ').ok).toBe(false);
     expect(normalizeBaseUrl('https://user:key@host').ok).toBe(false);
   });
+  it('rejects hosts a URL parser could read differently from what the person sees', () => {
+    for (const bad of [
+      'https://good.example\\.evil.example',
+      'https://good.example?.evil.example',
+      'https://good.example#.evil.example',
+      'https://good.example%2f.evil.example',
+      'https://good.example:abc',
+      'https://exa mple.com',
+      'https://good.example/path?x=1',
+      'https://good.example/path#frag',
+      'https://good.example/pa\\th',
+    ]) {
+      expect(normalizeBaseUrl(bad).ok, bad).toBe(false);
+    }
+  });
+  it('accepts ports, IPv6 literals and internationalized names already in punycode', () => {
+    expect(normalizeBaseUrl('https://box.example:8443')).toMatchObject({ ok: true, baseUrl: 'https://box.example:8443' });
+    expect(normalizeBaseUrl('https://[fd7a:115c::1]:8642')).toMatchObject({ ok: true });
+    expect(normalizeBaseUrl('https://xn--bcher-kva.example')).toMatchObject({ ok: true });
+  });
+  it('lowercases the host so a saved gateway compares equal', () => {
+    expect(normalizeBaseUrl('https://Box.Example/p/Work')).toEqual({ ok: true, baseUrl: 'https://box.example/p/Work' });
+  });
 });
