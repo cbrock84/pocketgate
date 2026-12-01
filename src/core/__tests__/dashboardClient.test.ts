@@ -26,6 +26,22 @@ describe('dashboard client (D11)', () => {
     expect(seen[0]!.headers.Authorization).toBe('Bearer tok en');
   });
 
+  it('reads a chat it just created as empty: the server has no row for it until the first message', async () => {
+    const server = new FakeServer();
+    server.handlers['session.create'] = () => ({ session_id: 'rt-9', stored_session_id: 'new-1' });
+    const notFound: Parameters<typeof client>[1] = async () => ({
+      ok: false,
+      status: 404,
+      text: async () => JSON.stringify({ detail: 'Session not found' }),
+      body: null,
+    });
+    const c = client(server, notFound);
+    const created = await c.createSession();
+    expect(await c.getMessages(created.id)).toEqual([]);
+    // A chat this client did not create still reports the server's answer.
+    await expect(c.getMessages('gone')).rejects.toThrow(/Session not found/);
+  });
+
   it('refuses a plain-http address', () => {
     expect(
       () => new DashboardClient({ baseUrl: 'http://x', token: 't', fetch: okFetch(), openSocket: new FakeServer().open }),

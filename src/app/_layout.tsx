@@ -10,8 +10,9 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
+import { loadAppearance } from '../platform/appearance';
 import { GatewayProvider, useGatewayContext } from '../platform/GatewayProvider';
 import { themed, useTheme, font } from '../ui/theme';
 
@@ -27,8 +28,13 @@ export default function RootLayout() {
     JetBrainsMono_400Regular,
     JetBrainsMono_600SemiBold,
   });
+  // The saved light or dark choice is applied before the first screen, so it never flashes the other one.
+  const [appearanceReady, setAppearanceReady] = useState(false);
+  useEffect(() => {
+    void loadAppearance().finally(() => setAppearanceReady(true));
+  }, []);
   // Fonts are bundled, so this is a frame or two; a failure falls back to system fonts.
-  if (!loaded && failed === null) return null;
+  if ((!loaded && failed === null) || !appearanceReady) return null;
 
   return (
     <GatewayProvider>

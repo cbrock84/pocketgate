@@ -21,16 +21,18 @@ const PAIR_COMMAND =
 export default function Connect() {
   const styles = useStyles();
   const t = useTheme();
-  const { connect: save } = useGatewayContext();
+  const { connect: save, book } = useGatewayContext();
   const reduceMotion = useReduceMotion();
   const params = useLocalSearchParams<Record<string, string>>();
+  // Opened from a gateway's menu in Settings: the saved entry is replaced, even at a new address.
+  const editing = typeof params.edit === 'string' ? (book.gateways.find((g) => g.id === params.edit) ?? null) : null;
   const [scanning, setScanning] = useState(false);
-  const [manual, setManual] = useState(false);
+  const [manual, setManual] = useState(editing !== null);
   const [setup, setSetup] = useState(false);
   const [step, setStep] = useState<StepIndex>(0);
-  const [address, setAddress] = useState('');
+  const [address, setAddress] = useState(editing?.baseUrl ?? '');
   const [apiKey, setApiKey] = useState('');
-  const [name, setName] = useState('');
+  const [name, setName] = useState(editing?.name ?? '');
   // D13: a dashboard reachable from the network asks for the username and password of its web page.
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [needsKey, setNeedsKey] = useState(false);
@@ -61,7 +63,7 @@ export default function Connect() {
     if (renewed && saved.login) {
       saved = { ...saved, secret: renewed.accessToken, login: { ...saved.login, refreshToken: renewed.refreshToken, provider: renewed.provider } };
     }
-    await save({ ...saved, name: label.trim() });
+    await save({ ...saved, name: label.trim() || (editing?.name ?? ''), id: editing?.id });
     router.replace('/sessions');
   }
 
@@ -170,7 +172,7 @@ export default function Connect() {
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
         <Text accessibilityRole="header" style={styles.title}>
-          Connect your gateway
+          {editing ? `Update ${editing.name}` : 'Connect your gateway'}
         </Text>
         <Text style={styles.lede}>Scan the code your server shows. Nothing to type.</Text>
 

@@ -106,7 +106,7 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
         {card ? null : <View style={styles.grabber} />}
         <ScrollView bounces={false} contentContainerStyle={styles.content}>
           <View style={styles.head}>
-            <GateGlyph />
+            <GateGlyph joint={t.surface} />
             <Text ref={titleRef} accessibilityRole="header" style={[styles.title, { flex: 1 }]}>
               Your agent wants to run a command
             </Text>

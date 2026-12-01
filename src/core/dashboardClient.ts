@@ -339,11 +339,15 @@ export class DashboardClient implements Gateway {
       .filter((s): s is SessionSummary => s !== null);
   }
 
+  /** Chats created here that the server has not stored yet. */
+  private readonly unsaved = new Set<string>();
+
   async createSession(title?: string): Promise<SessionSummary> {
     const socket = await this.connection();
     const result = obj(await socket.call('session.create', title ? { title } : {}));
     const id = str(result.stored_session_id) ?? str(result.session_id);
     if (!id) throw new HermesError('The dashboard created a session but did not return its id.');
+    this.unsaved.add(id);
     return { id, title: title ?? null, preview: null, lastActive: Date.now() / 1000, messageCount: 0 };
   }
 
@@ -356,7 +360,15 @@ export class DashboardClient implements Gateway {
   }
 
   async getMessages(sessionId: string): Promise<HistoryMessage[]> {
-    const body = obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false`));
+    let body: Record<string, unknown>;
+    try {
+      body = obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false`));
+    } catch (e) {
+      // Hermes stores no row for a new chat until its first message, so the read 404s.
+      if (this.unsaved.has(sessionId) && e instanceof HermesError && e.status === 404) return [];
+      throw e;
+    }
+    this.unsaved.delete(sessionId);
     const rows = Array.isArray(body.messages) ? body.messages : [];
     return rows
       .map((r, i) => {

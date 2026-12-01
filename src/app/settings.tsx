@@ -1,11 +1,14 @@
+import { MenuView } from '@react-native-menu/menu';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { APPEARANCE_CHOICES } from '../core/appearance';
 import type { CheckStep } from '../core/gateway';
 import { hostOf, type SavedGateway } from '../core/gatewayBook';
 import { READABLE_WIDTH } from '../core/layout';
+import { setAppearance, useAppearance } from '../platform/appearance';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
@@ -22,7 +25,8 @@ const LINKS = [
 export default function Settings() {
   const styles = useStyles();
   const t = useTheme();
-  const { state, book, switchTo, forget, signOut } = useGatewayContext();
+  const { state, book, switchTo, forget, signOut, rename } = useGatewayContext();
+  const appearance = useAppearance();
   const profile = state.status === 'ready' ? state.profile : null;
   const activeId = profile?.mode === 'hermes' ? profile.gateway.id : null;
   const gateway = state.status === 'ready' ? state.gateway : null;
@@ -63,6 +67,19 @@ export default function Settings() {
       },
     ]);
 
+  const promptRename = (g: SavedGateway) =>
+    // Alert.prompt is iOS only; Android renames by adding the gateway again.
+    Alert.prompt(
+      'Rename gateway',
+      'Only the name on this device changes.',
+      (text) => {
+        const name = text.trim();
+        if (name && name !== g.name) void rename(g.id, name);
+      },
+      'plain-text',
+      g.name,
+    );
+
   return (
     <ScrollView style={styles.flex} contentContainerStyle={styles.screen}>
       <Text accessibilityRole="header" style={styles.label}>
@@ -92,9 +109,22 @@ export default function Settings() {
                   </Text>
                 </View>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${g.login ? 'Sign out of' : 'Forget'} ${g.name}`} hitSlop={8} onPress={() => confirmForget(g)}>
-                <Text style={[styles.small, { color: t.error }]}>{g.login ? 'Sign out' : 'Forget'}</Text>
-              </Pressable>
+              <MenuView
+                actions={[
+                  ...(Platform.OS === 'ios' ? [{ id: 'rename', title: 'Rename', image: 'pencil' }] : []),
+                  { id: 'edit', title: g.login ? 'Sign in again' : 'Change address or key', image: 'slider.horizontal.3' },
+                  { id: 'forget', title: g.login ? 'Sign out' : 'Forget', image: 'trash', attributes: { destructive: true } },
+                ]}
+                onPressAction={({ nativeEvent }) => {
+                  if (nativeEvent.event === 'rename') promptRename(g);
+                  else if (nativeEvent.event === 'edit') router.push({ pathname: '/connect', params: { edit: g.id } });
+                  else if (nativeEvent.event === 'forget') confirmForget(g);
+                }}
+              >
+                <View accessible accessibilityRole="button" accessibilityLabel={`Options for ${g.name}`} hitSlop={8} style={styles.more}>
+                  <Text style={styles.moreDots}>•••</Text>
+                </View>
+              </MenuView>
             </View>
           );
         })}
@@ -103,6 +133,30 @@ export default function Settings() {
       {profile?.mode === 'demo' ? (
         <Button label="Leave demo mode" variant="quiet" onPress={() => signOut().then(() => router.replace('/'))} />
       ) : null}
+
+      <Text accessibilityRole="header" style={styles.label}>
+        Appearance
+      </Text>
+      <View accessibilityRole="radiogroup" style={styles.segments}>
+        {APPEARANCE_CHOICES.map((c) => {
+          const on = c.id === appearance;
+          return (
+            <Pressable
+              key={c.id}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+              onPress={() => {
+                if (on) return;
+                haptic.tap();
+                setAppearance(c.id);
+              }}
+              style={[styles.segment, on && styles.segmentOn]}
+            >
+              <Text style={[styles.segmentText, on && styles.segmentTextOn]}>{c.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
 
       {gateway?.diagnose ? (
         <>
@@ -188,6 +242,13 @@ const useStyles = themed((t) =>
     check: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12 },
     mark: { width: 16, fontFamily: font.bold, fontSize: 16, lineHeight: 22, textAlign: 'center' },
     linkRow: { justifyContent: 'space-between', minHeight: 48 },
+    more: { minWidth: 44, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
+    moreDots: { fontFamily: font.bold, fontSize: 16, letterSpacing: 1, color: t.muted },
+    segments: { flexDirection: 'row', backgroundColor: t.surface, borderRadius: radius.card, padding: 4, gap: 4 },
+    segment: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.card - 4 },
+    segmentOn: { backgroundColor: t.bg },
+    segmentText: { fontFamily: font.semibold, fontSize: 15, color: t.muted },
+    segmentTextOn: { color: t.text },
     dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5 },
     label: { fontFamily: font.bold, fontSize: 13, color: t.muted, textTransform: 'uppercase', letterSpacing: 1 },
     value: { fontFamily: font.semibold, fontSize: 16, color: t.text },

@@ -5,8 +5,10 @@ import { ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { shortWhen, withDayHeaders, type Grouped } from '../core/dayGroups';
+import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { SessionSummary } from '../core/gateway';
 import { SIDEBAR_WIDTH } from '../core/layout';
+import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
 import { useChats, useGateway, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
@@ -41,6 +43,7 @@ export default function Sessions() {
   const focused = useIsFocused();
   const { mode } = useLayout();
   const twoPane = mode === 'twoPane';
+  const appearance = useAppearance();
   const params = useLocalSearchParams<{ open?: string; title?: string }>();
   const [selected, setSelected] = useState<Selection | null>(params.open ? { id: params.open, title: params.title ?? '' } : null);
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -295,11 +298,34 @@ export default function Sessions() {
       <Stack.Screen
         options={{
           headerRight: () => (
-            <Pressable accessibilityRole="button" onPress={() => router.push('/settings')} style={styles.headerButton}>
-              <Text style={styles.headerLink} maxFontSizeMultiplier={1.4}>
-                Settings
-              </Text>
-            </Pressable>
+            <MenuView
+              actions={[
+                { id: 'new', title: 'New chat', image: 'square.and.pencil' },
+                {
+                  id: 'appearance',
+                  title: 'Appearance',
+                  image: 'circle.lefthalf.filled',
+                  subactions: APPEARANCE_CHOICES.map((c) => ({
+                    id: `appearance.${c.id}`,
+                    title: c.label,
+                    state: c.id === appearance ? ('on' as const) : ('off' as const),
+                  })),
+                },
+                { id: 'settings', title: 'Settings', image: 'gearshape' },
+              ]}
+              onPressAction={({ nativeEvent }) => {
+                const id = nativeEvent.event;
+                if (id === 'new') void newChat();
+                else if (id === 'settings') router.push('/settings');
+                else if (id.startsWith('appearance.')) setAppearance(parseAppearance(id.slice('appearance.'.length)));
+              }}
+            >
+              <View accessible accessibilityRole="button" accessibilityLabel="Menu" style={styles.headerButton}>
+                <Text style={styles.headerDots} maxFontSizeMultiplier={1.4}>
+                  •••
+                </Text>
+              </View>
+            </MenuView>
           ),
         }}
       />
@@ -457,7 +483,7 @@ const useStyles = themed((t) =>
   titleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   largeTitle: { ...largeTitle, color: t.text },
   headerButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end', marginRight: Platform.OS === 'web' ? 20 : 0 },
-  headerLink: { fontFamily: font.semibold, fontSize: 16, color: t.link },
+  headerDots: { fontFamily: font.bold, fontSize: 18, letterSpacing: 1, color: t.link },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',

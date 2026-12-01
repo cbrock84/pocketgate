@@ -64,7 +64,8 @@ interface GatewayContextValue {
   /** Every saved gateway, for the switcher (D10). */
   book: GatewayBook;
   /** Save a tested gateway and switch to it. */
-  connect(input: Omit<SavedGateway, 'id'>): Promise<void>;
+  /** With an `id`, the saved gateway with that id is replaced. */
+  connect(input: Omit<SavedGateway, 'id'> & { id?: string }): Promise<void>;
   switchTo(id: string): Promise<void>;
   rename(id: string, name: string): Promise<void>;
   forget(id: string): Promise<void>;
