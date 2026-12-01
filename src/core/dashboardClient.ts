@@ -14,11 +14,32 @@
  * stored transcript is reloaded when the turn ends (as D9 does).
  */
 
-import type { ApprovalChoice, ApprovalRequest, ChatEvent, TerminalStatus } from './events';
-import type { ConnectionReport, Gateway, HistoryMessage, SessionSummary, StreamHandle } from './gateway';
+import { checkDashboard } from './diagnostics';
+import type {
+  ApprovalChoice,
+  ApprovalRequest,
+  ChatEvent,
+  ClarifyQuestion,
+  PromptAnswer,
+  PromptKind,
+  PromptRequest,
+  TerminalStatus,
+} from './events';
+import type {
+  Attachment,
+  CheckStep,
+  ConnectionReport,
+  Gateway,
+  HistoryMessage,
+  LiveSession,
+  ModelChoice,
+  ModelList,
+  SessionSummary,
+  StreamHandle,
+} from './gateway';
 import { SignInExpired, type DashboardLogin } from './dashboardAuth';
 import { HermesError, Waker, toHistoryMessage, toSessionSummary, type FetchLike } from './hermesClient';
-import { RpcRefused, RpcSocket, type OpenSocket, type RpcEvent, type ServerRequest } from './rpcSocket';
+import { RpcError, RpcRefused, RpcSocket, type OpenSocket, type RpcEvent, type ServerRequest } from './rpcSocket';
 
 export interface DashboardClientOptions {
   baseUrl: string;
@@ -38,6 +59,11 @@ export interface DashboardClientOptions {
 const DEFAULT_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000] as const;
 const MAX_RECONNECT_FAILURES = 45;
 const APPROVAL_CHOICES: readonly ApprovalChoice[] = ['once', 'session', 'always', 'deny'];
+/** A tool's arguments or output kept for the steps row; longer text is cut with a note. */
+const DETAIL_LIMIT = 20000;
+/** Uploads ride the socket as base64; a slow phone link needs longer than a normal call. */
+const UPLOAD_TIMEOUT_MS = 120000;
+const PROMPT_KINDS: Readonly<Record<string, PromptKind>> = { clarify: 'clarify', secret: 'secret', sudo: 'sudo' };
 
 type Json = Record<string, unknown>;
 
@@ -72,6 +98,70 @@ function approvalOf(request: ServerRequest): ApprovalRequest {
   return approval;
 }
 
+function clip(text: string | undefined): string | undefined {
+  if (text === undefined || text === '') return undefined;
+  return text.length > DETAIL_LIMIT ? `${text.slice(0, DETAIL_LIMIT)}\n… ${text.length - DETAIL_LIMIT} more characters on the server` : text;
+}
+
+function detailText(value: unknown): string | undefined {
+  if (typeof value === 'string') return clip(value);
+  if (value === null || value === undefined) return undefined;
+  try {
+    return clip(JSON.stringify(value, null, 2));
+  } catch {
+    return undefined;
+  }
+}
+
+function questionsOf(p: Json): ClarifyQuestion[] {
+  const rows = Array.isArray(p.questions) ? p.questions : [];
+  const out: ClarifyQuestion[] = [];
+  rows.forEach((raw, i) => {
+    const q = obj(raw);
+    const question = str(q.question);
+    if (!question) return;
+    out.push({
+      qid: str(q.qid) ?? `q${i + 1}`,
+      question,
+      choices: Array.isArray(q.choices) ? q.choices.filter((c): c is string => typeof c === 'string') : [],
+      multi: q.multi_select === true,
+    });
+  });
+  // Older servers ask one question with flat fields.
+  const single = str(p.question);
+  if (out.length === 0 && single) {
+    out.push({ qid: 'q1', question: single, choices: Array.isArray(p.choices) ? p.choices.filter((c): c is string => typeof c === 'string') : [], multi: false });
+  }
+  return out;
+}
+
+/** A server request other than an approval, as the card the chat shows. */
+export function promptOf(request: ServerRequest): PromptRequest {
+  const p = request.params;
+  const base = { runId: str(p.session_id) ?? '', requestId: request.id };
+  const kind = PROMPT_KINDS[request.method];
+  if (kind === 'clarify') {
+    const questions = questionsOf(p);
+    // A question frame with nothing to ask cannot be drawn; offer the way out instead.
+    return questions.length > 0 ? { ...base, kind, questions } : { ...base, kind: 'unsupported', label: request.method };
+  }
+  if (kind === 'secret') {
+    const prompt: PromptRequest = { ...base, kind };
+    const label = str(p.prompt);
+    const envVar = str(p.env_var);
+    if (label) prompt.label = label;
+    if (envVar) prompt.envVar = envVar;
+    return prompt;
+  }
+  if (kind === 'sudo') {
+    const prompt: PromptRequest = { ...base, kind };
+    const command = str(p.command);
+    if (command) prompt.label = command;
+    return prompt;
+  }
+  return { ...base, kind: 'unsupported', label: request.method };
+}
+
 /** Map one dashboard event for the turn being watched. `null` means not shown. */
 export function toTurnEvent(event: RpcEvent): ChatEvent | null {
   const p = event.payload;
@@ -80,19 +170,54 @@ export function toTurnEvent(event: RpcEvent): ChatEvent | null {
       const text = str(p.text);
       return text ? { type: 'assistant.delta', runId: event.sessionId, delta: text } : null;
     }
-    case 'tool.start':
-      return { type: 'tool.started', runId: event.sessionId, tool: str(p.name) ?? 'tool', preview: str(p.preview) ?? str(p.context) };
-    case 'tool.complete':
-      return {
+    case 'reasoning.delta':
+    case 'reasoning.available': {
+      const text = str(p.text);
+      return text ? { type: 'assistant.reasoning', runId: event.sessionId, delta: text } : null;
+    }
+    case 'tool.start': {
+      const started: ChatEvent = { type: 'tool.started', runId: event.sessionId, tool: str(p.name) ?? 'tool', preview: str(p.preview) ?? str(p.context) };
+      const toolId = str(p.tool_id);
+      const input = clip(str(p.args_text)) ?? (Object.keys(obj(p.args)).length > 0 ? detailText(p.args) : undefined);
+      if (toolId) started.toolId = toolId;
+      if (input) started.input = input;
+      return started;
+    }
+    case 'tool.complete': {
+      const completed: ChatEvent = {
         type: 'tool.completed',
         runId: event.sessionId,
         tool: str(p.name) ?? 'tool',
         preview: str(p.summary),
         failed: false,
       };
+      const toolId = str(p.tool_id);
+      const output = clip(str(p.inline_diff)) ?? clip(str(p.result_text)) ?? detailText(p.result);
+      if (toolId) completed.toolId = toolId;
+      if (output) completed.output = output;
+      if (typeof p.duration_s === 'number') completed.seconds = p.duration_s;
+      return completed;
+    }
+    case 'session.title': {
+      const title = str(p.title);
+      return title ? { type: 'session.title', title } : null;
+    }
+    case 'request.cancel': {
+      const id = str(p.id);
+      return id ? { type: 'prompt.cancelled', requestIds: [id] } : null;
+    }
+    case 'approval.cancelled': {
+      const ids = Array.isArray(p.request_ids) ? p.request_ids.filter((x): x is string => typeof x === 'string') : [];
+      return ids.length > 0 ? { type: 'prompt.cancelled', requestIds: ids } : null;
+    }
     default:
       return null;
   }
+}
+
+interface Submit {
+  text: string;
+  attachments: readonly Attachment[];
 }
 
 export class DashboardClient implements Gateway {
@@ -107,6 +232,11 @@ export class DashboardClient implements Gateway {
    * runtime session they belong to. They are answered with `approval.respond`, not a JSON-RPC response.
    */
   private readonly eventApprovals = new Map<string, string>();
+  /** Older servers also send questions and secret prompts as events, answered with `<kind>.respond`. */
+  private readonly eventPrompts = new Map<string, { sessionId: string; kind: PromptKind }>();
+  /** Stored session id to the runtime id the server gave it, for calls outside a turn. */
+  private readonly runtimeIds = new Map<string, string>();
+  readonly attachments = true;
 
   constructor(private readonly options: DashboardClientOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, '');
@@ -290,11 +420,149 @@ export class DashboardClient implements Gateway {
     socket.respond(approval.requestId, { choice });
   }
 
-  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void): StreamHandle {
+  async answerPrompt(prompt: PromptRequest, answer: PromptAnswer): Promise<void> {
+    const socket = await this.connection();
+    const legacy = this.eventPrompts.get(prompt.requestId);
+    if (legacy) {
+      const base = { session_id: legacy.sessionId, request_id: prompt.requestId };
+      if (legacy.kind === 'clarify') {
+        const first = answer.kind === 'clarify' ? (Object.values(answer.answers)[0] ?? '') : '';
+        await socket.call('clarify.respond', { ...base, answer: first });
+      } else if (legacy.kind === 'sudo') {
+        await socket.call('sudo.respond', { ...base, password: answer.kind === 'value' ? answer.value : '' });
+      } else {
+        await socket.call('secret.respond', { ...base, value: answer.kind === 'value' ? answer.value : '' });
+      }
+      this.eventPrompts.delete(prompt.requestId);
+      return;
+    }
+    if (prompt.kind === 'unsupported') {
+      socket.respondError(prompt.requestId, -32601, 'Skipped in Pocketgate');
+      return;
+    }
+    if (prompt.kind === 'clarify') {
+      // No `answers` cancels every question.
+      socket.respond(prompt.requestId, answer.kind === 'clarify' ? { answers: answer.answers } : {});
+      return;
+    }
+    // An empty value is how the server reads "skipped".
+    socket.respond(prompt.requestId, { value: answer.kind === 'value' ? answer.value : '' });
+  }
+
+  async liveSessions(): Promise<LiveSession[]> {
+    const socket = await this.connection();
+    let body: Json;
+    try {
+      body = obj(await socket.call('session.active_list', {}));
+    } catch (e) {
+      if (e instanceof RpcError) return []; // An older dashboard without the call.
+      throw e;
+    }
+    const out: LiveSession[] = [];
+    for (const raw of Array.isArray(body.sessions) ? body.sessions : []) {
+      const o = obj(raw);
+      const sessionId = str(o.session_key);
+      const runtimeId = str(o.id);
+      if (!sessionId || o.status === 'idle') continue;
+      if (runtimeId) this.runtimeIds.set(sessionId, runtimeId);
+      out.push({ sessionId, waiting: o.status === 'waiting' });
+    }
+    return out;
+  }
+
+  /** The runtime id for calls outside a turn; resuming the session when the server has not seen it yet. */
+  private async runtime(socket: RpcSocket, storedId: string, fresh = false): Promise<string> {
+    const known = this.runtimeIds.get(storedId);
+    if (known && !fresh) return known;
+    const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true, inline_images: false }));
+    const id = str(resumed.session_id) ?? storedId;
+    this.runtimeIds.set(storedId, id);
+    return id;
+  }
+
+  async listModels(sessionId: string): Promise<ModelList> {
+    const socket = await this.connection();
+    const known = this.runtimeIds.get(sessionId);
+    const body = obj(await socket.call('model.options', known ? { session_id: known } : {}));
+    const choices: ModelChoice[] = [];
+    const current = str(body.model) ?? '';
+    const currentProvider = str(body.provider) ?? '';
+    for (const raw of Array.isArray(body.providers) ? body.providers : []) {
+      const p = obj(raw);
+      const provider = str(p.slug);
+      // A provider nobody signed in to cannot run a turn; leave it out rather than offer a dead end.
+      if (!provider || p.authenticated === false) continue;
+      const pricing = obj(p.pricing);
+      const unavailable = new Set(Array.isArray(p.unavailable_models) ? p.unavailable_models : []);
+      for (const m of Array.isArray(p.models) ? p.models : []) {
+        if (typeof m !== 'string' || unavailable.has(m)) continue;
+        const price = obj(pricing[m]);
+        const choice: ModelChoice = { model: m, provider, providerName: str(p.name) ?? provider, current: m === current && provider === currentProvider };
+        if (price.free === true) choice.price = 'Free';
+        else if (str(price.input) && str(price.output)) choice.price = `${str(price.input)} in · ${str(price.output)} out`;
+        choices.push(choice);
+      }
+    }
+    return { model: current, provider: currentProvider, choices };
+  }
+
+  /**
+   * Switch this chat's model. `--session` keeps the change to this chat: the phone
+   * never rewrites the server's default (no admin writes, D2).
+   */
+  async setModel(sessionId: string, choice: Pick<ModelChoice, 'model' | 'provider'>, confirmExpensive = false): Promise<{ needsConfirm?: string; warning?: string }> {
+    const socket = await this.connection();
+    const value = `${choice.model} --provider ${choice.provider} --session`;
+    const set = async (fresh: boolean) =>
+      obj(await socket.call('config.set', { key: 'model', value, session_id: await this.runtime(socket, sessionId, fresh), confirm_expensive_model: confirmExpensive }));
+    let result: Json;
+    try {
+      result = await set(false);
+    } catch (e) {
+      if (!(e instanceof RpcError) || !this.runtimeIds.has(sessionId)) throw e;
+      result = await set(true); // The server restarted and forgot the runtime id.
+    }
+    if (result.confirm_required === true) return { needsConfirm: str(result.confirm_message) ?? 'This model costs more than usual. Switch anyway?' };
+    const warning = str(result.warning);
+    return warning ? { warning } : {};
+  }
+
+  diagnose(): Promise<CheckStep[]> {
+    return checkDashboard({
+      baseUrl: this.baseUrl,
+      fetch: this.options.fetch,
+      bearer: () => this.bearer(),
+      renew: this.options.login ? () => this.options.login!.renew().then(() => undefined) : undefined,
+      openLive: async () => {
+        const socket = await this.connection();
+        try {
+          // Any answer, even a refusal, proves the socket carries traffic both ways.
+          await socket.call('client.capabilities', { server_requests: true }, 8000);
+        } catch (e) {
+          if (e instanceof RpcError) return;
+          // Open but silent: drop it so the next use reconnects.
+          socket.close();
+          if (this.socket === socket) this.socket = null;
+          throw e;
+        }
+      },
+    });
+  }
+
+  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void, attachments?: readonly Attachment[]): StreamHandle {
+    return this.watchTurn(sessionId, { text, attachments: attachments ?? [] }, onEvent);
+  }
+
+  /** Watch a run this app did not start, or lost when it was closed. Ends at once when nothing is running. */
+  attach(sessionId: string, onEvent: (event: ChatEvent) => void): StreamHandle {
+    return this.watchTurn(sessionId, null, onEvent);
+  }
+
+  private watchTurn(sessionId: string, submit: Submit | null, onEvent: (event: ChatEvent) => void): StreamHandle {
     let stopped = false;
     const waker = new Waker();
     let detach: (() => void) | null = null;
-    const done = this.runTurn(sessionId, text, onEvent, waker, () => stopped, (d) => (detach = d));
+    const done = this.runTurn(sessionId, submit, onEvent, waker, () => stopped, (d) => (detach = d));
     return {
       done,
       abort: () => {
@@ -310,9 +578,36 @@ export class DashboardClient implements Gateway {
     return this.retryDelays[Math.min(failures, this.retryDelays.length) - 1] ?? 0;
   }
 
+  /** Queue each file on the live session; a staged file comes back as a reference to add to the message. */
+  private async upload(socket: RpcSocket, runtimeId: string, attachments: readonly Attachment[]): Promise<string[]> {
+    const refs: string[] = [];
+    for (const a of attachments) {
+      if (a.kind === 'image') {
+        await socket.call('image.attach_bytes', { session_id: runtimeId, content_base64: a.base64, filename: a.name }, UPLOAD_TIMEOUT_MS);
+      } else if (a.kind === 'pdf') {
+        await socket.call('pdf.attach', { session_id: runtimeId, content_base64: a.base64, filename: a.name }, UPLOAD_TIMEOUT_MS);
+      } else {
+        const staged = obj(
+          await socket.call('file.attach', { session_id: runtimeId, data_url: `data:${a.mime};base64,${a.base64}`, name: a.name }, UPLOAD_TIMEOUT_MS),
+        );
+        const ref = str(staged.ref_text);
+        if (ref) refs.push(ref);
+      }
+    }
+    return refs;
+  }
+
+  /** Show one open server request, once. */
+  private surface(request: ServerRequest, onEvent: (event: ChatEvent) => void, surfaced: Set<string>): void {
+    if (surfaced.has(request.id)) return;
+    surfaced.add(request.id);
+    if (request.method === 'approval') onEvent({ type: 'approval.request', approval: approvalOf(request) });
+    else onEvent({ type: 'prompt.request', prompt: promptOf(request) });
+  }
+
   private async runTurn(
     storedId: string,
-    text: string,
+    submit: Submit | null,
     onEvent: (event: ChatEvent) => void,
     waker: Waker,
     isStopped: () => boolean,
@@ -328,6 +623,20 @@ export class DashboardClient implements Gateway {
       let socket = await this.connection();
       const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true, inline_images: false }));
       runtimeId = str(resumed.session_id) ?? storedId;
+      this.runtimeIds.set(storedId, runtimeId);
+      if (!submit) {
+        // Attaching: anything to watch? An idle session with nothing open ends here.
+        const status = str(resumed.status);
+        const running = resumed.running === true || obj(resumed.inflight).streaming === true || status === 'waiting' || status === 'working' || status === 'starting';
+        const open = Array.isArray(resumed.open_requests) ? resumed.open_requests : [];
+        const pendingApproval = obj(resumed.pending_approval);
+        if (!running && open.length === 0 && !str(pendingApproval.request_id)) {
+          onEvent({ type: 'done' });
+          return;
+        }
+        // Events before this moment were never seen, so the stored transcript is reloaded at the end.
+        stale = true;
+      }
       onEvent({ type: 'run.started', runId: runtimeId, sessionId: storedId });
 
       // Settled by message.complete, or by the socket closing.
@@ -346,11 +655,8 @@ export class DashboardClient implements Gateway {
             }
           });
           const offRequest = s.onRequest((r) => {
-            if (r.method !== 'approval' || str(r.params.session_id) !== runtimeId) return false;
-            if (!surfaced.has(r.id)) {
-              surfaced.add(r.id);
-              onEvent({ type: 'approval.request', approval: approvalOf(r) });
-            }
+            if (str(r.params.session_id) !== runtimeId) return false;
+            this.surface(r, onEvent, surfaced);
             return true;
           });
           const offClose = s.onClose(() => {
@@ -369,7 +675,25 @@ export class DashboardClient implements Gateway {
         });
 
       const firstWatch = watch(socket);
-      await socket.call('prompt.submit', { session_id: runtimeId, text });
+      if (submit) {
+        const refs = await this.upload(socket, runtimeId, submit.attachments);
+        const text = refs.length > 0 ? [submit.text, ...refs].filter((part) => part !== '').join('\n') : submit.text;
+        await socket.call('prompt.submit', { session_id: runtimeId, text });
+      } else {
+        const partial = str(obj(resumed.inflight).assistant);
+        if (partial) onEvent({ type: 'assistant.delta', runId: runtimeId, delta: partial });
+        for (const r of Array.isArray(resumed.open_requests) ? resumed.open_requests : []) {
+          const o = obj(r);
+          const id = str(o.id);
+          const method = str(o.method);
+          if (id && method) this.surface({ id, method, params: { session_id: runtimeId, ...obj(o.params) } }, onEvent, surfaced);
+        }
+        const waitingApproval = obj(resumed.pending_approval);
+        const approvalId = str(waitingApproval.request_id);
+        if (approvalId && !surfaced.has(approvalId)) {
+          this.applyEvent({ type: 'approval.request', sessionId: runtimeId, seq: null, payload: waitingApproval }, onEvent);
+        }
+      }
       let outcome = await firstWatch;
 
       let failures = 0;
@@ -401,6 +725,7 @@ export class DashboardClient implements Gateway {
         if (caughtUp.runtimeId !== runtimeId) {
           // Re-attached under a new runtime id: events before it are lost, so the transcript is the record.
           runtimeId = caughtUp.runtimeId;
+          this.runtimeIds.set(storedId, runtimeId);
           lastSeq = 0;
           stale = true;
         }
@@ -430,6 +755,22 @@ export class DashboardClient implements Gateway {
       onEvent({ type: 'run.terminal', runId: e.sessionId, status, ...(error ? { error } : {}) });
       return true;
     }
+    if (e.type === 'error') {
+      // A refused or failed turn ends here: no message.complete follows, and the composer must unlock.
+      onEvent({ type: 'error', message: str(e.payload.message) ?? 'The server reported an error.' });
+      return true;
+    }
+    if (e.type === 'clarify.request' || e.type === 'secret.request' || e.type === 'sudo.request') {
+      // Older servers send prompts as events, paired with a `<kind>.respond` call.
+      const requestId = str(e.payload.request_id);
+      const method = e.type.slice(0, e.type.indexOf('.'));
+      if (requestId && !this.eventPrompts.has(requestId)) {
+        const prompt = promptOf({ id: requestId, method, params: { ...e.payload, session_id: e.sessionId } });
+        this.eventPrompts.set(requestId, { sessionId: e.sessionId, kind: prompt.kind });
+        onEvent({ type: 'prompt.request', prompt });
+      }
+      return false;
+    }
     if (e.type === 'approval.request') {
       // Hermes 0.21 sends the approval as an event; newer builds send an `approval` server request.
       const requestId = str(e.payload.request_id);
@@ -454,13 +795,12 @@ export class DashboardClient implements Gateway {
     surfaced: Set<string>,
   ): Promise<{ runtimeId: string; lastSeq: number; stale: boolean; finished: boolean }> {
     let seq = lastSeq;
-    const reopen = (requests: unknown) => {
+    const reopen = (requests: unknown, sessionId: string) => {
       for (const r of Array.isArray(requests) ? requests : []) {
         const o = obj(r);
         const id = str(o.id);
-        if (!id || o.method !== 'approval' || surfaced.has(id)) continue;
-        surfaced.add(id);
-        onEvent({ type: 'approval.request', approval: approvalOf({ id, method: 'approval', params: obj(o.params) }) });
+        const method = str(o.method);
+        if (id && method) this.surface({ id, method, params: { session_id: sessionId, ...obj(o.params) } }, onEvent, surfaced);
       }
     };
     try {
@@ -474,7 +814,7 @@ export class DashboardClient implements Gateway {
           const event: RpcEvent = { type: str(p.type) ?? '', sessionId: runtimeId, seq: s, payload: obj(p.payload) };
           if (this.applyEvent(event, onEvent)) return { runtimeId, lastSeq: seq, stale: false, finished: true };
         }
-        reopen(since.open_requests);
+        reopen(since.open_requests, runtimeId);
         return { runtimeId, lastSeq: seq, stale: false, finished: false };
       }
     } catch {
@@ -482,7 +822,7 @@ export class DashboardClient implements Gateway {
     }
     const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true, inline_images: false }));
     const nextId = str(resumed.session_id) ?? storedId;
-    reopen(resumed.open_requests);
+    reopen(resumed.open_requests, nextId);
     const running = resumed.running === true || obj(resumed.inflight).streaming === true;
     if (!running) {
       onEvent({ type: 'run.terminal', runId: nextId, status: 'completed' });

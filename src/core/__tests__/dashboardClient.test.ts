@@ -1,108 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ChatEvent } from '../events';
 import { DashboardClient } from '../dashboardClient';
-import type { FetchLike } from '../hermesClient';
-import type { SocketLike } from '../rpcSocket';
-
-type Handler = (params: Record<string, unknown>, sock: FakeSocket) => unknown;
-
-class FakeSocket implements SocketLike {
-  onopen: (() => void) | null = null;
-  onmessage: ((event: { data: unknown }) => void) | null = null;
-  onclose: ((event: { code?: number }) => void) | null = null;
-  onerror: ((event: unknown) => void) | null = null;
-  sent: Record<string, unknown>[] = [];
-  open = true;
-  constructor(
-    readonly url: string,
-    private readonly server: FakeServer,
-  ) {
-    queueMicrotask(() => {
-      if (server.refuseWith) return this.serverClose(server.refuseWith);
-      this.push({ jsonrpc: '2.0', method: 'event', params: { type: 'gateway.ready', payload: {} } });
-    });
-  }
-  send(data: string) {
-    if (!this.open) throw new Error('closed');
-    const frame = JSON.parse(data) as Record<string, unknown>;
-    this.sent.push(frame);
-    if (typeof frame.method === 'string' && typeof frame.id === 'number') {
-      const handler = this.server.handlers[frame.method];
-      const id = frame.id;
-      queueMicrotask(() => {
-        if (!this.open) return;
-        if (!handler) return this.push({ jsonrpc: '2.0', id, error: { code: -32601, message: 'unknown' } });
-        try {
-          const result = handler((frame.params ?? {}) as Record<string, unknown>, this);
-          this.push({ jsonrpc: '2.0', id, result });
-        } catch (e) {
-          this.push({ jsonrpc: '2.0', id, error: { code: -32000, message: (e as Error).message } });
-        }
-      });
-    }
-  }
-  close() {
-    this.open = false;
-  }
-  push(frame: unknown) {
-    if (this.open) this.onmessage?.({ data: JSON.stringify(frame) });
-  }
-  event(type: string, sessionId: string, seq: number, payload: Record<string, unknown> = {}) {
-    queueMicrotask(() =>
-      this.push({ jsonrpc: '2.0', method: 'event', params: { type, session_id: sessionId, seq, payload } }),
-    );
-  }
-  serverClose(code = 1006) {
-    this.open = false;
-    this.onclose?.({ code });
-  }
-}
-
-class FakeServer {
-  sockets: FakeSocket[] = [];
-  handlers: Record<string, Handler> = {
-    'client.capabilities': () => ({ requests: ['approval'] }),
-    'session.resume': () => ({ session_id: 'rt-1', running: false }),
-    'session.interrupt': () => ({ status: 'interrupted' }),
-  };
-  refuseWith: number | null = null;
-  open = (url: string) => {
-    const s = new FakeSocket(url, this);
-    this.sockets.push(s);
-    return s;
-  };
-  get last() {
-    return this.sockets[this.sockets.length - 1]!;
-  }
-}
-
-const okFetch =
-  (bodies: Record<string, unknown> = {}, seen: { url: string; headers: Record<string, string> }[] = []): FetchLike =>
-  async (url, init) => {
-    seen.push({ url, headers: init.headers });
-    const path = url.replace('https://dash.example.com', '').split('?')[0]!;
-    const body = bodies[path] ?? {};
-    return { ok: true, status: 200, text: async () => JSON.stringify(body), body: null };
-  };
-
-function client(server: FakeServer, fetch: FetchLike = okFetch()) {
-  return new DashboardClient({
-    baseUrl: 'https://dash.example.com/',
-    token: 'tok en',
-    fetch,
-    openSocket: server.open,
-    retryDelaysMs: [0],
-    timers: { readyMs: 200, callMs: 200 },
-  });
-}
-
-function collect() {
-  const events: ChatEvent[] = [];
-  return { events, on: (e: ChatEvent) => events.push(e) };
-}
-
-const tick = () => new Promise((r) => setTimeout(r, 0));
+import type { ChatEvent } from '../events';
+import { client, collect, FakeServer, okFetch, tick } from './fakeDashboard';
 
 describe('dashboard client (D11)', () => {
   it('opens wss to the configured host with the token, and declares that it answers approvals', async () => {
@@ -149,8 +49,8 @@ describe('dashboard client (D11)', () => {
     expect(events).toEqual([
       { type: 'run.started', runId: 'rt-1', sessionId: 'stored-1' },
       { type: 'assistant.delta', runId: 'rt-1', delta: 'Hi ' },
-      { type: 'tool.started', runId: 'rt-1', tool: 'terminal', preview: 'ls' },
-      { type: 'tool.completed', runId: 'rt-1', tool: 'terminal', preview: '3 files', failed: false },
+      { type: 'tool.started', runId: 'rt-1', tool: 'terminal', preview: 'ls', toolId: 't' },
+      { type: 'tool.completed', runId: 'rt-1', tool: 'terminal', preview: '3 files', failed: false, toolId: 't' },
       { type: 'assistant.delta', runId: 'rt-1', delta: 'there' },
       { type: 'assistant.completed', runId: 'rt-1', content: 'Hi there' },
       { type: 'run.terminal', runId: 'rt-1', status: 'completed' },
@@ -230,14 +130,15 @@ describe('dashboard client (D11)', () => {
     await handle.done;
   });
 
-  it('refuses questions it cannot answer, but leaves an unwatched approval open', async () => {
+  it('refuses desktop-only requests at once, and leaves an unwatched prompt open for whoever opens the chat', async () => {
     const server = new FakeServer();
     const c = client(server);
     await c.testConnection();
-    server.last.push({ jsonrpc: '2.0', id: 'srq-1', method: 'sudo', params: { session_id: 'x' } });
+    server.last.push({ jsonrpc: '2.0', id: 'srq-1', method: 'terminal.read', params: { session_id: 'x' } });
     server.last.push({ jsonrpc: '2.0', id: 'srq-2', method: 'approval', params: { session_id: 'x' } });
+    server.last.push({ jsonrpc: '2.0', id: 'srq-3', method: 'clarify', params: { session_id: 'x' } });
     expect(server.last.sent).toContainEqual(expect.objectContaining({ id: 'srq-1', error: expect.anything() }));
-    expect(server.last.sent.some((f) => f.id === 'srq-2')).toBe(false);
+    expect(server.last.sent.some((f) => f.id === 'srq-2' || f.id === 'srq-3')).toBe(false);
   });
 
   it('reconnects after a drop and replays only the events it missed', async () => {
