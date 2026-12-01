@@ -43,6 +43,18 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
       ],
     ],
   },
+  {
+    title: 'Why is the site slow?',
+    messages: [
+      ['user', 'The site felt slow this morning. What happened?'],
+      ['tool', 'uptime\n 09:12:04 up 41 days, load average: 6.21, 5.80, 3.10', 'terminal'],
+      ['tool', 'ps aux --sort=-%cpu | head -3\npostgres  autovacuum worker  96.0', 'terminal'],
+      [
+        'assistant',
+        'Load peaked around **9:10 AM** while Postgres ran an autovacuum on the `events` table. It finished on its own after 14 minutes.\n\nTo move that work off peak hours:\n\n```sql\nALTER TABLE events SET (autovacuum_vacuum_scale_factor = 0.05);\n```\n\nSay the word and I will apply it. I will ask before running anything that changes the database.',
+      ],
+    ],
+  },
 ];
 
 export class DemoGateway implements Gateway {
@@ -90,6 +102,19 @@ export class DemoGateway implements Gateway {
     return [...this.sessions]
       .sort((a, b) => (b.summary.lastActive ?? 0) - (a.summary.lastActive ?? 0))
       .map((s) => ({ ...s.summary }));
+  }
+
+  /** Titles and message text, matched on the phone. Nothing is sent anywhere. */
+  async searchSessions(query: string): Promise<SessionSummary[]> {
+    const q = query.trim().toLowerCase();
+    if (q === '') return [];
+    const found: SessionSummary[] = [];
+    for (const s of this.sessions) {
+      const hit = s.messages.find((m) => m.content.toLowerCase().includes(q));
+      if (hit) found.push({ ...s.summary, preview: hit.content.split('\n')[0] ?? null });
+      else if ((s.summary.title ?? '').toLowerCase().includes(q)) found.push({ ...s.summary });
+    }
+    return found.sort((a, b) => (b.lastActive ?? 0) - (a.lastActive ?? 0));
   }
 
   async createSession(title?: string): Promise<SessionSummary> {
@@ -227,6 +252,21 @@ export class DemoGateway implements Gateway {
             picked === '' || picked === 'Do not schedule it'
               ? 'No schedule set. This is demo mode, so nothing would have changed anyway.'
               : `Noted: **${picked}**. This is demo mode, so nothing was scheduled. Connect your own Hermes gateway in Settings to talk to your agent.`;
+        } else if (session.turns === 3) {
+          await streamText('I’ll look at what is on the schedule, then write the script. ');
+          const step = async (tool: string, n: number, input: string, output: string, seconds: number) => {
+            const toolId = `${runId}-t${n}`;
+            await sleep();
+            onEvent({ type: 'tool.started', runId, tool, preview: input, toolId, input });
+            await sleep();
+            onEvent({ type: 'tool.completed', runId, tool, toolId, preview: output.split('\n')[0] ?? '', output, seconds, failed: false });
+          };
+          await step('terminal', 1, 'crontab -l', '0 3 * * * restic backup /srv', 0.1);
+          await step('read_file', 2, '~/bin/cleanup.sh', 'No such file', 0.1);
+          await step('write_file', 3, '~/bin/cleanup.sh', 'Wrote 4 lines', 0.2);
+          await step('terminal', 4, 'sh -n ~/bin/cleanup.sh', 'Syntax OK', 0.1);
+          answer =
+            'Here is the cleanup script. It checks out clean and sits next to your nightly backup:\n\n```sh\n#!/bin/sh\n# Weekly cleanup: caches and logs older than 14 days\nrm -rf ~/.cache/pip\nfind /var/log -name "*.gz" -mtime +14 -delete\n```\n\nThis is demo mode, so no file was written.';
         } else {
           answer =
             'This is demo mode, so replies are scripted. Connect your own Hermes gateway in Settings to talk to your agent.';

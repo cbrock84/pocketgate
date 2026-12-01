@@ -66,10 +66,12 @@ Draft copy for the App Store and Google Play. Every claim below is checked again
 
 > Pocketgate connects to a self-hosted Hermes Agent gateway, which reviewers won't have. Tap "Try the demo" on the first screen. No sign-in is needed, and demo mode shows every feature:
 >
-> 1. Open the first chat, or start a new one and send any message. The agent runs a tool and then asks to run a command: this is the approval sheet. Hold "Allow once", or tap Deny.
+> 1. Start a new chat and send any message. The agent runs a tool and then asks to run a command: this is the approval sheet. Hold "Allow once", or tap Deny. The sheet can be dragged down to read the chat; "Review" brings it back.
 > 2. Send a second message. The agent asks a question with three choices; tap one.
-> 3. Tap + beside the message box for Photo, File, Change model and Share chat. An attached file is named back and never leaves the device in demo mode.
-> 4. The microphone button (shown when the message box is empty) dictates into the message box. Speech is recognized on the device; audio is not sent anywhere.
+> 3. Send a third message. The agent runs four tool steps, shown as one chip that opens, and replies with a script in a code block.
+> 4. The chat list has three sample chats. Search finds them by title or text, and swiping a row left shows Rename and Delete.
+> 5. Tap + beside the message box for Photo, File, Change model and Share chat. An attached file is named back and never leaves the device in demo mode.
+> 6. The microphone button (shown when the message box is empty) dictates into the message box. Speech is recognized on the device; audio is not sent anywhere.
 >
 > The app has no account, no server of its own, and no analytics. Chat content goes only to the gateway address the person enters, which they operate; the developer never receives it. It is not shared with any third-party AI service by the app (5.1.2).
 > Microphone and Speech Recognition are used only for dictation. Photos are read only through the system photo picker. The camera is used only to scan a QR code that connects the app to the person's server.
