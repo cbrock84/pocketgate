@@ -91,7 +91,8 @@ Order: 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 connect c
 - **"Hermes" in keywords.** Left out on purpose. App Store guideline 2.3.7 bars other apps' and companies' names in keywords. The subtitle uses "Hermes Agent" to describe what the app connects to, which Chris set. Store review may still question it.
 - **Privacy answers.** Accurate by reading the code, not yet confirmed against what a device sends.
 - **EU trader status.** Settled 2026-12-01: App Store Connect shows the developer identified as a trader for this app.
-- **China mainland.** App Compliance lists "Security Assessment" and "AI Generated or Synthetic Content" as Missing Info. Either supply them or exclude China mainland in Pricing and Availability.
+- **China mainland.** Settled 2026-12-01: Chris chose to exclude it. Availability is set to 174 countries or regions without China mainland, which avoids the Security Assessment and AI content filings.
+- **Price.** No price is set in App Store Connect yet. The app is free; set the $0.00 tier before submitting.
 - **iPad screenshots.** The app supports iPad, so a 13-inch set (2064 × 2752) is required. Not made yet.
 - **Privacy policy URL.** Drafted at https://chrisbrockllc.com/privacy/pocketgate (support: /support/pocketgate) in cbrock84/chrisbrockllc-com PR 19; live once deployed. Chris chose on 2026-12-01 to wait for that site, so submission waits on it. Not reviewed by a lawyer.
 - **Category.** Developer Tools is a guess. Productivity is the alternative.
