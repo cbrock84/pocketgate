@@ -123,7 +123,7 @@ export async function signIn(o: SignInOptions): Promise<DashboardTokens> {
   if (!/^https:\/\//i.test(base)) throw new HermesError('Pocketgate only connects over https:// (D4).');
   const reach = (e: unknown): never => {
     if (e instanceof HermesError) throw e;
-    throw new HermesError(`Could not reach ${base}. Check that the dashboard is running and reachable from this phone.`);
+    throw new HermesError(`Could not reach ${base}. Check that the dashboard is running and reachable from this device.`);
   };
 
   // 1. Which password provider to sign in with.
@@ -259,7 +259,7 @@ export class DashboardLogin {
         body: JSON.stringify({ refresh_token: this.current.refreshToken, provider: this.current.provider }),
       });
     } catch {
-      throw new HermesError(`Could not reach ${base}. Check that the dashboard is running and reachable from this phone.`);
+      throw new HermesError(`Could not reach ${base}. Check that the dashboard is running and reachable from this device.`);
     }
     if (res.status === 401 || res.status === 400) throw new SignInExpired();
     if (!res.ok) throw new HermesError((await detailOf(res)) ?? `Renewing the sign-in failed with HTTP ${res.status}.`, res.status);

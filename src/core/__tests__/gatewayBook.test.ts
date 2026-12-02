@@ -23,6 +23,15 @@ describe('saved gateways (D10)', () => {
     expect(activeGateway(book)?.baseUrl).toBe('https://vps.example.com');
   });
 
+  it('moves a gateway to a new address when it is edited by id', () => {
+    const first = saveGateway(emptyBook, home);
+    const id = first.gateways[0]!.id;
+    const moved = saveGateway(first, { ...home, id, baseUrl: 'https://moved.example', name: '' });
+    expect(moved.gateways).toHaveLength(1);
+    expect(moved.gateways[0]).toMatchObject({ id, baseUrl: 'https://moved.example', name: first.gateways[0]!.name });
+    expect(moved.activeId).toBe(id);
+  });
+
   it('replaces an entry with the same address instead of duplicating it', () => {
     const first = saveGateway(emptyBook, home);
     const again = saveGateway(first, { ...home, name: '', secret: 'k1-rotated' });

@@ -5,17 +5,37 @@
  * apps-v1 keeps its core testable without a simulator.
  */
 
-import type { ApprovalChoice, ApprovalRequest, ChatEvent } from './events';
+import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptRequest } from './events';
 import type { HistoryMessage } from './gateway';
 
 export type ToolStatus = 'running' | 'done' | 'failed';
 export type ApprovalStatus = 'pending' | 'sending' | 'approved' | 'denied' | 'expired';
 
+export type PromptStatus = 'pending' | 'sending' | 'answered' | 'skipped' | 'expired';
+
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string }
+  | { kind: 'user'; id: string; text: string; attachments?: string[] }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean; runId?: string }
-  | { kind: 'tool'; id: string; tool: string; args?: string; result?: string; status: ToolStatus }
+  /** The model's reasoning before a reply, shown folded. */
+  | { kind: 'reasoning'; id: string; text: string; streaming: boolean }
+  | {
+      kind: 'tool';
+      id: string;
+      tool: string;
+      /** The server's id for the call, when it sends one; pairs a result with its call. */
+      toolId?: string;
+      /** One-line summary of the call, for the chip. */
+      args?: string;
+      /** One-line summary of the result. */
+      result?: string;
+      /** Full arguments and output, shown when the step is opened. */
+      input?: string;
+      output?: string;
+      seconds?: number;
+      status: ToolStatus;
+    }
   | { kind: 'approval'; id: string; approval: ApprovalRequest; status: ApprovalStatus }
+  | { kind: 'prompt'; id: string; prompt: PromptRequest; status: PromptStatus }
   | { kind: 'notice'; id: string; text: string; tone: 'info' | 'error' };
 
 export interface ChatState {
@@ -23,11 +43,18 @@ export interface ChatState {
   /** Run the stop and approval controls address; set by `run.started`. */
   runId?: string;
   busy: boolean;
+  /** The run's stream dropped and is retrying. */
+  reconnecting: boolean;
+  /** The server's title for the chat, when it renamed it during a run. */
+  title?: string;
   nextId: number;
 }
 
 export type LocalAction =
-  | { type: 'local.send'; text: string }
+  | { type: 'local.send'; text: string; attachments?: string[] }
+  | { type: 'local.promptSending'; itemId: string }
+  | { type: 'local.promptResolved'; itemId: string; outcome: 'answered' | 'skipped' }
+  | { type: 'local.promptFailed'; itemId: string; message: string }
   | { type: 'local.history'; items: ChatItem[] }
   | { type: 'local.approvalSending'; itemId: string }
   | { type: 'local.approvalResolved'; itemId: string; choice: ApprovalChoice }
@@ -36,7 +63,7 @@ export type LocalAction =
 
 export type ChatAction = ChatEvent | LocalAction;
 
-export const initialChatState: ChatState = { items: [], busy: false, nextId: 1 };
+export const initialChatState: ChatState = { items: [], busy: false, reconnecting: false, nextId: 1 };
 
 function withItem(state: ChatState, make: (id: string) => ChatItem): ChatState {
   const id = `i${state.nextId}`;
@@ -61,9 +88,13 @@ function endRun(state: ChatState): ChatState {
   return {
     ...state,
     busy: false,
+    reconnecting: false,
     runId: undefined,
     items: state.items.map((item) => {
-      if (item.kind === 'assistant' && item.streaming) return { ...item, streaming: false };
+      if ((item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming) return { ...item, streaming: false };
+      if (item.kind === 'prompt' && (item.status === 'pending' || item.status === 'sending')) {
+        return { ...item, status: 'expired' };
+      }
       if (item.kind === 'approval' && (item.status === 'pending' || item.status === 'sending')) {
         return { ...item, status: 'expired' };
       }
@@ -80,17 +111,38 @@ function notice(state: ChatState, text: string, tone: 'info' | 'error'): ChatSta
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
     case 'local.send':
-      return { ...withItem(state, (id) => ({ kind: 'user', id, text: action.text })), busy: true };
+      return {
+        ...withItem(state, (id) => ({
+          kind: 'user',
+          id,
+          text: action.text,
+          ...(action.attachments && action.attachments.length > 0 ? { attachments: action.attachments } : {}),
+        })),
+        busy: true,
+      };
 
     case 'local.history':
-      return { ...initialChatState, items: action.items, nextId: action.items.length + 1 };
+      return { ...initialChatState, title: state.title, items: action.items, nextId: action.items.length + 1 };
 
     case 'run.started':
       return { ...state, runId: action.runId, busy: true };
 
+    case 'assistant.reasoning': {
+      if (action.delta === '') return state;
+      const last = state.items[state.items.length - 1];
+      if (last && last.kind === 'reasoning' && last.streaming) {
+        return { ...state, items: replaceAt(state.items, state.items.length - 1, { ...last, text: last.text + action.delta }) };
+      }
+      return withItem(state, (id) => ({ kind: 'reasoning', id, text: action.delta, streaming: true }));
+    }
+
     case 'assistant.delta': {
       if (action.delta === '') return state;
       const last = state.items[state.items.length - 1];
+      if (last && last.kind === 'reasoning' && last.streaming) {
+        const settled = replaceAt(state.items, state.items.length - 1, { ...last, streaming: false });
+        return chatReducer({ ...state, items: settled }, action);
+      }
       if (last && last.kind === 'assistant' && last.streaming) {
         return { ...state, items: replaceAt(state.items, state.items.length - 1, { ...last, text: last.text + action.delta }) };
       }
@@ -110,37 +162,90 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'tool.started': {
       // A tool call ends the text segment before it; the next delta starts a new bubble.
       const items = state.items.map((item) =>
-        item.kind === 'assistant' && item.streaming ? { ...item, streaming: false } : item,
+        (item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming ? { ...item, streaming: false } : item,
       );
+      // A replayed start for a call already shown (reconnect overlap) changes nothing.
+      if (action.toolId && items.some((i) => i.kind === 'tool' && i.toolId === action.toolId)) return { ...state, items };
       return withItem({ ...state, items }, (id) => ({
         kind: 'tool',
         id,
         tool: action.tool,
         args: action.preview,
+        ...(action.toolId ? { toolId: action.toolId } : {}),
+        ...(action.input ? { input: action.input } : {}),
         status: 'running',
       }));
     }
 
     case 'tool.completed': {
-      const index = findLastIndex(state.items, (i) => i.kind === 'tool' && i.status === 'running' && i.tool === action.tool);
+      const detail = {
+        result: action.preview,
+        ...(action.output ? { output: action.output } : {}),
+        ...(action.seconds !== undefined ? { seconds: action.seconds } : {}),
+        status: action.failed ? ('failed' as const) : ('done' as const),
+      };
+      // The server's call id pairs a result with its call; without one, the latest running call of that tool.
+      const byId = action.toolId ? findLastIndex(state.items, (i) => i.kind === 'tool' && i.toolId === action.toolId) : -1;
+      const index =
+        byId >= 0 ? byId : findLastIndex(state.items, (i) => i.kind === 'tool' && i.status === 'running' && i.tool === action.tool);
       const item = state.items[index];
       if (!item || item.kind !== 'tool') {
         return withItem(state, (id) => ({
           kind: 'tool',
           id,
           tool: action.tool,
-          result: action.preview,
-          status: action.failed ? 'failed' : 'done',
+          ...(action.toolId ? { toolId: action.toolId } : {}),
+          ...detail,
         }));
       }
-      return {
-        ...state,
-        items: replaceAt(state.items, index, { ...item, result: action.preview, status: action.failed ? 'failed' : 'done' }),
-      };
+      return { ...state, items: replaceAt(state.items, index, { ...item, ...detail }) };
     }
 
-    case 'approval.request':
+    case 'approval.request': {
+      // The same approval can arrive twice: live, then replayed after a reconnect or a reopen.
+      const requestId = action.approval.requestId;
+      if (requestId && state.items.some((i) => i.kind === 'approval' && i.approval.requestId === requestId)) return state;
       return withItem(state, (id) => ({ kind: 'approval', id, approval: action.approval, status: 'pending' }));
+    }
+
+    case 'prompt.request': {
+      const requestId = action.prompt.requestId;
+      if (state.items.some((i) => i.kind === 'prompt' && i.prompt.requestId === requestId)) return state;
+      return withItem(state, (id) => ({ kind: 'prompt', id, prompt: action.prompt, status: 'pending' }));
+    }
+
+    case 'prompt.cancelled': {
+      const ids = new Set(action.requestIds);
+      let changed = false;
+      const items = state.items.map((item) => {
+        const open = (item.kind === 'approval' || item.kind === 'prompt') && (item.status === 'pending' || item.status === 'sending');
+        if (!open) return item;
+        const requestId = item.kind === 'approval' ? item.approval.requestId : item.prompt.requestId;
+        if (!requestId || !ids.has(requestId)) return item;
+        changed = true;
+        return { ...item, status: 'expired' as const };
+      });
+      return changed ? { ...state, items } : state;
+    }
+
+    case 'session.title':
+      return action.title.trim() === '' || action.title === state.title ? state : { ...state, title: action.title };
+
+    case 'local.promptSending':
+    case 'local.promptResolved':
+    case 'local.promptFailed': {
+      const index = state.items.findIndex((i) => i.id === action.itemId);
+      const item = state.items[index];
+      if (!item || item.kind !== 'prompt') return state;
+      if (action.type === 'local.promptSending') {
+        return { ...state, items: replaceAt(state.items, index, { ...item, status: 'sending' }) };
+      }
+      if (action.type === 'local.promptFailed') {
+        const reverted = { ...state, items: replaceAt(state.items, index, { ...item, status: 'pending' as const }) };
+        return notice(reverted, action.message, 'error');
+      }
+      return { ...state, items: replaceAt(state.items, index, { ...item, status: action.outcome }) };
+    }
 
     case 'local.approvalSending':
     case 'local.approvalResolved':
@@ -199,7 +304,12 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return notice(endRun(state), action.message, 'error');
 
     case 'done':
-      return state.busy ? endRun(state) : state;
+      return state.busy ? endRun(state) : state.reconnecting ? { ...state, reconnecting: false } : state;
+
+    case 'connection': {
+      const reconnecting = action.state === 'reconnecting';
+      return state.reconnecting === reconnecting ? state : { ...state, reconnecting };
+    }
 
     case 'unknown':
       return state;

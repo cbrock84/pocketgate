@@ -7,8 +7,8 @@
  * The store owns the streams and folds their events through `chatReducer`.
  */
 
-import type { ApprovalChoice, ApprovalRequest } from './events';
-import type { Gateway, StreamHandle } from './gateway';
+import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
+import type { Attachment, Gateway, StreamHandle } from './gateway';
 import { chatReducer, historyToItems, initialChatState, type ChatAction, type ChatState } from './transcript';
 
 export interface PendingApproval {
@@ -17,15 +17,52 @@ export interface PendingApproval {
   approval: ApprovalRequest;
 }
 
+export interface PendingPrompt {
+  sessionId: string;
+  itemId: string;
+  prompt: PromptRequest;
+}
+
+/** Where unsent drafts are kept between launches. Text only; never a secret store. */
+export interface DraftStore {
+  load(): Promise<Record<string, string>>;
+  save(drafts: Record<string, string>): void;
+}
+
 export class ChatStore {
   private readonly chats = new Map<string, ChatState>();
   private readonly loadErrors = new Map<string, string>();
   private readonly streams = new Map<string, StreamHandle>();
+  private readonly drafts = new Map<string, string>();
+  private readonly pendingFiles = new Map<string, Attachment[]>();
+  private readonly loaded = new Set<string>();
+  /** Chats the server says are waiting on the person, before this app has attached to them. */
+  private waitingElsewhere = new Set<string>();
+  private resyncing: Promise<void> | null = null;
   private readonly listeners = new Set<() => void>();
   private version = 0;
   private disposed = false;
 
-  constructor(private readonly gateway: Gateway) {}
+  constructor(
+    private readonly gateway: Gateway,
+    private readonly draftStore?: DraftStore,
+  ) {
+    // A draft typed before the saved ones arrive wins over the saved copy.
+    draftStore?.load().then(
+      (saved) => {
+        if (this.disposed) return;
+        let restored = false;
+        for (const [id, text] of Object.entries(saved)) {
+          if (!this.drafts.has(id) && text !== '') {
+            this.drafts.set(id, text);
+            restored = true;
+          }
+        }
+        if (restored) this.emit();
+      },
+      () => undefined,
+    );
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -43,8 +80,57 @@ export class ChatStore {
     return this.loadErrors.get(sessionId);
   }
 
+  /**
+   * The unsent text for a chat. Kept here, not in the screen, so folding a
+   * phone or resizing a window (which can remount the chat) keeps it. Writing
+   * it does not notify listeners: only the composer reads it.
+   */
+  draft(sessionId: string): string {
+    return this.drafts.get(sessionId) ?? '';
+  }
+
+  setDraft(sessionId: string, text: string): void {
+    if (text === this.draft(sessionId)) return;
+    if (text === '') this.drafts.delete(sessionId);
+    else this.drafts.set(sessionId, text);
+    this.draftStore?.save(Object.fromEntries(this.drafts));
+  }
+
+  /** Chats with unsent text, for the "Draft" mark on the Chats list. */
+  hasDraft(sessionId: string): boolean {
+    return this.drafts.has(sessionId);
+  }
+
+  /** Files picked for the next message in this chat. */
+  files(sessionId: string): readonly Attachment[] {
+    return this.pendingFiles.get(sessionId) ?? [];
+  }
+
+  addFile(sessionId: string, file: Attachment): void {
+    this.pendingFiles.set(sessionId, [...this.files(sessionId), file]);
+    this.emit();
+  }
+
+  removeFile(sessionId: string, index: number): void {
+    const next = this.files(sessionId).filter((_, i) => i !== index);
+    if (next.length === 0) this.pendingFiles.delete(sessionId);
+    else this.pendingFiles.set(sessionId, next);
+    this.emit();
+  }
+
+  /** True once the transcript has been read, or a message sent: before that an empty chat may just be loading. */
+  isLoaded(sessionId: string): boolean {
+    return this.loaded.has(sessionId) || this.streams.has(sessionId);
+  }
+
   isLive(sessionId: string): boolean {
     return this.streams.has(sessionId);
+  }
+
+  /** True while any open run's stream is dropped and retrying. */
+  anyReconnecting(): boolean {
+    for (const state of this.chats.values()) if (state.reconnecting) return true;
+    return false;
   }
 
   /** Approvals waiting on the person, newest chat activity first is the caller's concern. */
@@ -60,6 +146,80 @@ export class ChatStore {
     return out;
   }
 
+  /** Questions and input requests waiting on the person. */
+  pendingPrompts(): PendingPrompt[] {
+    const out: PendingPrompt[] = [];
+    for (const [sessionId, state] of this.chats) {
+      for (const item of state.items) {
+        if (item.kind === 'prompt' && (item.status === 'pending' || item.status === 'sending')) {
+          out.push({ sessionId, itemId: item.id, prompt: item.prompt });
+        }
+      }
+    }
+    return out;
+  }
+
+  /** Every chat with something waiting on the person, whichever kind. */
+  waitingChats(): Set<string> {
+    const out = new Set(this.waitingElsewhere);
+    for (const p of this.pendingApprovals()) out.add(p.sessionId);
+    for (const p of this.pendingPrompts()) out.add(p.sessionId);
+    return out;
+  }
+
+  /**
+   * Ask the server what is running and attach to it. This is how a reopened app
+   * finds the approval that was waiting when it was closed: the store starts
+   * empty, and without this the chat would look idle until the run timed out.
+   */
+  resync(): Promise<void> {
+    if (this.resyncing) return this.resyncing;
+    const { gateway } = this;
+    if (!gateway.liveSessions || !gateway.attach) return Promise.resolve();
+    this.resyncing = gateway.liveSessions().then(
+      (live) => {
+        this.resyncing = null;
+        if (this.disposed) return;
+        this.waitingElsewhere = new Set(live.filter((l) => l.waiting).map((l) => l.sessionId));
+        for (const l of live) this.attach(l.sessionId);
+        this.emit();
+      },
+      () => {
+        this.resyncing = null;
+      },
+    );
+    return this.resyncing;
+  }
+
+  /** Watch a run on the server that this app is not already watching. */
+  private attach(sessionId: string): void {
+    if (this.disposed || this.streams.has(sessionId) || !this.gateway.attach) return;
+    let reload = false;
+    const handle = this.gateway.attach(sessionId, (event) => {
+      if (event.type === 'history.reload') reload = true;
+      this.dispatch(sessionId, event);
+    });
+    this.own(sessionId, handle, () => reload);
+    // The transcript so far, under the live events; skipped when already read.
+    if (!this.loaded.has(sessionId)) void this.readHistory(sessionId, true);
+  }
+
+  private own(sessionId: string, handle: StreamHandle, needsReload: () => boolean): void {
+    this.streams.set(sessionId, handle);
+    // A stream can fail without a "done" event (an HTTP refusal, a dropped read),
+    // so ownership ends when its promise settles. A newer stream is left alone.
+    const release = () => {
+      if (this.streams.get(sessionId) !== handle) return;
+      this.streams.delete(sessionId);
+      this.waitingElsewhere.delete(sessionId);
+      if (this.disposed) return;
+      this.emit();
+      // Events were missed while away: the stored transcript has what happened.
+      if (needsReload()) void this.load(sessionId);
+    };
+    handle.done.then(release, release);
+  }
+
   dispatch(sessionId: string, action: ChatAction): void {
     if (this.disposed) return;
     this.chats.set(sessionId, chatReducer(this.get(sessionId), action));
@@ -69,11 +229,31 @@ export class ChatStore {
   /** Read the stored transcript, unless a live run already owns this chat's state. */
   async load(sessionId: string): Promise<void> {
     if (this.streams.has(sessionId)) return;
+    await this.readHistory(sessionId, false);
+  }
+
+  /**
+   * Read the stored transcript. `underLive` keeps what a watched run has shown
+   * since: the history goes in front of it instead of replacing it.
+   */
+  private async readHistory(sessionId: string, underLive: boolean): Promise<void> {
     try {
       const messages = await this.gateway.getMessages(sessionId);
+      if (this.disposed) return;
+      this.loadErrors.delete(sessionId);
+      if (underLive) {
+        if (this.loaded.has(sessionId)) return;
+        this.loaded.add(sessionId);
+        const history = historyToItems(messages);
+        const state = this.get(sessionId);
+        // The stored transcript already holds the message that started this run.
+        this.chats.set(sessionId, { ...state, items: [...history, ...state.items] });
+        this.emit();
+        return;
+      }
       // A message sent while the history was loading wins over the older history.
       if (this.streams.has(sessionId) || this.get(sessionId).busy) return;
-      this.loadErrors.delete(sessionId);
+      this.loaded.add(sessionId);
       this.dispatch(sessionId, { type: 'local.history', items: historyToItems(messages) });
     } catch (e) {
       this.loadErrors.set(sessionId, (e as Error).message);
@@ -81,37 +261,65 @@ export class ChatStore {
     }
   }
 
+  /** Pull-to-refresh for one chat: the stored transcript, and any run the server has for it. */
+  async refresh(sessionId: string): Promise<void> {
+    if (this.streams.has(sessionId)) return this.streams.get(sessionId)?.wake?.();
+    await this.readHistory(sessionId, false);
+    await this.resync();
+  }
+
   send(sessionId: string, text: string): boolean {
     const trimmed = text.trim();
-    if (trimmed === '' || this.get(sessionId).busy || this.disposed) return false;
-    this.dispatch(sessionId, { type: 'local.send', text: trimmed });
+    const files = this.files(sessionId);
+    if ((trimmed === '' && files.length === 0) || this.get(sessionId).busy || this.disposed) return false;
+    this.drafts.delete(sessionId);
+    this.draftStore?.save(Object.fromEntries(this.drafts));
+    this.pendingFiles.delete(sessionId);
+    this.loaded.add(sessionId);
+    this.dispatch(sessionId, { type: 'local.send', text: trimmed, attachments: files.map((f) => f.name) });
     let reload = false;
-    const handle = this.gateway.sendMessage(sessionId, trimmed, (event) => {
-      if (event.type === 'history.reload') reload = true;
-      this.dispatch(sessionId, event);
-    });
-    this.streams.set(sessionId, handle);
-    // A stream can fail without a "done" event (an HTTP refusal, a dropped read),
-    // so ownership ends when its promise settles. A newer stream is left alone.
-    const release = () => {
-      if (this.streams.get(sessionId) !== handle) return;
-      this.streams.delete(sessionId);
-      if (this.disposed) return;
-      this.emit();
-      // Events were missed while away: the stored transcript has what happened.
-      if (reload) void this.load(sessionId);
-    };
-    handle.done.then(release, release);
+    const handle = this.gateway.sendMessage(
+      sessionId,
+      trimmed,
+      (event) => {
+        if (event.type === 'history.reload') reload = true;
+        this.dispatch(sessionId, event);
+      },
+      files,
+    );
+    this.own(sessionId, handle, () => reload);
     return true;
   }
 
   async stop(sessionId: string): Promise<void> {
-    const runId = this.get(sessionId).runId;
-    if (!runId) return this.streams.get(sessionId)?.abort();
+    const state = this.get(sessionId);
+    const runId = state.runId;
+    // With the connection down there is nobody to ask: stop watching, so the composer unlocks now.
+    // The run may go on; the stored transcript shows how it ended.
+    if (!runId || state.reconnecting) return this.release(sessionId);
     try {
       await this.gateway.stopRun(runId);
     } catch {
-      this.streams.get(sessionId)?.abort();
+      this.release(sessionId);
+    }
+  }
+
+  /** Stop watching a run without waiting on the server. Always unlocks the composer. */
+  release(sessionId: string): void {
+    this.streams.get(sessionId)?.abort();
+    if (this.get(sessionId).busy) this.dispatch(sessionId, { type: 'done' });
+  }
+
+  async answer(sessionId: string, itemId: string, answer: PromptAnswer): Promise<void> {
+    const item = this.get(sessionId).items.find((i) => i.id === itemId);
+    if (!item || item.kind !== 'prompt' || item.status !== 'pending') return;
+    if (!this.gateway.answerPrompt) return;
+    this.dispatch(sessionId, { type: 'local.promptSending', itemId });
+    try {
+      await this.gateway.answerPrompt(item.prompt, answer);
+      this.dispatch(sessionId, { type: 'local.promptResolved', itemId, outcome: answer.kind === 'skip' ? 'skipped' : 'answered' });
+    } catch (e) {
+      this.dispatch(sessionId, { type: 'local.promptFailed', itemId, message: (e as Error).message });
     }
   }
 
