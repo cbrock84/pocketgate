@@ -179,7 +179,7 @@ An approval's command can carry bidi overrides (U+202E shows `rm -rf /` reversed
 
 ## D42. Next TestFlight build (build 20) carrying the D41 fix
 
-PR 6 (with PR 10 inside it) merged to `main` as 4454191, so `main` now has the hidden-character guard (D41) that build 19 lacks. App Store submission should use a build that has it. Options: A build from `main` once the in-flight merges of PRs 9 and 3 land, then upload to TestFlight (recommended: one build carries everything merged, and TestFlight is a test channel, not a release); B build now from 4454191 (leaves PRs 9 and 3 for a later build); C hold until Chris has tried build 19 on his iPhone. A TestFlight upload needs Chris's written approval under the handoff rules. Status: pending.
+PR 6 (with PR 10 inside it) merged to `main` as 4454191, so `main` now has the hidden-character guard (D41) that build 19 lacks. App Store submission should use a build that has it. Options: A build from `main` once the in-flight merges of PRs 9 and 3 land, then upload to TestFlight (recommended: one build carries everything merged, and TestFlight is a test channel, not a release); B build now from 4454191 (leaves PRs 9 and 3 for a later build); C hold until Chris has tried build 19 on his iPhone. A TestFlight upload needs Chris's written approval under the handoff rules. Status: decided A by Chris 2026-12-02 (decision card). Built from main 30cf208 after PRs 9, 11 (Server tab) and 12 (contrast fixes) merged.
 
 ## D43. Server tab reads four GET-only dashboard endpoints; uptime is watched from off the box
 
