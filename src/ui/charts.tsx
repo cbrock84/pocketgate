@@ -36,7 +36,7 @@ export function Gauge({ percent, label, detail, size = 96 }: { percent: number |
             transform={`rotate(-90 ${size / 2} ${size / 2})`}
           />
         </Svg>
-        <Text style={{ ...mono, fontSize: 20, color: t.text }} maxFontSizeMultiplier={1.3}>
+        <Text style={{ ...mono, fontSize: size < 80 ? 16 : 20, color: t.text }} maxFontSizeMultiplier={1.3}>
           {percent === null ? '–' : `${Math.round(p)}%`}
         </Text>
       </View>
@@ -93,7 +93,7 @@ export function StackedBars({
   const bar = Math.max(2, slot * 0.68);
   return (
     <View style={{ gap: 10 }}>
-      <Svg width={width} height={height}>
+      <Svg width={width} height={height} accessible accessibilityRole="image" accessibilityLabel={`Bar chart, ${rows.length} ${rows.length === 1 ? 'day' : 'days'}. The totals are listed above.`}>
         {rows.map((r, i) => {
           let top = height;
           return series.map((s) => {

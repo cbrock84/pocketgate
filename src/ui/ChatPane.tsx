@@ -4,12 +4,15 @@ import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   AccessibilityInfo,
+  ActivityIndicator,
   FlatList,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
   RefreshControl,
   Share,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -80,13 +83,28 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
   const files = chats.files(id);
 
   // Switching chats in two-pane mode reuses this component.
+  const cancelDictation = dictation.cancel;
   useEffect(() => {
     setDraftState(chats.draft(id));
     setDismissed(new Set());
     setFileError(null);
     followingRef.current = true;
     setFollowing(true);
-  }, [chats, id]);
+    // Dictation started in one chat must not keep writing into the next one's message box.
+    return cancelDictation;
+  }, [chats, id, cancelDictation]);
+
+  // With the keyboard up there is no home indicator under the composer, so its safe-area padding would be a gap.
+  const [keyboardUp, setKeyboardUp] = useState(false);
+  useEffect(() => {
+    const ios = Platform.OS === 'ios';
+    const show = Keyboard.addListener(ios ? 'keyboardWillShow' : 'keyboardDidShow', () => setKeyboardUp(true));
+    const hide = Keyboard.addListener(ios ? 'keyboardWillHide' : 'keyboardDidHide', () => setKeyboardUp(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   const setDraft = (text: string) => {
     setDraftState(text);
@@ -216,7 +234,8 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
   const side = readableInset(paneWidth, 16);
   const composerSide = readableInset(paneWidth, 12);
   const canSend = draft.trim() !== '' || files.length > 0;
-  const empty = chats.isLoaded(id) && rows.length === 0 && !loadError && !state.busy;
+  const loaded = chats.isLoaded(id);
+  const empty = loaded && rows.length === 0 && !loadError && !state.busy;
 
   return (
     <KeyboardAvoidingView
@@ -249,8 +268,15 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
           </Pressable>
         </View>
       ) : null}
+      {/* The list's own box, so "Latest" sits just above the composer whatever its height and with the keyboard up. */}
+      <View style={styles.body}>
       {empty ? (
-        <View style={[styles.empty, { paddingHorizontal: side }]}>
+        // Scrolls, so large text or the keyboard on a small phone never clips the starters.
+        <ScrollView
+          contentContainerStyle={[styles.empty, { paddingHorizontal: side }]}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="interactive"
+        >
           <Text accessibilityRole="header" style={styles.emptyTitle}>
             What should your agent do?
           </Text>
@@ -272,7 +298,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
               </Pressable>
             ))}
           </View>
-        </View>
+        </ScrollView>
       ) : (
         <FlatList
           ref={list}
@@ -313,6 +339,10 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
             if (followingRef.current) list.current?.scrollToEnd({ animated: false });
           }}
           ListHeaderComponent={loadError ? <Text style={[styles.banner, { color: t.error }]}>{loadError}</Text> : undefined}
+          // A chat that is still being read from the server says so instead of showing a blank screen.
+          ListEmptyComponent={
+            !loaded && !loadError ? <ActivityIndicator accessibilityLabel="Loading chat" style={styles.loading} color={t.accent} /> : undefined
+          }
           renderItem={({ item }) => (
             <ChatItemView
               row={item}
@@ -334,7 +364,8 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
           <Text style={styles.jumpText}>↓ Latest</Text>
         </Pressable>
       ) : null}
-      <View style={[styles.composerWrap, { paddingBottom: Math.max(insets.bottom, 10), paddingHorizontal: composerSide }]}>
+      </View>
+      <View style={[styles.composerWrap, { paddingBottom: keyboardUp ? 10 : Math.max(insets.bottom, 10), paddingHorizontal: composerSide }]}>
         {fileError || dictation.error ? (
           <Text accessibilityLiveRegion="polite" style={styles.composerError}>
             {fileError ?? dictation.error}
@@ -449,7 +480,9 @@ const useStyles = themed((t) =>
     },
     reconnectingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.amberOutline },
     reconnectingText: { flex: 1, fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: t.text },
-    empty: { flex: 1, justifyContent: 'center', gap: 10, paddingBottom: 40 },
+    body: { flex: 1 },
+    loading: { marginTop: 32 },
+    empty: { flexGrow: 1, justifyContent: 'center', gap: 10, paddingVertical: 24 },
     emptyTitle: { fontFamily: font.heavy, fontSize: 24, lineHeight: 30, color: t.text, letterSpacing: -0.4 },
     emptyBody: { fontSize: 15, lineHeight: 22, color: t.muted },
     starters: { gap: 8, marginTop: 12 },
@@ -466,7 +499,7 @@ const useStyles = themed((t) =>
     jump: {
       position: 'absolute',
       alignSelf: 'center',
-      bottom: 96,
+      bottom: 12,
       minHeight: 36,
       paddingHorizontal: 14,
       borderRadius: 18,

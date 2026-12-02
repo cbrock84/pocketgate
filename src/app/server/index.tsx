@@ -11,8 +11,9 @@ import {
   pushSample,
   type ServerSource,
 } from '../../core/serverStats';
+import { gaugeSize } from '../../core/uiRules';
 import { Gauge, Sparkline } from '../../ui/charts';
-import { Card, DemoNote, NeedsYou, Notice, ServerPage, Stat, useCardWidth, usePoll, useServerSource, useServerStyles } from '../../ui/serverKit';
+import { Card, DemoNote, Loading, NeedsYou, Notice, ServerPage, Stat, useCardWidth, usePoll, useServerSource, useServerStyles } from '../../ui/serverKit';
 import { useTheme } from '../../ui/theme';
 
 /** Server overview (D43): health, live CPU while open, today's usage. */
@@ -52,11 +53,14 @@ function Overview({ s, demo }: { s: ServerSource; demo: boolean }) {
   const attention = attentionOf(st, gw, jobList);
   const today = usage.status === 'ok' && usage.value ? usage.value.days[usage.value.days.length - 1] : undefined;
   const failed = [stats, status].every((x) => x.status === 'error');
+  const starting = [stats, status].every((x) => x.status === 'loading');
+  const gauge = gaugeSize(width, 3);
 
   return (
     <ServerPage onRefresh={() => Promise.all([reloadStats(), reloadStatus(), reloadJobs(), reloadUsage()]).then(() => undefined)}>
       {demo ? <DemoNote /> : null}
       {attention ? <NeedsYou text={attention} /> : null}
+      {starting ? <Loading label="Loading server status" /> : null}
       {failed && stats.status === 'error' ? <Notice title="Can’t reach the server" body={stats.message} /> : null}
 
       {gw || st ? (
@@ -78,10 +82,10 @@ function Overview({ s, demo }: { s: ServerSource; demo: boolean }) {
 
       {st ? (
         <Card title="Now">
-          <View style={{ flexDirection: 'row' }}>
-            <Gauge label="CPU" percent={st.cpuPercent} detail={st.cpuCount ? `${st.cpuCount} cores` : undefined} />
-            <Gauge label="Memory" percent={st.memory?.percent ?? null} detail={st.memory ? `${formatBytes(st.memory.used)} / ${formatBytes(st.memory.total)}` : undefined} />
-            <Gauge label="Disk" percent={st.disk?.percent ?? null} detail={st.disk ? `${formatBytes(st.disk.used)} / ${formatBytes(st.disk.total)}` : undefined} />
+          <View style={{ flexDirection: 'row', gap: 8 }}>
+            <Gauge size={gauge} label="CPU" percent={st.cpuPercent} detail={st.cpuCount ? `${st.cpuCount} cores` : undefined} />
+            <Gauge size={gauge} label="Memory" percent={st.memory?.percent ?? null} detail={st.memory ? `${formatBytes(st.memory.used)} / ${formatBytes(st.memory.total)}` : undefined} />
+            <Gauge size={gauge} label="Disk" percent={st.disk?.percent ?? null} detail={st.disk ? `${formatBytes(st.disk.used)} / ${formatBytes(st.disk.total)}` : undefined} />
           </View>
           {cpu.length > 1 ? (
             <View style={{ gap: 6 }} accessible accessibilityLabel={`CPU over the last ${cpu.length * 5} seconds`}>

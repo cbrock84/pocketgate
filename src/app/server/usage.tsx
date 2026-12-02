@@ -2,8 +2,9 @@ import { useState } from 'react';
 import { Text } from 'react-native';
 
 import { formatCost, formatTokens } from '../../core/serverStats';
+import { shareOf } from '../../core/uiRules';
 import { ShareRow, StackedBars, type BarSeries } from '../../ui/charts';
-import { Card, DemoNote, Notice, Segmented, ServerPage, Stat, useCardWidth, usePoll, useServerSource, useServerStyles } from '../../ui/serverKit';
+import { Card, DemoNote, Loading, Notice, Segmented, ServerPage, Stat, useCardWidth, usePoll, useServerSource, useServerStyles } from '../../ui/serverKit';
 
 const SERIES: BarSeries[] = [
   { key: 'input', label: 'Input', opacity: 1 },
@@ -27,13 +28,14 @@ export default function ServerUsage() {
   if (!server) return <ServerPage><Notice title="Not available in Basic mode" body="Usage comes from the Hermes dashboard." /></ServerPage>;
 
   const u = usage.status === 'ok' ? usage.value : null;
-  const topModel = u?.models[0]?.tokens ?? 1;
-  const topTool = u?.tools[0]?.count ?? 1;
+  const topModel = Math.max(0, ...(u?.models ?? []).map((m) => m.tokens));
+  const topTool = Math.max(0, ...(u?.tools ?? []).map((x) => x.count));
 
   return (
     <ServerPage onRefresh={reload}>
       {demo ? <DemoNote /> : null}
       <Segmented options={WINDOWS} value={days} onChange={setDays} />
+      {usage.status === 'loading' ? <Loading label="Loading usage" /> : null}
       {usage.status === 'error' ? <Notice title="Couldn’t load usage" body={usage.message} /> : null}
       {usage.status === 'ok' && !u ? <Notice title="Not available" body="This Hermes version does not report usage." /> : null}
       {u ? (
@@ -54,14 +56,14 @@ export default function ServerUsage() {
           {u.models.length > 0 ? (
             <Card title="By model">
               {u.models.slice(0, 6).map((m) => (
-                <ShareRow key={m.model} label={m.model} value={`${formatTokens(m.tokens)} · ${formatCost(m.cost)}`} share={m.tokens / topModel} />
+                <ShareRow key={m.model} label={m.model} value={`${formatTokens(m.tokens)} · ${formatCost(m.cost)}`} share={shareOf(m.tokens, topModel)} />
               ))}
             </Card>
           ) : null}
           {u.tools.length > 0 ? (
             <Card title="Top tools">
               {u.tools.slice(0, 8).map((x) => (
-                <ShareRow key={x.tool} label={x.tool} value={String(x.count)} share={x.count / topTool} />
+                <ShareRow key={x.tool} label={x.tool} value={String(x.count)} share={shareOf(x.count, topTool)} />
               ))}
             </Card>
           ) : null}

@@ -1,5 +1,5 @@
 import { ExpoSpeechRecognitionModule, useSpeechRecognitionEvent } from 'expo-speech-recognition';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Platform } from 'react-native';
 
 /**
@@ -32,6 +32,8 @@ interface Dictation {
   /** Start listening; `onText` receives the whole transcript so far, each time it changes. */
   start(onText: (text: string) => void): Promise<void>;
   stop(): void;
+  /** Stop at once and drop anything not yet delivered: the chat it was writing into is gone. */
+  cancel(): void;
 }
 
 export function useDictation(): Dictation {
@@ -39,8 +41,15 @@ export function useDictation(): Dictation {
   const [error, setError] = useState<string | null>(null);
   const sink = useRef<((text: string) => void) | null>(null);
 
-  useSpeechRecognitionEvent('start', () => setListening(true));
+  // Mirrors `listening` for the unmount cleanup, which cannot read state.
+  const live = useRef(false);
+
+  useSpeechRecognitionEvent('start', () => {
+    live.current = true;
+    setListening(true);
+  });
   useSpeechRecognitionEvent('end', () => {
+    live.current = false;
     setListening(false);
     sink.current = null;
   });
@@ -49,6 +58,7 @@ export function useDictation(): Dictation {
     if (text !== undefined) sink.current?.(text);
   });
   useSpeechRecognitionEvent('error', (event) => {
+    live.current = false;
     setListening(false);
     if (!QUIET_ERRORS.has(event.error)) setError(messageFor(event.error));
   });
@@ -62,6 +72,8 @@ export function useDictation(): Dictation {
         return;
       }
       sink.current = onText;
+      // Set before the native 'start' event, so leaving the chat in that gap still closes the microphone.
+      live.current = true;
       ExpoSpeechRecognitionModule.start({
         interimResults: true,
         continuous: true,
@@ -70,6 +82,7 @@ export function useDictation(): Dictation {
         requiresOnDeviceRecognition: true,
       });
     } catch {
+      live.current = false;
       setError(messageFor('unknown'));
     }
   }, []);
@@ -82,5 +95,21 @@ export function useDictation(): Dictation {
     }
   }, []);
 
-  return { listening, error, start, stop };
+  const cancel = useCallback(() => {
+    // Nothing more reaches the old chat's message box, even if the recognizer has a last result queued.
+    sink.current = null;
+    if (!live.current) return;
+    live.current = false;
+    setListening(false);
+    try {
+      ExpoSpeechRecognitionModule.abort();
+    } catch {
+      // The recognizer was already gone.
+    }
+  }, []);
+
+  // The microphone is only for the message box on screen: leaving the chat closes it.
+  useEffect(() => cancel, [cancel]);
+
+  return { listening, error, start, stop, cancel };
 }

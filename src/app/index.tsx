@@ -1,5 +1,6 @@
 import { Redirect, router } from 'expo-router';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { hostOf } from '../core/gatewayBook';
@@ -12,6 +13,14 @@ export default function Welcome() {
   const styles = useStyles();
   const t = useTheme();
   const { state, book, switchTo, enterDemo } = useGatewayContext();
+  const [error, setError] = useState<string | null>(null);
+
+  // Once the gateway is ready this screen redirects to Chats (below), so a success needs no navigation here.
+  // A failure is the keychain refusing the write: say so instead of a button that does nothing.
+  const open = (work: Promise<void>) => {
+    setError(null);
+    work.catch(() => setError('Couldn’t open it. Unlock this device and try again.'));
+  };
 
   if (state.status === 'loading') {
     return (
@@ -23,7 +32,9 @@ export default function Welcome() {
   if (state.status === 'ready') return <Redirect href="/sessions" />;
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={styles.safe}>
+      {/* Scrolls, so several saved gateways or large text never push the buttons off a small screen. */}
+      <ScrollView contentContainerStyle={styles.screen} alwaysBounceVertical={false}>
       <View style={styles.body}>
         <GateGlyph size={56} />
         <Text accessibilityRole="header" style={styles.title}>
@@ -41,8 +52,8 @@ export default function Welcome() {
             key={g.id}
             accessibilityRole="button"
             accessibilityLabel={`Open ${g.name}`}
-            onPress={() => void switchTo(g.id).then(() => router.replace('/sessions'))}
-            style={styles.saved}
+            onPress={() => open(switchTo(g.id))}
+            style={({ pressed }) => [styles.saved, pressed && { opacity: 0.8 }]}
           >
             <Text style={styles.savedName} numberOfLines={1}>
               {g.name}
@@ -60,10 +71,16 @@ export default function Welcome() {
         <Button
           label="Try the demo"
           variant="secondary"
-          onPress={() => enterDemo().then(() => router.replace('/sessions'))}
+          onPress={() => open(enterDemo())}
         />
+        {error ? (
+          <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.error}>
+            {error}
+          </Text>
+        ) : null}
         <Text style={styles.small}>Not affiliated with or endorsed by Nous Research. Hermes Agent is their project.</Text>
       </View>
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -71,8 +88,10 @@ export default function Welcome() {
 const useStyles = themed((t) =>
   StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: t.bg },
-  screen: { flex: 1, padding: 24, justifyContent: 'space-between', backgroundColor: t.bg },
+  safe: { flex: 1, backgroundColor: t.bg },
+  screen: { flexGrow: 1, padding: 24, gap: 32, justifyContent: 'space-between' },
   body: { marginTop: 56, gap: 10 },
+  error: { fontSize: 14, lineHeight: 20, color: t.error, textAlign: 'center' },
   title: { ...largeTitle, color: t.text, marginTop: 18 },
   subtitle: { fontFamily: font.semibold, fontSize: 16, color: t.muted },
   p: { fontSize: 17, lineHeight: 26, color: t.text, marginTop: 14 },
