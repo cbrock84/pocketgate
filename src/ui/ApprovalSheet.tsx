@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { rubberBand, sheetShouldDismiss } from '../core/gesture';
 import { CARD_SHEET_WIDTH } from '../core/layout';
+import { revealHidden } from '../core/hiddenText';
 import { useKeyCommands } from '../platform/keyCommands';
 import { haptic } from './haptics';
 import { useLayout } from './useLayout';
@@ -143,6 +144,7 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
 
   if (!shown) return null;
   const canAllow = shown.choices.includes('once');
+  const revealed = shown.command ? revealHidden(shown.command) : null;
   const translateY = rise.interpolate({ inputRange: [0, 1], outputRange: card ? [24, 0] : [reduceMotion ? 0 : sheetHeight, 0] });
   const scale = rise.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1] });
   const motion = card
@@ -190,13 +192,18 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
         </View>
         <ScrollView bounces={false} contentContainerStyle={styles.content}>
 
-          {shown.command ? (
+          {revealed ? (
             <View style={styles.command}>
               <Text selectable style={[styles.commandText, mono]}>
                 <Text style={{ color: t.codePrompt }}>$ </Text>
-                {shown.command}
+                {revealed.text}
               </Text>
             </View>
+          ) : null}
+          {revealed && revealed.hidden > 0 ? (
+            <Text accessibilityRole="alert" style={styles.hiddenWarning}>
+              {revealed.hidden === 1 ? 'This command contains a hidden character' : `This command contains ${revealed.hidden} hidden characters`}, shown as ⟨U+…⟩. They can make a command look different from what runs. Deny unless you expected them.
+            </Text>
           ) : null}
 
           <View style={styles.facts}>
@@ -206,7 +213,7 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
           </View>
 
           <View style={styles.actions}>
-            {canAllow ? <HoldButton label="Hold to allow once" disabled={sending} onConfirm={() => onChoose('once')} /> : null}
+            {canAllow ? <HoldButton label="Hold to allow once" disabled={sending} strict={!!revealed && revealed.hidden > 0} onConfirm={() => onChoose('once')} /> : null}
             <Button label="Deny" variant="secondary" disabled={sending} onPress={() => onChoose('deny')} />
             {sending ? (
               <Text accessibilityLiveRegion="polite" style={styles.sending}>
@@ -261,6 +268,7 @@ const useStyles = themed((t) =>
   head: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   title: { fontFamily: font.heavy, fontSize: 22, lineHeight: 27, color: t.text, letterSpacing: -0.4 },
   command: { backgroundColor: t.codeBg, borderRadius: radius.input, borderWidth: 1, borderColor: t.codeBorder, padding: 14 },
+  hiddenWarning: { color: t.error, fontWeight: '600', fontSize: 14, lineHeight: 20, marginTop: -4 },
   commandText: { fontSize: 15, lineHeight: 22, color: t.codeText },
   facts: { backgroundColor: t.raised, borderRadius: 16, paddingHorizontal: 14 },
   fact: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 2, paddingVertical: 12 },

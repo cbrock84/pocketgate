@@ -156,3 +156,7 @@ App Store Connect's iPhone slot now takes 1206 × 2622 (6.3"), so the phone capt
 ## D40. Merge chrisbrockllc-com PR 29 (Pocketgate pages in the studio look) — pending
 
 The PR regenerates /pocketgate from the studio template, restyles roadmap and changelog, and moves Pocketgate from Products to Apps & games. Options: A merge now (recommended: the pages are the only ones on the site still in the old theme, and the content is unchanged); B merge after App Store submission; C keep the custom page. Merging deploys to production, so it needs Chris's approval.
+
+## D41. Hidden characters in an approval command are shown and slow the Allow path (games-v1 G174 A)
+
+An approval's command can carry bidi overrides (U+202E shows `rm -rf /` reversed), zero-width or control characters, so what the sheet shows could differ from what runs. `revealHidden` (src/core/hiddenText.ts) replaces each with a visible ⟨U+XXXX⟩ marker; when any are found the sheet shows a red warning and the Allow button loses its one-activation screen-reader shortcut (hold, or activate twice, for everyone). CI workflows get `permissions: contents: read`. Chosen by Chris 2026-12-02 on the games-v1 G174 card (option A). Rejected: stripping the characters silently (hides where the trick is); blocking Allow outright (some legitimate commands contain tabs-like controls, and Deny stays one tap). Test seen failing with the replacement disabled. Not addressed here: token mode puts the session token in the WebSocket URL (dashboardClient.ts:304), logged as a low.
