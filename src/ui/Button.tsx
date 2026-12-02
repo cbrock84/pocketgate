@@ -22,7 +22,7 @@ interface Props {
 
 const lookFor = (t: Theme): Record<Variant, { bg: string; fg: string; border: string }> => ({
   primary: { bg: t.primary, fg: t.primaryText, border: t.primary },
-  secondary: { bg: 'transparent', fg: t.text, border: t.border },
+  secondary: { bg: 'transparent', fg: t.text, border: t.controlBorder },
   amber: { bg: t.amber, fg: t.amberInk, border: t.amber },
   quiet: { bg: t.raised, fg: t.text, border: t.raised },
 });

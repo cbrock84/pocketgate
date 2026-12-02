@@ -237,7 +237,7 @@ const useStyles = themed((t) =>
     input: {
       minHeight: 48,
       borderWidth: 1,
-      borderColor: t.border,
+      borderColor: t.controlBorder,
       backgroundColor: t.fieldBg,
       borderRadius: radius.input,
       paddingHorizontal: 14,
