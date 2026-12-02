@@ -55,13 +55,18 @@ const sink: AlertSink = {
   },
 };
 
-function openChat(response: Notifications.NotificationResponse | null) {
+function openChat(response: Notifications.NotificationResponse | null, currentPath: () => string) {
   const sessionId = response?.notification.request.content.data?.sessionId;
-  if (typeof sessionId === 'string' && sessionId !== '') router.push(`/chat/${encodeURIComponent(sessionId)}`);
+  if (typeof sessionId !== 'string' || sessionId === '') return;
+  const path = `/chat/${encodeURIComponent(sessionId)}`;
+  // Already looking at that chat: a second copy on the stack would only add a Back that goes nowhere new.
+  const here = currentPath();
+  if (here === path || here === `/chat/${sessionId}`) return;
+  router.push(path);
 }
 
 /** Wire local approval alerts to a gateway's chats (D12). Returns a teardown. */
-export function startApprovalAlerts(chats: ChatStore): () => void {
+export function startApprovalAlerts(chats: ChatStore, currentPath: () => string = () => ''): () => void {
   const alerts = new ApprovalAlerts(chats, sink);
   alerts.start();
   alerts.setForeground(AppState.currentState === 'active');
@@ -71,13 +76,13 @@ export function startApprovalAlerts(chats: ChatStore): () => void {
     // Back in front, the chat itself shows what is waiting.
     if (next === 'active') void Notifications.dismissAllNotificationsAsync().catch(() => undefined);
   });
-  const tapped = Notifications.addNotificationResponseReceivedListener(openChat);
+  const tapped = Notifications.addNotificationResponseReceivedListener((response) => openChat(response, currentPath));
   // A tap that launched the app arrived before this listener existed. Take it once.
   try {
     const first = Notifications.getLastNotificationResponse();
     if (first) {
       Notifications.clearLastNotificationResponse();
-      openChat(first);
+      openChat(first, currentPath);
     }
   } catch {
     // Not available on this platform; the chat list still shows what is waiting.

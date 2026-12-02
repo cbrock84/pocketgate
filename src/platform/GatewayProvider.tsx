@@ -1,5 +1,6 @@
 import * as Crypto from 'expo-crypto';
 import { fetch as expoFetch } from 'expo/fetch';
+import { usePathname } from 'expo-router';
 import { AppState } from 'react-native';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
@@ -105,6 +106,9 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<GatewayState>({ status: 'loading' });
   const [book, setBook] = useState<GatewayBook>(emptyBook);
   const bookRef = useRef<GatewayBook>(emptyBook);
+  // Read by the alert tap handler, which must not re-open the chat already on screen.
+  const pathRef = useRef('');
+  pathRef.current = usePathname();
 
   // A signed-in gateway rotated its tokens (D13): save them, and keep the open client and its streams.
   const onRenew = useCallback<OnRenew>((id, tokens) => {
@@ -150,7 +154,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   // Permission is asked the first time an approval is on screen, with its reason in view.
   useEffect(() => {
     if (!chats) return;
-    const stopAlerts = startApprovalAlerts(chats);
+    const stopAlerts = startApprovalAlerts(chats, () => pathRef.current);
     const unsubscribe = chats.subscribe(() => {
       if (AppState.currentState === 'active' && (chats.pendingApprovals().length > 0 || chats.pendingPrompts().length > 0)) void askForAlertsOnce();
     });
