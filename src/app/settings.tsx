@@ -2,12 +2,13 @@ import { MenuView } from '@react-native-menu/menu';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { APPEARANCE_CHOICES } from '../core/appearance';
 import type { CheckStep } from '../core/gateway';
 import { hostOf, type SavedGateway } from '../core/gatewayBook';
 import { READABLE_WIDTH } from '../core/layout';
+import { ALLOW_LOCK_HINT, setAllowLock, useAllowLock } from '../platform/allowLock';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
@@ -27,6 +28,18 @@ export default function Settings() {
   const t = useTheme();
   const { state, book, switchTo, forget, signOut, rename } = useGatewayContext();
   const appearance = useAppearance();
+  const allowLock = useAllowLock();
+  const [lockBusy, setLockBusy] = useState(false);
+  // D53: either direction asks the device to confirm who is changing it.
+  const toggleAllowLock = (on: boolean) => {
+    setLockBusy(true);
+    void setAllowLock(on)
+      .then((r) => {
+        if (r.ok) haptic.success();
+        else if (r.message) Alert.alert('Not changed', r.message);
+      })
+      .finally(() => setLockBusy(false));
+  };
   const profile = state.status === 'ready' ? state.profile : null;
   const activeId = profile?.mode === 'hermes' ? profile.gateway.id : null;
   const gateway = state.status === 'ready' ? state.gateway : null;
@@ -161,6 +174,30 @@ export default function Settings() {
           );
         })}
       </View>
+
+      {Platform.OS === 'web' ? null : (
+        <>
+          <Text accessibilityRole="header" style={styles.label}>
+            Approvals
+          </Text>
+          <View style={styles.card}>
+            <View style={styles.row}>
+              <View style={styles.rowText}>
+                <Text style={styles.value}>Confirm it’s you before allowing</Text>
+                <Text style={styles.small}>{ALLOW_LOCK_HINT}</Text>
+              </View>
+              <Switch
+                accessibilityLabel="Confirm it’s you before allowing"
+                accessibilityHint={ALLOW_LOCK_HINT}
+                value={allowLock}
+                disabled={lockBusy}
+                onValueChange={toggleAllowLock}
+                trackColor={{ true: t.accent, false: t.border }}
+              />
+            </View>
+          </View>
+        </>
+      )}
 
       {gateway?.diagnose ? (
         <>

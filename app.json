@@ -77,7 +77,13 @@
       [
         "expo-secure-store",
         {
-          "faceIDPermission": false
+          "faceIDPermission": "Pocketgate uses Face ID to confirm it is you before a command is allowed, if you turn that setting on."
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Pocketgate uses Face ID to confirm it is you before a command is allowed, if you turn that setting on."
         }
       ],
       "expo-font",

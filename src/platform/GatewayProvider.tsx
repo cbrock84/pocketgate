@@ -26,6 +26,7 @@ import {
 import { HermesClient, type FetchLike } from '../core/hermesClient';
 import { refuseRedirects } from '../core/noRedirects';
 import type { OpenSocket } from '../core/rpcSocket';
+import { loadAllowLock } from './allowLock';
 import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
 import { clearCookies } from './cookies';
 import { clearDrafts, draftStoreFor } from './draftStore';
@@ -126,7 +127,9 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     clearCookies();
-    loadBook()
+    // The Allow check (D53) is read before any gateway, so no approval can be shown without it.
+    loadAllowLock()
+      .then(loadBook)
       .then((loaded) => {
         bookRef.current = loaded;
         setBook(loaded);
