@@ -26,6 +26,7 @@ import { HermesClient, type FetchLike } from '../core/hermesClient';
 import { refuseRedirects } from '../core/noRedirects';
 import type { OpenSocket } from '../core/rpcSocket';
 import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
+import { clearCookies } from './cookies';
 import { clearDrafts, draftStoreFor } from './draftStore';
 import { loadBook, saveBook } from './profileStore';
 
@@ -120,6 +121,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    clearCookies();
     loadBook()
       .then((loaded) => {
         bookRef.current = loaded;
@@ -161,6 +163,8 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   /** Persist a new book; a different gateway closes the old one's streams (and its key's socket). */
   const commit = useCallback(async (next: GatewayBook) => {
     await saveBook(next);
+    // Whatever a sign-in or the last server left in the cookie jar goes with the change (D45).
+    clearCookies();
     bookRef.current = next;
     setBook(next);
     setState((prev) => {

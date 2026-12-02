@@ -22,6 +22,18 @@ describe('refuseRedirects', () => {
     expect(seen).toEqual(['error', 'manual', 'error']);
   });
 
+  it("sends no cookies unless a sign-in step asked for 'include' (D45)", async () => {
+    const seen: (FetchInitLike['credentials'] | undefined)[] = [];
+    const inner: FetchLike = async (_url, init) => {
+      seen.push(init.credentials);
+      return okResponse();
+    };
+    const f = refuseRedirects(inner);
+    await f('https://h/a', { method: 'GET', headers: {} });
+    await f('https://h/b', { method: 'POST', headers: {}, credentials: 'include' });
+    expect(seen).toEqual(['omit', 'include']);
+  });
+
   it('turns the native redirect refusal into a message that says what to do', async () => {
     const inner: FetchLike = async () => {
       throw new Error("Redirect is not allowed when redirect mode is 'error'");

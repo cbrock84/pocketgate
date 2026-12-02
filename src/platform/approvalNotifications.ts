@@ -72,6 +72,16 @@ export function startApprovalAlerts(chats: ChatStore): () => void {
     if (next === 'active') void Notifications.dismissAllNotificationsAsync().catch(() => undefined);
   });
   const tapped = Notifications.addNotificationResponseReceivedListener(openChat);
+  // A tap that launched the app arrived before this listener existed. Take it once.
+  try {
+    const first = Notifications.getLastNotificationResponse();
+    if (first) {
+      Notifications.clearLastNotificationResponse();
+      openChat(first);
+    }
+  } catch {
+    // Not available on this platform; the chat list still shows what is waiting.
+  }
 
   return () => {
     alerts.stop();

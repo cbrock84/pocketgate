@@ -21,6 +21,11 @@ public final class PocketgateKeysModule: Module {
 
     OnCreate {
       PocketgateKeysModule.current = self
+      // Replies and transcripts are fetched over URLSession, whose shared cache
+      // writes responses to Cache.db in the app container. Keep none of it (D48).
+      URLCache.shared.removeAllCachedResponses()
+      URLCache.shared.diskCapacity = 0
+      URLCache.shared.memoryCapacity = 0
       DispatchQueue.main.async { PocketgateKeysModule.install() }
     }
 
