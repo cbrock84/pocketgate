@@ -1,0 +1,24 @@
+name: Refresh website pages
+# Asks chrisbrockllc.com to rebuild /pocketgate/roadmap and /pocketgate/changelog
+# when either source changes on main. The site also checks every 6 hours on its own,
+# so this only makes updates faster. Needs a SITE_DISPATCH_TOKEN secret (fine-grained
+# token with Contents: read and write on cbrock84/chrisbrockllc-com); skips without it.
+on:
+  push:
+    branches: [main]
+    paths: [CHANGELOG.md, docs/roadmap.json]
+  release:
+    types: [published]
+jobs:
+  dispatch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Notify the site
+        env:
+          TOKEN: ${{ secrets.SITE_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then echo "SITE_DISPATCH_TOKEN not set; the site's 6-hour schedule will pick this up."; exit 0; fi
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+            https://api.github.com/repos/cbrock84/chrisbrockllc-com/dispatches \
+            -d '{"event_type":"pocketgate-release"}'

@@ -1,0 +1,444 @@
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+
+import { signIn, type DashboardTokens } from '../core/dashboardAuth';
+import { detectTransport } from '../core/detect';
+import type { SavedGateway } from '../core/gatewayBook';
+import { hasPairingParams, parsePairing, type Pairing } from '../core/pairing';
+import { normalizeBaseUrl } from '../core/url';
+import { gatewayFor, pkce, streamingFetch, useGatewayContext } from '../platform/GatewayProvider';
+import { Button } from '../ui/Button';
+import { useReduceMotion } from '../ui/motion';
+import { QrScanner } from '../ui/QrScanner';
+import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
+
+type StepIndex = 0 | 1 | 2;
+
+const PAIR_COMMAND =
+  'curl -fsSLO https://raw.githubusercontent.com/cbrock84/pocketgate/main/tools/pocketgate-pair.py\npython3 pocketgate-pair.py --url https://<your dashboard address>';
+
+export default function Connect() {
+  const styles = useStyles();
+  const t = useTheme();
+  const { connect: save } = useGatewayContext();
+  const reduceMotion = useReduceMotion();
+  const params = useLocalSearchParams<Record<string, string>>();
+  const [scanning, setScanning] = useState(false);
+  const [manual, setManual] = useState(false);
+  const [setup, setSetup] = useState(false);
+  const [step, setStep] = useState<StepIndex>(0);
+  const [address, setAddress] = useState('');
+  const [apiKey, setApiKey] = useState('');
+  const [name, setName] = useState('');
+  // D13: a dashboard reachable from the network asks for the username and password of its web page.
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  const [needsKey, setNeedsKey] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+  const linkHandled = useRef(false);
+
+  const animate = () => {
+    if (!reduceMotion) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+  };
+  const go = (next: StepIndex) => {
+    animate();
+    setStep(next);
+  };
+
+  /** Test a gateway, keep the newest tokens a refresh may have rotated, save it, and open it. */
+  async function finish(saved: Omit<SavedGateway, 'id' | 'name'>, label: string) {
+    let latest: DashboardTokens | null = null;
+    const probe = gatewayFor(saved, (tk) => {
+      latest = tk;
+    });
+    const report = await probe.testConnection();
+    probe.dispose?.();
+    if (!report.ok) return setMessage(report.message);
+    const renewed = latest as DashboardTokens | null;
+    if (renewed && saved.login) {
+      saved = { ...saved, secret: renewed.accessToken, login: { ...saved.login, refreshToken: renewed.refreshToken, provider: renewed.provider } };
+    }
+    await save({ ...saved, name: label.trim() });
+    router.replace('/sessions');
+  }
+
+  async function run(work: () => Promise<void>) {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await work();
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** D14: a scanned code or tapped link. Nothing to type. */
+  function applyPairing(p: Pairing) {
+    return run(async () => {
+      if (p.kind === 'tokens') {
+        return finish(
+          {
+            baseUrl: p.baseUrl,
+            secret: p.accessToken,
+            transport: 'dashboard',
+            login: { refreshToken: p.refreshToken, provider: p.provider, username: p.username },
+          },
+          p.name,
+        );
+      }
+      const detected = await detectTransport(streamingFetch, p.baseUrl);
+      if (!detected.ok) return setMessage(detected.message);
+      if (p.kind === 'key') {
+        if (detected.transport === 'dashboard' && detected.signIn) {
+          return setMessage('This dashboard needs a sign-in code. On the server, run pocketgate-pair without --key.');
+        }
+        return finish({ baseUrl: p.baseUrl, secret: p.key, transport: detected.transport }, p.name);
+      }
+      const tokens = await signIn({ baseUrl: p.baseUrl, fetch: streamingFetch, pkce, username: p.username, password: p.password });
+      return finish(
+        {
+          baseUrl: p.baseUrl,
+          secret: tokens.accessToken,
+          transport: 'dashboard',
+          login: { refreshToken: tokens.refreshToken, provider: tokens.provider, username: p.username },
+        },
+        p.name,
+      );
+    });
+  }
+
+  // A pocketgate://connect link opened from the Camera, Notes or Messages lands here with its fields as params.
+  useEffect(() => {
+    if (linkHandled.current || !hasPairingParams(params)) return;
+    linkHandled.current = true;
+    const parsed = parsePairing(params);
+    // Drop the sign-in from the route so it is not kept in navigation state.
+    router.setParams({ url: undefined, a: undefined, r: undefined, k: undefined, p: undefined, u: undefined, pv: undefined, n: undefined, v: undefined });
+    if (!parsed.ok) return setMessage(parsed.message);
+    void applyPairing(parsed.pairing);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
+
+  function onScan(text: string) {
+    setScanning(false);
+    const parsed = parsePairing(text);
+    if (!parsed.ok) return setMessage(parsed.message);
+    void applyPairing(parsed.pairing);
+  }
+
+  function connectTyped() {
+    const check = normalizeBaseUrl(address);
+    if (!check.ok) return setMessage(check.message);
+    if (needsSignIn && (username.trim() === '' || password === '')) return setMessage('Enter the username and password.');
+    return run(async () => {
+      // D11: the server says which kind it is; the person is never asked.
+      const detected = await detectTransport(streamingFetch, check.baseUrl);
+      if (!detected.ok) return setMessage(detected.message);
+      if (detected.transport === 'dashboard' && detected.signIn) {
+        if (!needsSignIn) {
+          animate();
+          setNeedsSignIn(true);
+          return setMessage('This dashboard asks you to sign in. Use the username and password of its web page.');
+        }
+        const tokens = await signIn({ baseUrl: check.baseUrl, fetch: streamingFetch, pkce, username: username.trim(), password });
+        setPassword('');
+        return finish(
+          {
+            baseUrl: check.baseUrl,
+            secret: tokens.accessToken,
+            transport: 'dashboard',
+            login: { refreshToken: tokens.refreshToken, provider: tokens.provider, username: username.trim() },
+          },
+          name,
+        );
+      }
+      // Asked only once the server shows it is not a sign-in dashboard.
+      if (apiKey.trim() === '') {
+        animate();
+        setNeedsKey(true);
+        return setMessage('Enter the session token (or API key) from ~/.hermes/.env.');
+      }
+      return finish({ baseUrl: check.baseUrl, secret: apiKey.trim(), transport: detected.transport }, name);
+    });
+  }
+  return (
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
+        <Text accessibilityRole="header" style={styles.title}>
+          Connect your gateway
+        </Text>
+        <Text style={styles.lede}>Scan the code your server shows. Nothing to type.</Text>
+
+        <Button label="Scan QR code" variant="amber" busy={busy && !manual} onPress={() => setScanning(true)} />
+        {message && !manual ? (
+          <Text accessibilityLiveRegion="polite" style={styles.error}>
+            {message}
+          </Text>
+        ) : null}
+        <Text style={styles.hint}>
+          On the server, run pocketgate-pair (see “Setting up a new server?” below). The iPhone Camera can scan the code
+          too.
+        </Text>
+
+        <Disclosure
+          title="Enter the address instead"
+          open={manual}
+          onToggle={() => {
+            animate();
+            setManual(!manual);
+            setMessage(null);
+          }}
+        >
+          <Text style={styles.label}>Gateway address</Text>
+          <TextInput
+            value={address}
+            onChangeText={(v) => {
+              setAddress(v);
+              setNeedsSignIn(false);
+              setNeedsKey(false);
+            }}
+            placeholder="https://my-box.tailnet.ts.net"
+            placeholderTextColor={t.muted}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            textContentType="URL"
+            style={styles.input}
+          />
+          {needsSignIn ? (
+            <>
+              <Text style={styles.label}>Username</Text>
+              <TextInput
+                value={username}
+                onChangeText={setUsername}
+                autoCapitalize="none"
+                autoCorrect={false}
+                textContentType="username"
+                autoComplete="username"
+                style={styles.input}
+              />
+              <Text style={styles.label}>Password</Text>
+              <TextInput
+                value={password}
+                onChangeText={setPassword}
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                textContentType="password"
+                autoComplete="current-password"
+                style={styles.input}
+              />
+              <Text style={styles.hint}>
+                Your password manager can fill these in. The password goes only to this dashboard and is not saved;
+                Pocketgate keeps the sign-in in this device’s secure keychain.
+              </Text>
+            </>
+          ) : null}
+          {needsKey ? (
+            <>
+              <Text style={styles.label}>Session token or API key</Text>
+              <TextInput
+                value={apiKey}
+                onChangeText={setApiKey}
+                placeholder="From ~/.hermes/.env"
+                placeholderTextColor={t.muted}
+                autoCapitalize="none"
+                autoCorrect={false}
+                secureTextEntry
+                textContentType="password"
+                style={styles.input}
+              />
+              <Text style={styles.hint}>Stored only in this device’s secure keychain.</Text>
+            </>
+          ) : null}
+          <Text style={styles.label}>Name (optional)</Text>
+          <TextInput
+            value={name}
+            onChangeText={setName}
+            placeholder="Home, VPS…"
+            placeholderTextColor={t.muted}
+            autoCorrect={false}
+            maxLength={40}
+            style={styles.input}
+          />
+          {message && manual ? (
+            <Text accessibilityLiveRegion="polite" style={styles.error}>
+              {message}
+            </Text>
+          ) : null}
+          <Button label={needsSignIn || needsKey ? 'Connect' : 'Continue'} variant="amber" busy={busy && manual} onPress={connectTyped} />
+        </Disclosure>
+
+        <Disclosure
+          title="Setting up a new server?"
+          open={setup}
+          onToggle={() => {
+            animate();
+            setSetup(!setup);
+          }}
+        >
+          <Step index={0} current={step} title="Turn on remote access" onOpen={() => go(0)}>
+            <Text style={styles.body}>
+              Recommended: the Hermes dashboard. It adds search and keeps chats going when the connection drops. Add this
+              line to ~/.hermes/.env, then run hermes dashboard.
+            </Text>
+            <Code>{'HERMES_DASHBOARD_SESSION_TOKEN=<a long random token>'}</Code>
+            <Text style={styles.body}>
+              A dashboard on a public address asks for the username and password of its web page instead.
+            </Text>
+            <Text style={styles.body}>Or use the API server (Basic mode), then restart with hermes gateway:</Text>
+            <Code>{'API_SERVER_ENABLED=true\nAPI_SERVER_KEY=<a long random key>'}</Code>
+            <Button label="Done" variant="quiet" compact onPress={() => go(1)} />
+          </Step>
+          <Step index={1} current={step} title="Give it an HTTPS address" onOpen={() => go(1)}>
+            <Text style={styles.body}>
+              The dashboard listens on 127.0.0.1:9119 (the API server on 8642). Tailscale gives it an address your phone
+              can reach, with a valid certificate:
+            </Text>
+            <Code>{'tailscale serve 9119'}</Code>
+            <Text style={styles.body}>Pocketgate only connects over https://, so your token is always encrypted.</Text>
+            <Button label="Done" variant="quiet" compact onPress={() => go(2)} />
+          </Step>
+          <Step index={2} current={step} title="Show the code" onOpen={() => go(2)}>
+            <Text style={styles.body}>
+              On the server, download the pairing command and run it. It signs in there and shows a QR code that holds
+              this device’s own sign-in, never your password. Run it once for each device.
+            </Text>
+            <Code>{PAIR_COMMAND}</Code>
+            <Text style={styles.body}>
+              Behind tailscale serve, add --key --env-file ~/.hermes/.env. The code clears after 60 seconds; don’t
+              screenshot it.
+            </Text>
+          </Step>
+        </Disclosure>
+
+        <Text style={styles.hint}>
+          Your messages go to your own server and from there to the AI model provider you configured. Pocketgate does
+          not collect or relay them.
+        </Text>
+      </ScrollView>
+      <QrScanner visible={scanning} onScan={onScan} onClose={() => setScanning(false)} />
+    </KeyboardAvoidingView>
+  );
+}
+
+function Disclosure({ title, open, onToggle, children }: { title: string; open: boolean; onToggle(): void; children: ReactNode }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.disclosure}>
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onToggle} style={styles.disclosureHead}>
+        <Text style={styles.disclosureTitle}>{title}</Text>
+        <Text style={styles.disclosureChevron}>{open ? '−' : '+'}</Text>
+      </Pressable>
+      {open ? <View style={styles.stepBody}>{children}</View> : null}
+    </View>
+  );
+}
+
+function Step({
+  index,
+  current,
+  title,
+  onOpen,
+  children,
+}: {
+  index: StepIndex;
+  current: StepIndex;
+  title: string;
+  onOpen(): void;
+  children: ReactNode;
+}) {
+  const styles = useStyles();
+  const t = useTheme();
+  const done = index < current;
+  const active = index === current;
+  // Amber marks only what needs the person now: the final, connecting step.
+  const activeBorder = index === 2 ? t.amberOutline : t.accent;
+  return (
+    <View
+      style={[
+        styles.step,
+        active && { borderColor: activeBorder, backgroundColor: t.surface },
+        done && { borderColor: t.divider },
+      ]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ expanded: active }}
+        accessibilityLabel={`Step ${index + 1} of 3, ${title}${done ? ', done' : ''}`}
+        onPress={onOpen}
+        style={styles.stepHead}
+      >
+        <View
+          style={[
+            styles.badge,
+            done && { backgroundColor: t.successBg, borderColor: t.successBg },
+            active && { borderColor: activeBorder },
+          ]}
+        >
+          <Text style={[styles.badgeText, done && { color: t.success }, active && { color: activeBorder }]}>
+            {done ? '✓' : index + 1}
+          </Text>
+        </View>
+        <Text style={[styles.stepTitle, !active && !done && { color: t.muted }]}>{title}</Text>
+      </Pressable>
+      {active ? <View style={styles.stepBody}>{children}</View> : null}
+    </View>
+  );
+}
+
+function Code({ children }: { children: string }) {
+  const styles = useStyles();
+  return (
+    <Text selectable style={[styles.code, mono]}>
+      {children}
+    </Text>
+  );
+}
+
+const useStyles = themed((t) =>
+  StyleSheet.create({
+  flex: { flex: 1, backgroundColor: t.bg },
+  screen: { padding: 20, gap: 12, paddingBottom: 48 },
+  title: { ...largeTitle, color: t.text },
+  lede: { fontSize: 16, lineHeight: 24, color: t.muted, marginBottom: 6 },
+  step: { borderWidth: 1.5, borderColor: t.border, borderRadius: radius.card, padding: 16 },
+  stepHead: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 32 },
+  badge: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    borderWidth: 1.5,
+    borderColor: t.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  badgeText: { fontFamily: font.bold, fontSize: 14, color: t.muted },
+  stepTitle: { flex: 1, fontFamily: font.bold, fontSize: 17, color: t.text },
+  stepBody: { gap: 10, marginTop: 14 },
+  body: { fontSize: 15, lineHeight: 22, color: t.text },
+  label: { fontFamily: font.semibold, fontSize: 14, color: t.muted, marginTop: 4 },
+  input: {
+    borderWidth: 1,
+    borderColor: t.border,
+    borderRadius: radius.input,
+    backgroundColor: t.bg,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    fontSize: 16,
+    color: t.text,
+  },
+  hint: { fontSize: 13, lineHeight: 19, color: t.muted },
+  error: { fontSize: 14, lineHeight: 20, color: t.error },
+  disclosure: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.divider, paddingTop: 14, marginTop: 6 },
+  disclosureHead: { flexDirection: 'row', alignItems: 'center', minHeight: 32 },
+  disclosureTitle: { flex: 1, fontFamily: font.semibold, fontSize: 16, color: t.accent },
+  disclosureChevron: { fontFamily: font.bold, fontSize: 20, color: t.accent },
+  code: { fontSize: 13, lineHeight: 20, color: t.codeText, backgroundColor: t.codeBg, borderRadius: radius.input, padding: 12 },
+  }),
+);

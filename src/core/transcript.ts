@@ -1,0 +1,225 @@
+/**
+ * The chat screen's state, as a pure reducer over stream events and local actions.
+ *
+ * Kept free of React so every rule here is tested in Node, the same way
+ * apps-v1 keeps its core testable without a simulator.
+ */
+
+import type { ApprovalChoice, ApprovalRequest, ChatEvent } from './events';
+import type { HistoryMessage } from './gateway';
+
+export type ToolStatus = 'running' | 'done' | 'failed';
+export type ApprovalStatus = 'pending' | 'sending' | 'approved' | 'denied' | 'expired';
+
+export type ChatItem =
+  | { kind: 'user'; id: string; text: string }
+  | { kind: 'assistant'; id: string; text: string; streaming: boolean; runId?: string }
+  | { kind: 'tool'; id: string; tool: string; args?: string; result?: string; status: ToolStatus }
+  | { kind: 'approval'; id: string; approval: ApprovalRequest; status: ApprovalStatus }
+  | { kind: 'notice'; id: string; text: string; tone: 'info' | 'error' };
+
+export interface ChatState {
+  items: ChatItem[];
+  /** Run the stop and approval controls address; set by `run.started`. */
+  runId?: string;
+  busy: boolean;
+  nextId: number;
+}
+
+export type LocalAction =
+  | { type: 'local.send'; text: string }
+  | { type: 'local.history'; items: ChatItem[] }
+  | { type: 'local.approvalSending'; itemId: string }
+  | { type: 'local.approvalResolved'; itemId: string; choice: ApprovalChoice }
+  | { type: 'local.approvalFailed'; itemId: string; message: string }
+  | { type: 'local.failed'; message: string };
+
+export type ChatAction = ChatEvent | LocalAction;
+
+export const initialChatState: ChatState = { items: [], busy: false, nextId: 1 };
+
+function withItem(state: ChatState, make: (id: string) => ChatItem): ChatState {
+  const id = `i${state.nextId}`;
+  return { ...state, items: [...state.items, make(id)], nextId: state.nextId + 1 };
+}
+
+function replaceAt(items: ChatItem[], index: number, item: ChatItem): ChatItem[] {
+  const next = items.slice();
+  next[index] = item;
+  return next;
+}
+
+function findLastIndex(items: ChatItem[], pred: (item: ChatItem) => boolean): number {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item && pred(item)) return i;
+  }
+  return -1;
+}
+
+function endRun(state: ChatState): ChatState {
+  return {
+    ...state,
+    busy: false,
+    runId: undefined,
+    items: state.items.map((item) => {
+      if (item.kind === 'assistant' && item.streaming) return { ...item, streaming: false };
+      if (item.kind === 'approval' && (item.status === 'pending' || item.status === 'sending')) {
+        return { ...item, status: 'expired' };
+      }
+      if (item.kind === 'tool' && item.status === 'running') return { ...item, status: 'failed' };
+      return item;
+    }),
+  };
+}
+
+function notice(state: ChatState, text: string, tone: 'info' | 'error'): ChatState {
+  return withItem(state, (id) => ({ kind: 'notice', id, text, tone }));
+}
+
+export function chatReducer(state: ChatState, action: ChatAction): ChatState {
+  switch (action.type) {
+    case 'local.send':
+      return { ...withItem(state, (id) => ({ kind: 'user', id, text: action.text })), busy: true };
+
+    case 'local.history':
+      return { ...initialChatState, items: action.items, nextId: action.items.length + 1 };
+
+    case 'run.started':
+      return { ...state, runId: action.runId, busy: true };
+
+    case 'assistant.delta': {
+      if (action.delta === '') return state;
+      const last = state.items[state.items.length - 1];
+      if (last && last.kind === 'assistant' && last.streaming) {
+        return { ...state, items: replaceAt(state.items, state.items.length - 1, { ...last, text: last.text + action.delta }) };
+      }
+      return withItem(state, (id) => ({
+        kind: 'assistant',
+        id,
+        text: action.delta,
+        streaming: true,
+        runId: action.runId ?? state.runId,
+      }));
+    }
+
+    case 'assistant.commentary':
+      if (action.alreadyStreamed || action.text.trim() === '') return state;
+      return withItem(state, (id) => ({ kind: 'assistant', id, text: action.text, streaming: false, runId: state.runId }));
+
+    case 'tool.started': {
+      // A tool call ends the text segment before it; the next delta starts a new bubble.
+      const items = state.items.map((item) =>
+        item.kind === 'assistant' && item.streaming ? { ...item, streaming: false } : item,
+      );
+      return withItem({ ...state, items }, (id) => ({
+        kind: 'tool',
+        id,
+        tool: action.tool,
+        args: action.preview,
+        status: 'running',
+      }));
+    }
+
+    case 'tool.completed': {
+      const index = findLastIndex(state.items, (i) => i.kind === 'tool' && i.status === 'running' && i.tool === action.tool);
+      const item = state.items[index];
+      if (!item || item.kind !== 'tool') {
+        return withItem(state, (id) => ({
+          kind: 'tool',
+          id,
+          tool: action.tool,
+          result: action.preview,
+          status: action.failed ? 'failed' : 'done',
+        }));
+      }
+      return {
+        ...state,
+        items: replaceAt(state.items, index, { ...item, result: action.preview, status: action.failed ? 'failed' : 'done' }),
+      };
+    }
+
+    case 'approval.request':
+      return withItem(state, (id) => ({ kind: 'approval', id, approval: action.approval, status: 'pending' }));
+
+    case 'local.approvalSending':
+    case 'local.approvalResolved':
+    case 'local.approvalFailed': {
+      const index = state.items.findIndex((i) => i.id === action.itemId);
+      const item = state.items[index];
+      if (!item || item.kind !== 'approval') return state;
+      if (action.type === 'local.approvalSending') {
+        return { ...state, items: replaceAt(state.items, index, { ...item, status: 'sending' }) };
+      }
+      if (action.type === 'local.approvalFailed') {
+        const reverted = { ...state, items: replaceAt(state.items, index, { ...item, status: 'pending' as const }) };
+        return notice(reverted, action.message, 'error');
+      }
+      const status: ApprovalStatus = action.choice === 'deny' ? 'denied' : 'approved';
+      return { ...state, items: replaceAt(state.items, index, { ...item, status }) };
+    }
+
+    case 'assistant.completed': {
+      const content = action.content;
+      if (content.trim() === '') return state;
+      const runId = action.runId ?? state.runId;
+      const index = findLastIndex(state.items, (i) => i.kind === 'assistant' && (runId === undefined || i.runId === runId));
+      const isLast = index === state.items.length - 1;
+      const item = state.items[index];
+      // The final answer is authoritative: it replaces the bubble that streamed it.
+      if (item && item.kind === 'assistant' && isLast) {
+        return { ...state, items: replaceAt(state.items, index, { ...item, text: content, streaming: false }) };
+      }
+      return withItem(state, (id) => ({ kind: 'assistant', id, text: content, streaming: false, runId }));
+    }
+
+    case 'history.reload':
+      // The store reloads the transcript once the stream closes.
+      return endRun(state);
+
+    case 'run.terminal': {
+      const ended = endRun(state);
+      switch (action.status) {
+        case 'completed':
+          return ended;
+        case 'cancelled':
+          return notice(ended, 'Stopped.', 'info');
+        case 'interrupted':
+          return notice(ended, 'The gateway restarted and interrupted this run.', 'error');
+        case 'failed':
+          return notice(ended, action.error ?? action.reason ?? 'The run failed.', 'error');
+      }
+      return ended;
+    }
+
+    case 'error':
+      return notice(endRun(state), action.message, 'error');
+
+    case 'local.failed':
+      return notice(endRun(state), action.message, 'error');
+
+    case 'done':
+      return state.busy ? endRun(state) : state;
+
+    case 'unknown':
+      return state;
+  }
+}
+
+const PREVIEW_LIMIT = 500;
+
+/** Map a stored transcript to chat items. Tool results show as finished tool cards. */
+export function historyToItems(messages: readonly HistoryMessage[]): ChatItem[] {
+  const items: ChatItem[] = [];
+  for (const m of messages) {
+    const id = `h${m.id}`;
+    if (m.role === 'user' && m.content.trim() !== '') items.push({ kind: 'user', id, text: m.content });
+    else if (m.role === 'assistant' && m.content.trim() !== '') {
+      items.push({ kind: 'assistant', id, text: m.content, streaming: false });
+    } else if (m.role === 'tool') {
+      const result = m.content.length > PREVIEW_LIMIT ? `${m.content.slice(0, PREVIEW_LIMIT)}…` : m.content;
+      items.push({ kind: 'tool', id, tool: m.toolName ?? 'tool', result, status: 'done' });
+    }
+  }
+  return items;
+}

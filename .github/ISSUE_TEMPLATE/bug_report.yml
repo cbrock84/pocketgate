@@ -1,0 +1,47 @@
+name: Bug report
+description: Something in Pocketgate doesn't work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste an API key, session token, password, QR code, or `pocketgate://connect` link. For security problems, follow [SECURITY.md](https://github.com/cbrock84/pocketgate/blob/main/SECURITY.md) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. ...\n2. ...\n3. ..."
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options: [iPhone, iPad, Android phone, Android tablet, Demo mode only]
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: App version and build
+      description: Settings shows the version. For TestFlight, also give the build number.
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Connection mode
+      options: [Dashboard, API server (Basic), Demo, Not sure]
+  - type: input
+    id: hermes
+    attributes:
+      label: Hermes Agent version
+      description: "`hermes --version`, or `version` from `/api/health`."
+  - type: dropdown
+    id: reach
+    attributes:
+      label: How the server is reached
+      options: [Tailscale Serve, VPS with its own HTTPS address, Reverse proxy, Other]

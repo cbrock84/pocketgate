@@ -1,0 +1,77 @@
+import { JetBrainsMono_400Regular, JetBrainsMono_600SemiBold } from '@expo-google-fonts/jetbrains-mono';
+import {
+  Manrope_400Regular,
+  Manrope_500Medium,
+  Manrope_600SemiBold,
+  Manrope_700Bold,
+  Manrope_800ExtraBold,
+} from '@expo-google-fonts/manrope';
+import { useFonts } from 'expo-font';
+import { Stack } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
+
+import { GatewayProvider, useGatewayContext } from '../platform/GatewayProvider';
+import { themed, useTheme, font } from '../ui/theme';
+
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+
+export default function RootLayout() {
+  const [loaded, failed] = useFonts({
+    Manrope_400Regular,
+    Manrope_500Medium,
+    Manrope_600SemiBold,
+    Manrope_700Bold,
+    Manrope_800ExtraBold,
+    JetBrainsMono_400Regular,
+    JetBrainsMono_600SemiBold,
+  });
+  // Fonts are bundled, so this is a frame or two; a failure falls back to system fonts.
+  if (!loaded && failed === null) return null;
+
+  return (
+    <GatewayProvider>
+      <RootStack />
+    </GatewayProvider>
+  );
+}
+
+function RootStack() {
+  const t = useTheme();
+  const { state } = useGatewayContext();
+  const loading = state.status === 'loading';
+
+  // Keep the splash up until the saved profile is read, so a cold-start deep
+  // link never renders a gateway screen before there is a gateway.
+  useEffect(() => {
+    if (!loading) void SplashScreen.hideAsync().catch(() => undefined);
+  }, [loading]);
+
+  if (loading) return null;
+
+  return (
+    <>
+      <StatusBar style={t.scheme === 'light' ? 'dark' : 'light'} />
+      <Stack
+        screenOptions={{
+          headerStyle: { backgroundColor: t.bg },
+          headerTintColor: t.text,
+          headerTitleStyle: { fontFamily: font.bold, fontSize: 17 },
+          headerShadowVisible: false,
+          headerBackButtonDisplayMode: 'minimal',
+          contentStyle: { backgroundColor: t.bg },
+        }}
+      >
+        <Stack.Screen name="index" options={{ headerShown: false }} />
+        <Stack.Screen name="connect" options={{ title: '' }} />
+        {/* Signed out, these redirect to the welcome screen instead of throwing. */}
+        <Stack.Protected guard={state.status === 'ready'}>
+          <Stack.Screen name="sessions" options={{ title: '', headerBackVisible: false }} />
+          <Stack.Screen name="chat/[id]" options={{ title: 'Chat' }} />
+          <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+        </Stack.Protected>
+      </Stack>
+    </>
+  );
+}

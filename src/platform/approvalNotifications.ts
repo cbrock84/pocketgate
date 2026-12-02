@@ -1,0 +1,81 @@
+import * as Notifications from 'expo-notifications';
+import { router } from 'expo-router';
+import { AppState, Platform } from 'react-native';
+
+import { ApprovalAlerts, type AlertSink } from '../core/approvalAlerts';
+import type { ChatStore } from '../core/chatStore';
+
+const CHANNEL = 'approvals';
+
+// Alerts are only ever sent from the background, so one that lands while the
+// app is in front has nothing to add to what is already on screen.
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: false,
+    shouldShowList: false,
+    shouldPlaySound: false,
+    shouldSetBadge: false,
+  }),
+});
+
+let asked = false;
+
+/**
+ * Ask for notification permission once, the first time an approval is on screen,
+ * so the prompt arrives with its reason in view. Local alerts only: no push token.
+ */
+export async function askForAlertsOnce(): Promise<void> {
+  if (asked) return;
+  asked = true;
+  try {
+    const current = await Notifications.getPermissionsAsync();
+    if (current.status !== 'undetermined') return;
+    if (Platform.OS === 'android') {
+      await Notifications.setNotificationChannelAsync(CHANNEL, {
+        name: 'Approvals',
+        importance: Notifications.AndroidImportance.HIGH,
+      });
+    }
+    await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: true, allowBadge: false } });
+  } catch {
+    // No permission means no alerts; the app still works.
+  }
+}
+
+const sink: AlertSink = {
+  show(alert) {
+    void Notifications.scheduleNotificationAsync({
+      identifier: alert.key,
+      content: { title: alert.title, body: alert.body, data: { sessionId: alert.sessionId }, sound: true },
+      trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
+    }).catch(() => undefined);
+  },
+  clear(key) {
+    void Notifications.dismissNotificationAsync(key).catch(() => undefined);
+  },
+};
+
+function openChat(response: Notifications.NotificationResponse | null) {
+  const sessionId = response?.notification.request.content.data?.sessionId;
+  if (typeof sessionId === 'string' && sessionId !== '') router.push(`/chat/${encodeURIComponent(sessionId)}`);
+}
+
+/** Wire local approval alerts to a gateway's chats (D12). Returns a teardown. */
+export function startApprovalAlerts(chats: ChatStore): () => void {
+  const alerts = new ApprovalAlerts(chats, sink);
+  alerts.start();
+  alerts.setForeground(AppState.currentState === 'active');
+
+  const appState = AppState.addEventListener('change', (next) => {
+    alerts.setForeground(next === 'active');
+    // Back in front, the chat itself shows what is waiting.
+    if (next === 'active') void Notifications.dismissAllNotificationsAsync().catch(() => undefined);
+  });
+  const tapped = Notifications.addNotificationResponseReceivedListener(openChat);
+
+  return () => {
+    alerts.stop();
+    appState.remove();
+    tapped.remove();
+  };
+}

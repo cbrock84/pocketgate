@@ -1,0 +1,65 @@
+import { describe, expect, it } from 'vitest';
+
+import { hasPairingParams, parsePairing } from '../pairing';
+
+const enc = encodeURIComponent;
+
+describe('parsePairing', () => {
+  it('reads a sign-in link, decoding a password full of symbols', () => {
+    const password = 'p@ss w/rd&=+%#?!é';
+    const r = parsePairing(`pocketgate://connect?v=1&url=${enc('https://dash.example.com/')}&u=admin&p=${enc(password)}&n=VPS`);
+    expect(r).toEqual({ ok: true, pairing: { kind: 'signIn', baseUrl: 'https://dash.example.com', username: 'admin', password, name: 'VPS' } });
+  });
+
+  it('reads a token link, the form the server command prints', () => {
+    const r = parsePairing(`pocketgate://connect?v=1&url=${enc('https://dash.example.com')}&a=AT&r=RT&pv=basic&u=admin`);
+    expect(r).toEqual({
+      ok: true,
+      pairing: { kind: 'tokens', baseUrl: 'https://dash.example.com', accessToken: 'AT', refreshToken: 'RT', provider: 'basic', username: 'admin', name: '' },
+    });
+  });
+
+  it('needs both tokens for the token form', () => {
+    expect(parsePairing(`pocketgate://connect?url=${enc('https://a.example')}&a=AT`).ok).toBe(false);
+  });
+
+  it('reads a key link', () => {
+    const r = parsePairing(`pocketgate://connect?url=${enc('https://gw.example.com')}&k=abc123`);
+    expect(r).toEqual({ ok: true, pairing: { kind: 'key', baseUrl: 'https://gw.example.com', key: 'abc123', name: '' } });
+  });
+
+  it('prefers the sign-in when a link carries both', () => {
+    const r = parsePairing(`pocketgate://connect?url=https%3A%2F%2Fa.example&u=x&p=y&k=z`);
+    expect(r.ok && r.pairing.kind).toBe('signIn');
+  });
+
+  it('takes Expo Router params the same way', () => {
+    const r = parsePairing({ url: 'https://a.example', k: ['key1', 'key2'] });
+    expect(r).toEqual({ ok: true, pairing: { kind: 'key', baseUrl: 'https://a.example', key: 'key1', name: '' } });
+  });
+
+  it('refuses a cleartext address, as the form does (D4)', () => {
+    const r = parsePairing(`pocketgate://connect?url=${enc('http://a.example')}&k=x`);
+    expect(r.ok).toBe(false);
+  });
+
+  it('refuses other links, a newer version, and links with no sign-in', () => {
+    expect(parsePairing('https://evil.example/connect?url=https://a&k=x').ok).toBe(false);
+    expect(parsePairing('pocketgate://connect?v=2&url=https%3A%2F%2Fa.example&k=x')).toMatchObject({ ok: false, message: expect.stringContaining('newer') });
+    expect(parsePairing('pocketgate://connect?url=https%3A%2F%2Fa.example&u=admin')).toMatchObject({ ok: false, message: expect.stringContaining('no sign-in') });
+    expect(parsePairing('pocketgate://connect?k=x')).toMatchObject({ ok: false, message: expect.stringContaining('no server') });
+    expect(parsePairing('pocketgate://connect?url=%E0%A4%A&k=x').ok).toBe(false);
+  });
+
+  it('caps the name at 40 characters', () => {
+    const r = parsePairing(`pocketgate://connect?url=https%3A%2F%2Fa.example&k=x&n=${'n'.repeat(60)}`);
+    expect(r.ok && r.pairing.name.length).toBe(40);
+  });
+});
+
+describe('hasPairingParams', () => {
+  it('needs a url param', () => {
+    expect(hasPairingParams({ url: 'https://a' })).toBe(true);
+    expect(hasPairingParams({})).toBe(false);
+  });
+});

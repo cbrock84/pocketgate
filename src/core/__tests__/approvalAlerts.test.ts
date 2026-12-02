@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+
+import { ApprovalAlerts, type ApprovalAlert } from '../approvalAlerts';
+import type { PendingApproval } from '../chatStore';
+
+function fakeSource() {
+  let pending: PendingApproval[] = [];
+  const listeners = new Set<() => void>();
+  return {
+    pendingApprovals: () => pending,
+    subscribe(l: () => void) {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    set(next: PendingApproval[]) {
+      pending = next;
+      for (const l of listeners) l();
+    },
+  };
+}
+
+function fakeSink() {
+  const shown: ApprovalAlert[] = [];
+  const cleared: string[] = [];
+  return { shown, cleared, show: (a: ApprovalAlert) => shown.push(a), clear: (k: string) => cleared.push(k) };
+}
+
+const approval = (sessionId: string, itemId: string, command = 'rm -rf /tmp/build'): PendingApproval => ({
+  sessionId,
+  itemId,
+  approval: { runId: 'r1', command, choices: ['once', 'deny'] },
+});
+
+describe('approval alerts (D12)', () => {
+  it('stays quiet while the app is in front', () => {
+    const source = fakeSource();
+    const sink = fakeSink();
+    new ApprovalAlerts(source, sink).start();
+    source.set([approval('s1', 'a1')]);
+    expect(sink.shown).toEqual([]);
+  });
+
+  it('alerts for a waiting approval when the app leaves the foreground, once', () => {
+    const source = fakeSource();
+    const sink = fakeSink();
+    const alerts = new ApprovalAlerts(source, sink);
+    alerts.start();
+    source.set([approval('s1', 'a1')]);
+    alerts.setForeground(false);
+    source.set([approval('s1', 'a1')]);
+    alerts.setForeground(true);
+    alerts.setForeground(false);
+    expect(sink.shown.map((a) => a.key)).toEqual(['s1:a1']);
+    expect(sink.shown[0]!.sessionId).toBe('s1');
+  });
+
+  it('alerts for an approval that arrives in the background', () => {
+    const source = fakeSource();
+    const sink = fakeSink();
+    const alerts = new ApprovalAlerts(source, sink);
+    alerts.start();
+    alerts.setForeground(false);
+    source.set([approval('s1', 'a1')]);
+    source.set([approval('s1', 'a1'), approval('s2', 'a2')]);
+    expect(sink.shown.map((a) => a.key)).toEqual(['s1:a1', 's2:a2']);
+  });
+
+  it('clears an alert once its approval is answered', () => {
+    const source = fakeSource();
+    const sink = fakeSink();
+    const alerts = new ApprovalAlerts(source, sink);
+    alerts.start();
+    alerts.setForeground(false);
+    source.set([approval('s1', 'a1')]);
+    source.set([]);
+    expect(sink.cleared).toEqual(['s1:a1']);
+  });
+
+  it('never puts the command on the lock screen', () => {
+    const source = fakeSource();
+    const sink = fakeSink();
+    const alerts = new ApprovalAlerts(source, sink);
+    alerts.start();
+    alerts.setForeground(false);
+    source.set([approval('s1', 'a1', 'curl -H "Authorization: Bearer sk-secret" x')]);
+    expect(JSON.stringify(sink.shown)).not.toContain('sk-secret');
+  });
+
+  it('stops listening when stopped', () => {
+    const source = fakeSource();
+    const sink = fakeSink();
+    const alerts = new ApprovalAlerts(source, sink);
+    alerts.start();
+    alerts.setForeground(false);
+    alerts.stop();
+    source.set([approval('s1', 'a1')]);
+    expect(sink.shown).toEqual([]);
+  });
+});

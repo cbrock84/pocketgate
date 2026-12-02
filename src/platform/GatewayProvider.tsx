@@ -1,0 +1,225 @@
+import * as Crypto from 'expo-crypto';
+import { fetch as expoFetch } from 'expo/fetch';
+import { AppState } from 'react-native';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+
+import { ChatStore } from '../core/chatStore';
+import { DashboardLogin, revokeSession, type DashboardTokens, type PkceTools } from '../core/dashboardAuth';
+import { DashboardClient } from '../core/dashboardClient';
+import { DemoGateway } from '../core/demoGateway';
+import type { Gateway } from '../core/gateway';
+import {
+  activeGateway,
+  emptyBook,
+  enterDemo,
+  forgetGateway,
+  hostOf,
+  leave,
+  renameGateway,
+  saveGateway,
+  switchGateway,
+  updateTokens,
+  type GatewayBook,
+  type SavedGateway,
+} from '../core/gatewayBook';
+import { HermesClient, type FetchLike } from '../core/hermesClient';
+import type { OpenSocket } from '../core/rpcSocket';
+import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
+import { loadBook, saveBook } from './profileStore';
+
+// expo/fetch streams response bodies on iOS and Android; the global fetch does not.
+export const streamingFetch = expoFetch as unknown as FetchLike;
+const openSocket: OpenSocket = (url) => new WebSocket(url) as unknown as ReturnType<OpenSocket>;
+
+/** PKCE for the dashboard sign-in (D13), from the platform's secure random source. */
+export const pkce: PkceTools = {
+  randomBytes: (count) => Crypto.getRandomBytes(count),
+  sha256: async (data) =>
+    new Uint8Array(await Crypto.digest(Crypto.CryptoDigestAlgorithm.SHA256, data as BufferSource)),
+};
+
+/** `onRenew` receives a signed-in gateway's rotated tokens so they can be saved. */
+export function gatewayFor(saved: Omit<SavedGateway, 'id' | 'name'>, onRenew?: (tokens: DashboardTokens) => void): Gateway {
+  if (saved.transport === 'api') return new HermesClient({ baseUrl: saved.baseUrl, apiKey: saved.secret, fetch: streamingFetch });
+  if (!saved.login) return new DashboardClient({ baseUrl: saved.baseUrl, token: saved.secret, fetch: streamingFetch, openSocket });
+  const login = new DashboardLogin({
+    baseUrl: saved.baseUrl,
+    fetch: streamingFetch,
+    tokens: { accessToken: saved.secret, refreshToken: saved.login.refreshToken, provider: saved.login.provider },
+    onRenew,
+  });
+  return new DashboardClient({ baseUrl: saved.baseUrl, login, fetch: streamingFetch, openSocket });
+}
+
+export type Profile = { mode: 'hermes'; gateway: SavedGateway } | { mode: 'demo' };
+
+type GatewayState =
+  | { status: 'loading' }
+  | { status: 'signedOut' }
+  | { status: 'ready'; profile: Profile; gateway: Gateway; chats: ChatStore };
+
+interface GatewayContextValue {
+  state: GatewayState;
+  /** Every saved gateway, for the switcher (D10). */
+  book: GatewayBook;
+  /** Save a tested gateway and switch to it. */
+  connect(input: Omit<SavedGateway, 'id'>): Promise<void>;
+  switchTo(id: string): Promise<void>;
+  rename(id: string, name: string): Promise<void>;
+  forget(id: string): Promise<void>;
+  enterDemo(): Promise<void>;
+  /** Leave the gateway in use (or demo mode); saved gateways stay saved. */
+  signOut(): Promise<void>;
+}
+
+const GatewayContext = createContext<GatewayContextValue | null>(null);
+
+type OnRenew = (id: string, tokens: DashboardTokens) => void;
+
+function stateFor(book: GatewayBook, onRenew: OnRenew): GatewayState {
+  if (book.demo) {
+    const gateway = new DemoGateway();
+    return { status: 'ready', profile: { mode: 'demo' }, gateway, chats: new ChatStore(gateway) };
+  }
+  const saved = activeGateway(book);
+  if (!saved) return { status: 'signedOut' };
+  const gateway = gatewayFor(saved, (tokens) => onRenew(saved.id, tokens));
+  return { status: 'ready', profile: { mode: 'hermes', gateway: saved }, gateway, chats: new ChatStore(gateway) };
+}
+
+/** Same gateway in use: keep its open streams. */
+function sameTarget(a: GatewayState, book: GatewayBook): boolean {
+  if (a.status !== 'ready') return false;
+  if (a.profile.mode === 'demo') return book.demo;
+  const next = activeGateway(book);
+  const cur = a.profile.gateway;
+  return !!next && next.id === cur.id && next.secret === cur.secret && next.baseUrl === cur.baseUrl && next.transport === cur.transport;
+}
+
+export function GatewayProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<GatewayState>({ status: 'loading' });
+  const [book, setBook] = useState<GatewayBook>(emptyBook);
+  const bookRef = useRef<GatewayBook>(emptyBook);
+
+  // A signed-in gateway rotated its tokens (D13): save them, and keep the open client and its streams.
+  const onRenew = useCallback<OnRenew>((id, tokens) => {
+    const next = updateTokens(bookRef.current, id, tokens);
+    bookRef.current = next;
+    setBook(next);
+    void saveBook(next);
+    const saved = next.gateways.find((g) => g.id === id);
+    setState((prev) =>
+      prev.status === 'ready' && prev.profile.mode === 'hermes' && prev.profile.gateway.id === id && saved
+        ? { ...prev, profile: { mode: 'hermes', gateway: saved } }
+        : prev,
+    );
+  }, []);
+
+  useEffect(() => {
+    loadBook()
+      .then((loaded) => {
+        bookRef.current = loaded;
+        setBook(loaded);
+        setState(stateFor(loaded, onRenew));
+      })
+      .catch(() => setState({ status: 'signedOut' }));
+  }, [onRenew]);
+
+  // Returning to the app reconnects any run stream the OS dropped while suspended (D9).
+  const chats = state.status === 'ready' ? state.chats : null;
+  useEffect(() => {
+    if (!chats) return;
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') chats.wakeAll();
+    });
+    return () => sub.remove();
+  }, [chats]);
+
+  // A run waiting on an approval alerts the person once they leave the app (D12).
+  // Permission is asked the first time an approval is on screen, with its reason in view.
+  useEffect(() => {
+    if (!chats) return;
+    const stopAlerts = startApprovalAlerts(chats);
+    const unsubscribe = chats.subscribe(() => {
+      if (AppState.currentState === 'active' && chats.pendingApprovals().length > 0) void askForAlertsOnce();
+    });
+    return () => {
+      unsubscribe();
+      stopAlerts();
+    };
+  }, [chats]);
+
+  /** Persist a new book; a different gateway closes the old one's streams (and its key's socket). */
+  const commit = useCallback(async (next: GatewayBook) => {
+    await saveBook(next);
+    bookRef.current = next;
+    setBook(next);
+    setState((prev) => {
+      if (sameTarget(prev, next)) {
+        // Same server; a rename only changes the label.
+        return prev.status === 'ready' && prev.profile.mode === 'hermes'
+          ? { ...prev, profile: { mode: 'hermes', gateway: activeGateway(next)! } }
+          : prev;
+      }
+      if (prev.status === 'ready') {
+        prev.chats.dispose();
+        prev.gateway.dispose?.();
+      }
+      return stateFor(next, onRenew);
+    });
+  }, [onRenew]);
+
+  const value = useMemo<GatewayContextValue>(
+    () => ({
+      state,
+      book,
+      connect: (input) => commit(saveGateway(bookRef.current, input)),
+      switchTo: (id) => commit(switchGateway(bookRef.current, id)),
+      rename: (id, name) => commit(renameGateway(bookRef.current, id, name)),
+      forget: (id) => {
+        // A signed-in dashboard also ends this device's session on the server, best effort.
+        const g = bookRef.current.gateways.find((x) => x.id === id);
+        if (g?.login) {
+          const tokens = { accessToken: g.secret, refreshToken: g.login.refreshToken, provider: g.login.provider };
+          void revokeSession({ baseUrl: g.baseUrl, fetch: streamingFetch, tokens });
+        }
+        return commit(forgetGateway(bookRef.current, id));
+      },
+      enterDemo: () => commit(enterDemo(bookRef.current)),
+      signOut: () => commit(leave(bookRef.current)),
+    }),
+    [state, book, commit],
+  );
+  return <GatewayContext.Provider value={value}>{children}</GatewayContext.Provider>;
+}
+
+export function useGatewayContext(): GatewayContextValue {
+  const ctx = useContext(GatewayContext);
+  if (!ctx) throw new Error('useGatewayContext must be used inside GatewayProvider');
+  return ctx;
+}
+
+/** The active gateway. Only call from screens reached after sign-in. */
+export function useGateway(): Gateway {
+  const { state } = useGatewayContext();
+  if (state.status !== 'ready') throw new Error('No gateway configured');
+  return state.gateway;
+}
+
+/** The active gateway's conversations. Re-renders on every change. */
+export function useChats(): ChatStore {
+  const { state } = useGatewayContext();
+  if (state.status !== 'ready') throw new Error('No gateway configured');
+  const { chats } = state;
+  useSyncExternalStore(chats.subscribe, chats.getVersion);
+  return chats;
+}
+
+/** Host shown in the approval sheet's "Where" row. */
+export function useGatewayLabel(): string {
+  const { state } = useGatewayContext();
+  if (state.status !== 'ready' || state.profile.mode === 'demo') return 'Demo (no server)';
+  const g = state.profile.gateway;
+  const host = hostOf(g.baseUrl);
+  return g.name && g.name !== host ? `${g.name} · ${host}` : host;
+}
