@@ -10,8 +10,9 @@
  * A gated dashboard (one reachable from the network) signs in instead (D13):
  * POCKETGATE_TEST_USER and POCKETGATE_TEST_PASSWORD, with no key needed.
  *
- * Steps: connection check, create a chat, stream a reply, trigger an approval
- * and DENY it, stop a run, delete the test chat. The key is never printed.
+ * Steps: connection check, create a chat and read it empty, list models, stream a
+ * reply, rename, search, send a file, trigger an approval and DENY it, stop a run,
+ * delete the test chat. The key is never printed.
  */
 import { DashboardLogin, signIn } from '../src/core/dashboardAuth';
 import { DashboardClient } from '../src/core/dashboardClient';
@@ -19,6 +20,7 @@ import { detectTransport, type Detection } from '../src/core/detect';
 import type { ChatEvent } from '../src/core/events';
 import type { Gateway } from '../src/core/gateway';
 import { HermesClient, type FetchLike } from '../src/core/hermesClient';
+import { refuseRedirects } from '../src/core/noRedirects';
 import type { SocketLike } from '../src/core/rpcSocket';
 import { normalizeBaseUrl } from '../src/core/url';
 
@@ -34,7 +36,8 @@ const checked = normalizeBaseUrl(url);
 if (!checked.ok) throw new Error(checked.message);
 const baseUrl = checked.baseUrl;
 
-const fetchLike = globalThis.fetch as unknown as FetchLike;
+// Same redirect policy as the app (D31), so the live run proves it.
+const fetchLike = refuseRedirects(globalThis.fetch as unknown as FetchLike);
 let client: Gateway;
 const results: Array<[string, boolean, string]> = [];
 const record = (step: string, ok: boolean, detail: string) => {
@@ -137,9 +140,26 @@ async function main() {
   record('connection', report.ok, report.message);
   if (!report.ok) return;
 
-  const session = await client.createSession('Pocketgate smoke test');
+  const session = await client.createSession(`Pocketgate smoke ${new Date().toISOString().slice(0, 19)}`);
   record('create session', true, session.id);
   try {
+    // D28: a chat the server has not stored yet must read as empty, not "Session not found".
+    await client.getMessages(session.id).then(
+      (m) => record('new chat reads empty', m.length === 0, `${m.length} messages`),
+      (err: Error) => record('new chat reads empty', false, err.message),
+    );
+    if (client.listModels) {
+      await client.listModels(session.id).then(
+        (m) => record('list models', m.choices.length > 0 && m.model !== '', `${m.choices.length} choices; current ${m.model}`),
+        (err: Error) => record('list models', false, err.message),
+      );
+    }
+    if (client.diagnose) {
+      const steps = await client.diagnose();
+      const bad = steps.filter((x) => x.status === 'failed');
+      record('connection check', bad.length === 0, steps.map((x) => `${x.id}=${x.status}`).join(' '));
+    }
+
     // A plain question: "reply with exactly ..." reads as a prompt injection to some models, which refuse it.
     const t1 = turn(session.id, 'What is 2 + 2? Answer with just the number.', () => {});
     await t1.done;
@@ -150,6 +170,33 @@ async function main() {
 
     const history = await client.getMessages(session.id);
     record('history', history.length >= 2, `${history.length} messages`);
+
+    // The server refuses a title another chat already has, so both titles carry the time.
+    const renamed = `Pocketgate smoke renamed ${Date.now()}`;
+    await client.renameSession(session.id, renamed).then(
+      async () => {
+        const row = (await client.listSessions()).find((x) => x.id === session.id);
+        record('rename and list', row?.title === renamed, `listed title: ${row?.title ?? '(chat not listed)'}`);
+      },
+      (err: Error) => record('rename and list', false, err.message),
+    );
+    if (client.searchSessions) {
+      // The index may lag a new chat, so this only proves the call and its parsing.
+      await client.searchSessions('number').then(
+        (found) => record('search', Array.isArray(found), `${found.length} results${found.some((x) => x.id === session.id) ? ', including this chat' : ''}`),
+        (err: Error) => record('search', false, err.message),
+      );
+    }
+    if (client.attachments) {
+      const body = 'The word is heliotrope.';
+      const file = { kind: 'file' as const, name: 'pocketgate-smoke.txt', mime: 'text/plain', base64: btoa(body), bytes: body.length };
+      const events: ChatEvent[] = [];
+      const handle = client.sendMessage(session.id, 'What single word does the attached file name? Answer with just that word.', (e) => events.push(e), [file]);
+      const timer = setTimeout(() => handle.abort(), 180_000);
+      await handle.done.finally(() => clearTimeout(timer));
+      const said = events.map((e) => (e.type === 'assistant.delta' ? e.delta : e.type === 'assistant.completed' ? ` ${e.content}` : '')).join('');
+      record('attachment read', /heliotrope/i.test(said), `"${said.slice(0, 80)}"${failure(events)}`);
+    }
 
     let approvalSeen = false;
     const t2 = turn(

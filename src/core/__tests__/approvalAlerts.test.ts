@@ -97,3 +97,21 @@ describe('approval alerts (D12)', () => {
     expect(sink.shown).toEqual([]);
   });
 });
+
+describe('alerts for questions', () => {
+  it('alerts once for a question that waits while the app is in the background, without its text', () => {
+    const shown: { key: string; body: string }[] = [];
+    const listeners = new Set<() => void>();
+    const prompts = [{ sessionId: 's1', itemId: 'i9', prompt: { runId: 'r', requestId: 'q', kind: 'clarify' as const, questions: [{ qid: 'a', question: 'Delete the production database?', choices: [], multi: false }] } }];
+    const alerts = new ApprovalAlerts(
+      { pendingApprovals: () => [], pendingPrompts: () => prompts, subscribe: (l) => (listeners.add(l), () => listeners.delete(l)) },
+      { show: (a) => shown.push(a), clear: () => undefined },
+    );
+    alerts.start();
+    alerts.setForeground(false);
+    for (const l of listeners) l();
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatchObject({ key: 's1:i9', body: 'It has a question it cannot go on without.' });
+    expect(JSON.stringify(shown)).not.toContain('production');
+  });
+});

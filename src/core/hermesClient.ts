@@ -44,7 +44,7 @@ export interface FetchInitLike {
   body?: string;
   signal?: AbortSignal;
   /** Dashboard sign-in only: its first step answers with a redirect the app does not follow. */
-  redirect?: 'manual' | 'follow';
+  redirect?: 'manual' | 'follow' | 'error';
   /** Dashboard sign-in only: lets the system cookie store carry the sign-in flow's cookie. */
   credentials?: 'include' | 'omit';
 }
@@ -180,7 +180,7 @@ class RetryableError extends HermesError {}
 function refusal(err: HermesError): HermesError {
   if (err.code === 'permission_denied') {
     err.message =
-      'This conversation belongs to another Hermes surface (CLI, desktop, or messaging). Start a new chat to talk from your phone.';
+      'This conversation belongs to another Hermes surface (CLI, desktop, or messaging). Start a new chat to talk from here.';
   }
   return err;
 }
@@ -229,7 +229,7 @@ export class HermesClient implements Gateway {
       });
     } catch (cause) {
       throw new HermesError(
-        `Could not reach ${this.baseUrl}. Check that the gateway is running and that this phone can reach it (for example, over Tailscale).`,
+        `Could not reach ${this.baseUrl}. Check that the gateway is running and that this device can reach it (for example, over Tailscale).`,
       );
     }
     if (!res.ok) throw await errorFrom(res, `${method} ${path} failed with HTTP ${res.status}.`);
@@ -361,6 +361,7 @@ export class HermesClient implements Gateway {
     let failures = 0;
     let ended = false;
     let stale = false;
+    let reconnecting = false;
     const handle = (frame: SseFrame) => {
       if (frame.id !== undefined && /^\d+$/.test(frame.id)) lastSeq = Number(frame.id);
       const payload = asObject(safeJson(frame.data));
@@ -397,6 +398,10 @@ export class HermesClient implements Gateway {
           throw new RetryableError(err.message);
         }
         if (!res.body) throw new RetryableError('The gateway response has no stream body.');
+        if (reconnecting) {
+          reconnecting = false;
+          onEvent({ type: 'connection', state: 'live' });
+        }
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         const parser = new SseParser();
@@ -425,6 +430,10 @@ export class HermesClient implements Gateway {
         onEvent({ type: 'error', message: 'Lost the connection to the gateway. The run may still finish there; reopen this chat to see its result.' });
         stale = true;
         break;
+      }
+      if (!reconnecting && !signal.aborted) {
+        reconnecting = true;
+        onEvent({ type: 'connection', state: 'reconnecting' });
       }
       await waker.sleep(this.delay(failures));
     }

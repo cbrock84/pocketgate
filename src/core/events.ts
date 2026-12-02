@@ -23,20 +23,67 @@ export interface ApprovalRequest {
   choices: ApprovalChoice[];
 }
 
+/** A question from the agent with optional choices. `multi` lets several choices stand. */
+export interface ClarifyQuestion {
+  qid: string;
+  question: string;
+  choices: string[];
+  multi: boolean;
+}
+
+/**
+ * Anything other than a command approval that the agent waits on the person for.
+ * `unsupported` is a prompt Pocketgate cannot draw: the card offers Skip and Stop.
+ */
+export type PromptKind = 'clarify' | 'secret' | 'sudo' | 'unsupported';
+
+export interface PromptRequest {
+  runId: string;
+  requestId: string;
+  kind: PromptKind;
+  /** clarify */
+  questions?: ClarifyQuestion[];
+  /** secret: what the agent asks for. sudo: the command. unsupported: the server's method name. */
+  label?: string;
+  /** secret: the variable the value is saved as on the server. */
+  envVar?: string;
+}
+
+export type PromptAnswer =
+  | { kind: 'clarify'; answers: Record<string, string | null> }
+  | { kind: 'value'; value: string }
+  | { kind: 'skip' };
+
 export type TerminalStatus = 'completed' | 'failed' | 'cancelled' | 'interrupted';
 
 export type ChatEvent =
   | { type: 'run.started'; runId: string; sessionId?: string }
   | { type: 'assistant.delta'; runId?: string; delta: string }
   | { type: 'assistant.commentary'; runId?: string; text: string; alreadyStreamed: boolean }
-  | { type: 'tool.started'; runId?: string; tool: string; preview?: string }
-  | { type: 'tool.completed'; runId?: string; tool: string; preview?: string; failed: boolean }
+  | { type: 'assistant.reasoning'; runId?: string; delta: string }
+  | { type: 'tool.started'; runId?: string; tool: string; preview?: string; toolId?: string; input?: string }
+  | {
+      type: 'tool.completed';
+      runId?: string;
+      tool: string;
+      preview?: string;
+      failed: boolean;
+      toolId?: string;
+      output?: string;
+      seconds?: number;
+    }
   | { type: 'approval.request'; approval: ApprovalRequest }
+  | { type: 'prompt.request'; prompt: PromptRequest }
+  /** The server withdrew open prompts or approvals (timeout, interrupt, answered elsewhere). */
+  | { type: 'prompt.cancelled'; requestIds: string[] }
+  | { type: 'session.title'; title: string }
   | { type: 'assistant.completed'; runId?: string; content: string }
   | { type: 'run.terminal'; runId?: string; status: TerminalStatus; error?: string; reason?: string }
   | { type: 'error'; message: string }
   /** Events were missed (expired or truncated backlog): the stored transcript is the record. */
   | { type: 'history.reload' }
+  /** The stream dropped and is retrying, or came back. Lets the screen say so instead of going quiet. */
+  | { type: 'connection'; state: 'reconnecting' | 'live' }
   | { type: 'done' }
   | { type: 'unknown'; name: string };
 

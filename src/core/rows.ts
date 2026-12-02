@@ -60,3 +60,25 @@ export function toRows(items: readonly ChatItem[]): Row[] {
   }
   return rows;
 }
+
+/**
+ * Replies that get Copy and Share: the last one of each turn.
+ *
+ * A turn often opens with a line like "I'll check disk usage first." before the
+ * tools run; actions under every such line are clutter. The turn in progress
+ * gets none until it ends, so they never appear under a line and then vanish.
+ */
+export function finalReplyIds(rows: readonly Row[], running: boolean): Set<string> {
+  const ids = new Set<string>();
+  let last: string | null = null;
+  for (const row of rows) {
+    if (row.kind === 'user') {
+      if (last) ids.add(last);
+      last = null;
+    } else if (row.kind === 'assistant') {
+      last = row.streaming ? null : row.id;
+    }
+  }
+  if (last && !running) ids.add(last);
+  return ids;
+}

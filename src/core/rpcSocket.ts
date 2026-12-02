@@ -54,6 +54,12 @@ export class RpcRefused extends Error {
   }
 }
 
+/**
+ * Requests only the desktop app can serve (its terminal, preview pane and window).
+ * Refused at once so the agent does not wait on a phone that cannot answer.
+ */
+const DESKTOP_ONLY: ReadonlySet<string> = new Set(['terminal.read', 'preview.read', 'window.read', 'preview.act', 'tour']);
+
 type Pending = { resolve(value: unknown): void; reject(error: Error): void };
 
 const READY_TIMEOUT_MS = 15000;
@@ -137,9 +143,9 @@ export class RpcSocket {
       const request: ServerRequest = { id: frame.id, method: frame.method, params: asRecord(frame.params) };
       let claimed = false;
       for (const l of this.requestListeners) claimed = l(request) || claimed;
-      // An unclaimed approval stays open on the server for whoever attaches next (open_requests);
-      // anything else this client never answers is refused at once so the agent does not wait.
-      if (!claimed && request.method !== 'approval') this.respondError(request.id, -32601, 'Not handled by Pocketgate');
+      // An unclaimed prompt stays open on the server for whoever attaches next (open_requests):
+      // the chat may be open on another client, or about to be opened here.
+      if (!claimed && DESKTOP_ONLY.has(request.method)) this.respondError(request.id, -32601, 'Not handled by Pocketgate');
       return;
     }
     if (typeof frame.id === 'number') {
@@ -155,13 +161,13 @@ export class RpcSocket {
     }
   }
 
-  call(method: string, params: Record<string, unknown>): Promise<unknown> {
+  call(method: string, params: Record<string, unknown>, timeoutMs: number = this.timers.callMs): Promise<unknown> {
     if (this.closedWith) return Promise.reject(this.closedWith);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         if (this.pending.delete(id)) reject(new Error(`The dashboard did not answer ${method} in time.`));
-      }, this.timers.callMs);
+      }, timeoutMs);
       this.pending.set(id, {
         resolve: (v) => {
           clearTimeout(timer);
@@ -187,7 +193,8 @@ export class RpcSocket {
     this.socket.send(JSON.stringify({ jsonrpc: '2.0', id, result }));
   }
 
-  private respondError(id: string, code: number, message: string): void {
+  /** Decline a server request, so the agent moves on instead of waiting. */
+  respondError(id: string, code: number, message: string): void {
     try {
       this.socket.send(JSON.stringify({ jsonrpc: '2.0', id, error: { code, message } }));
     } catch {

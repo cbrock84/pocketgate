@@ -1,0 +1,533 @@
+import { MenuView } from '@react-native-menu/menu';
+import { router } from 'expo-router';
+import { useHeaderHeight } from 'expo-router/react-navigation';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  AccessibilityInfo,
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  Pressable,
+  RefreshControl,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+  type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
+import { sizeLabel } from '../core/attachmentRules';
+import { finalReplyIds, toRows } from '../core/rows';
+import { transcriptMarkdown } from '../core/transcriptText';
+import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
+import { dictationAvailable, useDictation } from '../platform/dictation';
+import { useKeyCommands } from '../platform/keyCommands';
+import { useChats, useGateway, useGatewayLabel } from '../platform/GatewayProvider';
+import { ApprovalSheet } from './ApprovalSheet';
+import { Button } from './Button';
+import { ChatItemView } from './ChatItemView';
+import { haptic } from './haptics';
+import { MicIcon, PlusIcon, StopIcon } from './Icons';
+import { useScreenReader } from './motion';
+import { themed, useTheme, font, radius } from './theme';
+
+interface Props {
+  id: string;
+  title: string;
+  /** Two-pane mode draws its own title bar; the stack header does it otherwise. */
+  showTitleBar?: boolean;
+}
+
+/** SF Symbols exist on iOS only; Android menus go without icons. */
+const symbol = (name: string) => (Platform.OS === 'ios' ? name : undefined);
+
+const STARTERS = ['What can you do on this server?', 'How much disk space is free?', 'What ran in the last hour?'];
+
+/**
+ * One conversation: transcript, composer and the approval gate. Used full screen
+ * on phones and as the right-hand pane on wide windows (D15), so everything it
+ * keeps across a fold or resize lives in the ChatStore, not here.
+ */
+export function ChatPane({ id, title, showTitleBar }: Props) {
+  const styles = useStyles();
+  const t = useTheme();
+  const insets = useSafeAreaInsets();
+  const headerHeight = useHeaderHeight();
+  const gateway = useGateway();
+  const chats = useChats();
+  const where = useGatewayLabel();
+  const screenReader = useScreenReader();
+  const [draft, setDraftState] = useState(() => chats.draft(id));
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
+  const [paneWidth, setPaneWidth] = useState(0);
+  const [following, setFollowing] = useState(true);
+  const list = useRef<FlatList>(null);
+  const input = useRef<ComponentRef<typeof TextInput>>(null);
+  const followingRef = useRef(true);
+  // Web has no drag events for a wheel or trackpad, so every scroll there counts as the reader's.
+  const readerScrolling = useRef(Platform.OS === 'web');
+  const [refreshing, setRefreshing] = useState(false);
+  const [fileError, setFileError] = useState<string | null>(null);
+  const dictation = useDictation();
+  const canDictate = useMemo(dictationAvailable, []);
+  const canAttach = gateway.attachments === true;
+  const canPickModel = typeof gateway.listModels === 'function' && typeof gateway.setModel === 'function';
+  const files = chats.files(id);
+
+  // Switching chats in two-pane mode reuses this component.
+  useEffect(() => {
+    setDraftState(chats.draft(id));
+    setDismissed(new Set());
+    setFileError(null);
+    followingRef.current = true;
+    setFollowing(true);
+  }, [chats, id]);
+
+  const setDraft = (text: string) => {
+    setDraftState(text);
+    chats.setDraft(id, text);
+  };
+
+  // The store keeps the stream when this pane closes, so a waiting run
+  // shows under "Needs you" on the Chats list instead of being interrupted.
+  useEffect(() => {
+    void chats.load(id);
+  }, [chats, id]);
+
+  const state = chats.get(id);
+  const loadError = chats.loadError(id);
+  const rows = useMemo(() => toRows(state.items), [state.items]);
+  const finalReplies = useMemo(() => finalReplyIds(rows, state.busy), [rows, state.busy]);
+
+  const pending = state.items.find(
+    (i) => i.kind === 'approval' && (i.status === 'pending' || i.status === 'sending'),
+  );
+  const pendingApproval = pending?.kind === 'approval' ? pending : null;
+  const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) ? pendingApproval : null;
+
+  // Tell a screen reader when a reply finishes, once, not on every token.
+  const wasBusy = useRef(state.busy);
+  useEffect(() => {
+    if (wasBusy.current && !state.busy && screenReader) {
+      const last = state.items[state.items.length - 1];
+      AccessibilityInfo.announceForAccessibility(
+        last?.kind === 'notice' && last.tone === 'error' ? `Run ended. ${last.text}` : 'Your agent replied.',
+      );
+    }
+    // A reply that finishes while this chat is on screen lands with one soft tap.
+    if (wasBusy.current && !state.busy) {
+      const last = state.items[state.items.length - 1];
+      if (!(last?.kind === 'notice' && last.tone === 'error')) haptic.light();
+    }
+    wasBusy.current = state.busy;
+  }, [state.busy, state.items, screenReader]);
+
+  // A failed answer to an approval comes back as an error notice after "sending".
+  const lastNotice = state.items[state.items.length - 1];
+  const lastErrorId = lastNotice?.kind === 'notice' && lastNotice.tone === 'error' ? lastNotice.id : null;
+  useEffect(() => {
+    if (lastErrorId) haptic.error();
+  }, [lastErrorId]);
+
+  const send = useCallback(
+    (text: string = draft) => {
+      if (dictation.listening) dictation.stop();
+      if (chats.send(id, text)) {
+        setFileError(null);
+        haptic.light();
+        setDraftState('');
+        followingRef.current = true;
+        setFollowing(true);
+      }
+    },
+    [chats, id, draft, dictation],
+  );
+
+  const attach = async (pick: (count: number) => Promise<Picked>) => {
+    const got = await pick(chats.files(id).length);
+    if (got.ok) {
+      haptic.light();
+      setFileError(null);
+      chats.addFile(id, got.file);
+    } else if (got.reason) {
+      haptic.error();
+      setFileError(got.reason);
+    }
+  };
+
+  const toggleDictation = () => {
+    if (dictation.listening) return dictation.stop();
+    haptic.light();
+    const base = draft.trim() === '' ? '' : `${draft.trimEnd()} `;
+    void dictation.start((text) => setDraft(base + text));
+  };
+
+  const shareChat = () =>
+    void Share.share({ message: transcriptMarkdown(state.title || title || 'Chat', state.items) }).catch(() => undefined);
+
+  const menuActions = [
+    ...(canAttach
+      ? [
+          { id: 'photo', title: 'Photo', image: symbol('photo') },
+          { id: 'file', title: 'File', image: symbol('doc') },
+        ]
+      : []),
+    ...(canPickModel ? [{ id: 'model', title: 'Change model', image: symbol('cpu') }] : []),
+    { id: 'share', title: 'Share chat', image: symbol('square.and.arrow.up') },
+  ];
+  const onMenu = (action: string) => {
+    if (action === 'photo') void attach(pickPhoto);
+    else if (action === 'file') void attach(pickFile);
+    else if (action === 'model') router.push({ pathname: '/model', params: { id } });
+    else if (action === 'share') shareChat();
+  };
+
+  useKeyCommands([
+    { input: 'enter', modifiers: ['cmd'], title: 'Send', run: () => send() },
+    { input: '.', modifiers: ['cmd'], title: 'Stop the run', run: () => void chats.stop(id) },
+    { input: 'l', modifiers: ['cmd'], title: 'Focus message', run: () => input.current?.focus() },
+  ]);
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
+    const near = isNearBottom(contentOffset.y, layoutMeasurement.height, contentSize.height);
+    const next = stillFollowing(followingRef.current, near, readerScrolling.current);
+    followingRef.current = next;
+    if (next !== following) setFollowing(next);
+  };
+
+  const stop = () => {
+    haptic.light();
+    void chats.stop(id);
+  };
+
+  const jumpToLatest = () => {
+    haptic.tap();
+    followingRef.current = true;
+    setFollowing(true);
+    list.current?.scrollToEnd({ animated: true });
+  };
+
+  const side = readableInset(paneWidth, 16);
+  const composerSide = readableInset(paneWidth, 12);
+  const canSend = draft.trim() !== '' || files.length > 0;
+  const empty = chats.isLoaded(id) && rows.length === 0 && !loadError && !state.busy;
+
+  return (
+    <KeyboardAvoidingView
+      style={styles.screen}
+      // SDK 58 draws edge to edge on Android, so the window no longer resizes for the keyboard there either.
+      behavior="padding"
+      keyboardVerticalOffset={headerHeight}
+      onLayout={(e: LayoutChangeEvent) => setPaneWidth(e.nativeEvent.layout.width)}
+    >
+      {showTitleBar ? (
+        <View style={styles.titleBar}>
+          <Text accessibilityRole="header" numberOfLines={1} style={styles.titleBarText}>
+            {title || 'Chat'}
+          </Text>
+        </View>
+      ) : null}
+      {gateway.kind === 'demo' ? <Text style={styles.banner}>Demo mode · replies are scripted</Text> : null}
+      {state.reconnecting ? (
+        <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.reconnecting}>
+          <View style={styles.reconnectingDot} />
+          <Text style={styles.reconnectingText}>Connection lost. Reconnecting… your run keeps going on the server.</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Stop waiting and unlock the message box"
+            hitSlop={10}
+            onPress={() => chats.release(id)}
+            style={({ pressed }) => [styles.reconnectingAction, pressed && { opacity: 0.6 }]}
+          >
+            <Text style={styles.reconnectingActionText}>Stop waiting</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {empty ? (
+        <View style={[styles.empty, { paddingHorizontal: side }]}>
+          <Text accessibilityRole="header" style={styles.emptyTitle}>
+            What should your agent do?
+          </Text>
+          <Text style={styles.emptyBody}>It runs on your server. Anything risky waits for you to allow it.</Text>
+          <View style={styles.starters}>
+            {STARTERS.map((s) => (
+              <Pressable
+                key={s}
+                accessibilityRole="button"
+                accessibilityHint="Puts this in the message box"
+                onPress={() => {
+                  haptic.tap();
+                  setDraft(s);
+                  input.current?.focus();
+                }}
+                style={({ pressed }) => [styles.starter, pressed && { opacity: 0.75 }]}
+              >
+                <Text style={styles.starterText}>{s}</Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : (
+        <FlatList
+          ref={list}
+          data={rows}
+          keyExtractor={(r) => r.id}
+          contentContainerStyle={[styles.list, { paddingHorizontal: side }]}
+          keyboardDismissMode="interactive"
+          keyboardShouldPersistTaps="handled"
+          onScroll={onScroll}
+          scrollEventThrottle={64}
+          // Only the reader's own drag or fling may stop the transcript following a reply.
+          onScrollBeginDrag={() => {
+            readerScrolling.current = true;
+          }}
+          onScrollEndDrag={(e) => {
+            if (Math.abs(e.nativeEvent.velocity?.y ?? 0) < 0.05) readerScrolling.current = false;
+          }}
+          onMomentumScrollEnd={() => {
+            readerScrolling.current = false;
+          }}
+          refreshControl={
+            <RefreshControl
+              tintColor={t.muted}
+              refreshing={refreshing}
+              onRefresh={async () => {
+                setRefreshing(true);
+                await chats.refresh(id);
+                setRefreshing(false);
+              }}
+            />
+          }
+          // Follow a streaming reply only while the reader is at the bottom.
+          onContentSizeChange={() => {
+            if (followingRef.current) list.current?.scrollToEnd({ animated: false });
+          }}
+          // The keyboard opening shrinks the list; keep the newest message in view.
+          onLayout={() => {
+            if (followingRef.current) list.current?.scrollToEnd({ animated: false });
+          }}
+          ListHeaderComponent={loadError ? <Text style={[styles.banner, { color: t.error }]}>{loadError}</Text> : undefined}
+          renderItem={({ item }) => (
+            <ChatItemView
+              row={item}
+              actions={finalReplies.has(item.id)}
+              onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
+              onReview={(itemId) =>
+                setDismissed((d) => {
+                  const next = new Set(d);
+                  next.delete(itemId);
+                  return next;
+                })
+              }
+            />
+          )}
+        />
+      )}
+      {!following && !empty ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Jump to latest" onPress={jumpToLatest} style={styles.jump}>
+          <Text style={styles.jumpText}>↓ Latest</Text>
+        </Pressable>
+      ) : null}
+      <View style={[styles.composerWrap, { paddingBottom: Math.max(insets.bottom, 10), paddingHorizontal: composerSide }]}>
+        {fileError || dictation.error ? (
+          <Text accessibilityLiveRegion="polite" style={styles.composerError}>
+            {fileError ?? dictation.error}
+          </Text>
+        ) : null}
+        {files.length > 0 ? (
+          <View style={styles.files}>
+            {files.map((f, i) => (
+              <View key={`${i}-${f.name}`} style={styles.file}>
+                <Text numberOfLines={1} style={styles.fileName}>
+                  {f.name}
+                </Text>
+                <Text style={styles.fileSize}>{sizeLabel(f.bytes)}</Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove ${f.name}`}
+                  hitSlop={12}
+                  onPress={() => {
+                    haptic.tap();
+                    chats.removeFile(id, i);
+                  }}
+                >
+                  <Text style={styles.fileRemove}>✕</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        <View style={styles.composer}>
+          <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
+            <View accessible accessibilityRole="button" accessibilityLabel="Attach, model and share" style={styles.more}>
+              <PlusIcon color={t.text} />
+            </View>
+          </MenuView>
+          <TextInput
+            ref={input}
+            value={draft}
+            onChangeText={setDraft}
+            placeholder={dictation.listening ? 'Listening…' : 'Message your agent'}
+            placeholderTextColor={t.muted}
+            accessibilityLabel="Message your agent"
+            multiline
+            style={styles.input}
+          />
+          {state.busy ? (
+            <Button label="Stop" compact onPress={stop} accessibilityLabel="Stop the run" />
+          ) : dictation.listening || (canDictate && !canSend) ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={dictation.listening ? 'Stop dictation' : 'Dictate a message'}
+              accessibilityHint={dictation.listening ? undefined : 'Speech is turned into text on this device'}
+              onPress={toggleDictation}
+              style={({ pressed }) => [styles.mic, dictation.listening && styles.micOn, pressed && styles.pressed]}
+            >
+              {dictation.listening ? <StopIcon color={t.scheme === 'light' ? '#FFFFFF' : t.bg} /> : <MicIcon color={t.text} />}
+            </Pressable>
+          ) : (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Send"
+              accessibilityState={{ disabled: !canSend }}
+              disabled={!canSend}
+              onPress={() => send()}
+              style={({ pressed }) => [styles.send, { opacity: canSend ? 1 : 0.4 }, pressed && styles.pressed]}
+            >
+              <Text style={styles.sendArrow} maxFontSizeMultiplier={1.2}>
+                ↑
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+      <ApprovalSheet
+        approval={sheetItem?.approval ?? null}
+        sending={sheetItem?.status === 'sending'}
+        where={where}
+        onChoose={(choice) => {
+          if (!sheetItem) return;
+          // Allow already confirmed with its own haptic in the hold button.
+          if (choice === 'deny') haptic.light();
+          void chats.resolve(id, sheetItem.id, choice);
+        }}
+        onDismiss={() => sheetItem && setDismissed((d) => new Set(d).add(sheetItem.id))}
+      />
+    </KeyboardAvoidingView>
+  );
+}
+
+const useStyles = themed((t) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: t.bg },
+    titleBar: {
+      minHeight: 52,
+      justifyContent: 'center',
+      paddingHorizontal: 20,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: t.divider,
+    },
+    titleBarText: { fontFamily: font.bold, fontSize: 17, color: t.text },
+    list: { paddingTop: 8, paddingBottom: 24 },
+    banner: { textAlign: 'center', fontFamily: font.medium, fontSize: 13, color: t.muted, paddingVertical: 6, paddingHorizontal: 16 },
+    reconnecting: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      marginHorizontal: 16,
+      marginTop: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      borderRadius: 12,
+      backgroundColor: t.raised,
+    },
+    reconnectingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.amberOutline },
+    reconnectingText: { flex: 1, fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: t.text },
+    empty: { flex: 1, justifyContent: 'center', gap: 10, paddingBottom: 40 },
+    emptyTitle: { fontFamily: font.heavy, fontSize: 24, lineHeight: 30, color: t.text, letterSpacing: -0.4 },
+    emptyBody: { fontSize: 15, lineHeight: 22, color: t.muted },
+    starters: { gap: 8, marginTop: 12 },
+    starter: {
+      alignSelf: 'flex-start',
+      paddingHorizontal: 14,
+      paddingVertical: 11,
+      borderRadius: radius.button,
+      borderWidth: 1,
+      borderColor: t.border,
+      backgroundColor: t.surface,
+    },
+    starterText: { fontFamily: font.semibold, fontSize: 15, color: t.text },
+    jump: {
+      position: 'absolute',
+      alignSelf: 'center',
+      bottom: 96,
+      minHeight: 36,
+      paddingHorizontal: 14,
+      borderRadius: 18,
+      justifyContent: 'center',
+      backgroundColor: t.raised,
+      borderWidth: 1,
+      borderColor: t.border,
+    },
+    jumpText: { fontFamily: font.bold, fontSize: 14, color: t.text },
+    composerWrap: {
+      paddingTop: 10,
+      gap: 8,
+      backgroundColor: t.bg,
+      borderTopWidth: StyleSheet.hairlineWidth,
+      borderTopColor: t.divider,
+    },
+    composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+    composerError: { fontSize: 13, lineHeight: 18, color: t.error, paddingHorizontal: 4 },
+    files: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    file: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      maxWidth: '100%',
+      minHeight: 36,
+      paddingLeft: 12,
+      paddingRight: 10,
+      borderRadius: 18,
+      backgroundColor: t.chipBg,
+    },
+    fileName: { flexShrink: 1, fontFamily: font.semibold, fontSize: 13, color: t.text },
+    fileSize: { fontSize: 13, color: t.muted },
+    fileRemove: { fontSize: 13, color: t.muted },
+    more: {
+      width: 44,
+      height: 44,
+      borderRadius: 22,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: t.raised,
+    },
+    mic: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: t.raised },
+    micOn: { backgroundColor: t.accent },
+    pressed: { opacity: 0.8, transform: [{ scale: 0.97 }] },
+    reconnectingAction: { minHeight: 32, justifyContent: 'center' },
+    reconnectingActionText: { fontFamily: font.bold, fontSize: 13, color: t.link },
+    input: {
+      flex: 1,
+      maxHeight: 140,
+      minHeight: 44,
+      borderWidth: 1,
+      borderColor: t.border,
+      backgroundColor: t.fieldBg,
+      borderRadius: radius.button,
+      paddingHorizontal: 16,
+      paddingTop: 11,
+      paddingBottom: 11,
+      fontSize: 16,
+      color: t.text,
+    },
+    send: { width: 44, height: 44, borderRadius: 22, backgroundColor: t.accent, alignItems: 'center', justifyContent: 'center' },
+    sendArrow: { fontFamily: font.heavy, fontSize: 20, color: t.scheme === 'light' ? '#FFFFFF' : t.bg, marginTop: -2 },
+  }),
+);

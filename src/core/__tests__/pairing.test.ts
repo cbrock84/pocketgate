@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import type { GatewayBook } from '../gatewayBook';
 
-import { hasPairingParams, parsePairing } from '../pairing';
+import { hasPairingParams, parsePairing, reviewPairing, type Pairing } from '../pairing';
 
 const enc = encodeURIComponent;
 
@@ -61,5 +62,35 @@ describe('hasPairingParams', () => {
   it('needs a url param', () => {
     expect(hasPairingParams({ url: 'https://a' })).toBe(true);
     expect(hasPairingParams({})).toBe(false);
+  });
+});
+
+describe('reviewPairing', () => {
+  const book: GatewayBook = {
+    gateways: [{ id: 'gw-1', name: 'Home', baseUrl: 'https://home.example', secret: 's', transport: 'api' }],
+    activeId: 'gw-1',
+    demo: false,
+  };
+  const pairing = (url: string, extra = ''): Pairing => {
+    const r = parsePairing(`pocketgate://connect?v=1&url=${encodeURIComponent(url)}${extra}`);
+    if (!r.ok) throw new Error(r.message);
+    return r.pairing;
+  };
+
+  it('shows the host first and labels the code-supplied name as a suggestion only', () => {
+    const r = reviewPairing(pairing('https://evil.example/p/x', '&k=abc&n=Home'), book);
+    expect(r).toMatchObject({ host: 'evil.example', path: '/p/x', suggestedName: 'Home', replaces: null, signIn: 'Key' });
+  });
+
+  it('warns when the code would replace the sign-in saved for an address', () => {
+    const r = reviewPairing(pairing('https://home.example', '&a=x&r=y&u=chris'), book);
+    expect(r.replaces).toBe('Home');
+    expect(r.signIn).toBe('Signed-in session for chris');
+  });
+
+  it('never exposes a secret', () => {
+    const r = reviewPairing(pairing('https://h.example', '&u=me&p=hunter2'), book);
+    expect(JSON.stringify(r)).not.toContain('hunter2');
+    expect(r.signIn).toBe('Username and password for me');
   });
 });

@@ -5,10 +5,11 @@ import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView,
 import { signIn, type DashboardTokens } from '../core/dashboardAuth';
 import { detectTransport } from '../core/detect';
 import type { SavedGateway } from '../core/gatewayBook';
-import { hasPairingParams, parsePairing, type Pairing } from '../core/pairing';
+import { hasPairingParams, parsePairing, reviewPairing, type Pairing } from '../core/pairing';
 import { normalizeBaseUrl } from '../core/url';
 import { gatewayFor, pkce, streamingFetch, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
+import { haptic } from '../ui/haptics';
 import { useReduceMotion } from '../ui/motion';
 import { QrScanner } from '../ui/QrScanner';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
@@ -21,16 +22,20 @@ const PAIR_COMMAND =
 export default function Connect() {
   const styles = useStyles();
   const t = useTheme();
-  const { connect: save } = useGatewayContext();
+  const { connect: save, book } = useGatewayContext();
   const reduceMotion = useReduceMotion();
   const params = useLocalSearchParams<Record<string, string>>();
+  // Opened from a gateway's menu in Settings: the saved entry is replaced, even at a new address.
+  // A pairing link never edits a saved entry, whatever it carries (D31).
+  const editing =
+    typeof params.edit === 'string' && !hasPairingParams(params) ? (book.gateways.find((g) => g.id === params.edit) ?? null) : null;
   const [scanning, setScanning] = useState(false);
-  const [manual, setManual] = useState(false);
+  const [manual, setManual] = useState(editing !== null);
   const [setup, setSetup] = useState(false);
   const [step, setStep] = useState<StepIndex>(0);
-  const [address, setAddress] = useState('');
+  const [address, setAddress] = useState(editing?.baseUrl ?? '');
   const [apiKey, setApiKey] = useState('');
-  const [name, setName] = useState('');
+  const [name, setName] = useState(editing?.name ?? '');
   // D13: a dashboard reachable from the network asks for the username and password of its web page.
   const [needsSignIn, setNeedsSignIn] = useState(false);
   const [needsKey, setNeedsKey] = useState(false);
@@ -38,7 +43,10 @@ export default function Connect() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const linkHandled = useRef(false);
+  // The last link handled, so a second, different link opened while this screen is up is not ignored.
+  const lastLink = useRef<string | null>(null);
+  // D31: a scanned code or opened link waits here until the person confirms. Nothing is sent before that.
+  const [pending, setPending] = useState<{ pairing: Pairing; source: 'link' | 'scan' } | null>(null);
 
   const animate = () => {
     if (!reduceMotion) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -56,12 +64,16 @@ export default function Connect() {
     });
     const report = await probe.testConnection();
     probe.dispose?.();
-    if (!report.ok) return setMessage(report.message);
+    if (!report.ok) {
+      haptic.error();
+      return setMessage(report.message);
+    }
     const renewed = latest as DashboardTokens | null;
     if (renewed && saved.login) {
       saved = { ...saved, secret: renewed.accessToken, login: { ...saved.login, refreshToken: renewed.refreshToken, provider: renewed.provider } };
     }
-    await save({ ...saved, name: label.trim() });
+    haptic.success();
+    await save({ ...saved, name: label.trim() || (editing?.name ?? ''), id: editing?.id });
     router.replace('/sessions');
   }
 
@@ -114,13 +126,16 @@ export default function Connect() {
 
   // A pocketgate://connect link opened from the Camera, Notes or Messages lands here with its fields as params.
   useEffect(() => {
-    if (linkHandled.current || !hasPairingParams(params)) return;
-    linkHandled.current = true;
+    if (!hasPairingParams(params)) return;
+    const signature = JSON.stringify(params);
+    if (lastLink.current === signature) return;
+    lastLink.current = signature;
     const parsed = parsePairing(params);
     // Drop the sign-in from the route so it is not kept in navigation state.
-    router.setParams({ url: undefined, a: undefined, r: undefined, k: undefined, p: undefined, u: undefined, pv: undefined, n: undefined, v: undefined });
+    router.setParams({ url: undefined, a: undefined, r: undefined, k: undefined, p: undefined, u: undefined, pv: undefined, n: undefined, v: undefined, edit: undefined });
     if (!parsed.ok) return setMessage(parsed.message);
-    void applyPairing(parsed.pairing);
+    setMessage(null);
+    setPending({ pairing: parsed.pairing, source: 'link' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
 
@@ -128,7 +143,17 @@ export default function Connect() {
     setScanning(false);
     const parsed = parsePairing(text);
     if (!parsed.ok) return setMessage(parsed.message);
-    void applyPairing(parsed.pairing);
+    setMessage(null);
+    setPending({ pairing: parsed.pairing, source: 'scan' });
+  }
+
+  function confirmPending() {
+    if (!pending) return;
+    const review = reviewPairing(pending.pairing, book);
+    // A replaced entry keeps the name the person gave it; the code's name is only a suggestion for a new one.
+    const p = review.replaces ? { ...pending.pairing, name: '' } : pending.pairing;
+    setPending(null);
+    void applyPairing(p);
   }
 
   function connectTyped() {
@@ -170,11 +195,23 @@ export default function Connect() {
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
         <Text accessibilityRole="header" style={styles.title}>
-          Connect your gateway
+          {editing ? `Update ${editing.name}` : 'Connect your gateway'}
         </Text>
         <Text style={styles.lede}>Scan the code your server shows. Nothing to type.</Text>
 
-        <Button label="Scan QR code" variant="amber" busy={busy && !manual} onPress={() => setScanning(true)} />
+        {pending ? (
+          <PairingConfirm
+            pairing={pending.pairing}
+            source={pending.source}
+            onConfirm={confirmPending}
+            onCancel={() => {
+              haptic.tap();
+              setPending(null);
+            }}
+          />
+        ) : (
+          <Button label="Scan QR code" variant="amber" busy={busy && !manual} onPress={() => setScanning(true)} />
+        )}
         {message && !manual ? (
           <Text accessibilityLiveRegion="polite" style={styles.error}>
             {message}
@@ -297,7 +334,7 @@ export default function Connect() {
           </Step>
           <Step index={1} current={step} title="Give it an HTTPS address" onOpen={() => go(1)}>
             <Text style={styles.body}>
-              The dashboard listens on 127.0.0.1:9119 (the API server on 8642). Tailscale gives it an address your phone
+              The dashboard listens on 127.0.0.1:9119 (the API server on 8642). Tailscale gives it an address this device
               can reach, with a valid certificate:
             </Text>
             <Code>{'tailscale serve 9119'}</Code>
@@ -324,6 +361,50 @@ export default function Connect() {
       </ScrollView>
       <QrScanner visible={scanning} onScan={onScan} onClose={() => setScanning(false)} />
     </KeyboardAvoidingView>
+  );
+}
+
+/** D31: the confirm step for a scanned code or opened link. The host is the biggest thing on it. */
+function PairingConfirm({
+  pairing,
+  source,
+  onConfirm,
+  onCancel,
+}: {
+  pairing: Pairing;
+  source: 'link' | 'scan';
+  onConfirm(): void;
+  onCancel(): void;
+}) {
+  const styles = useStyles();
+  const t = useTheme();
+  const { book } = useGatewayContext();
+  const r = reviewPairing(pairing, book);
+  return (
+    <View style={[styles.step, { borderColor: t.amberOutline, backgroundColor: t.surface }]} accessibilityLiveRegion="polite">
+      <Text accessibilityRole="header" style={styles.stepTitle}>
+        Connect to this server?
+      </Text>
+      <Text selectable style={[styles.confirmHost, mono]} accessibilityLabel={`Server ${r.host}${r.path}`}>
+        {r.host}
+        {r.path ? <Text style={{ color: t.muted }}>{r.path}</Text> : null}
+      </Text>
+      <Text style={styles.body}>
+        {source === 'link' ? 'From a link opened in another app.' : 'From the code you scanned.'} Only continue if this is
+        your own server: your messages, files and approvals will go to it.
+      </Text>
+      {r.replaces ? (
+        <Text style={[styles.body, { color: t.error }]}>Replaces the sign-in saved for “{r.replaces}”.</Text>
+      ) : (
+        <Text style={styles.hint}>New server. It becomes the one Pocketgate uses.</Text>
+      )}
+      <Text style={styles.hint}>Sign-in: {r.signIn}</Text>
+      {r.suggestedName && !r.replaces ? <Text style={styles.hint}>Name suggested by the code: {r.suggestedName}</Text> : null}
+      <View style={{ gap: 8, marginTop: 4 }}>
+        <Button label="Connect" variant={source === 'scan' ? 'amber' : 'secondary'} onPress={onConfirm} />
+        <Button label="Cancel" variant={source === 'scan' ? 'quiet' : 'primary'} onPress={onCancel} />
+      </View>
+    </View>
   );
 }
 
@@ -439,6 +520,7 @@ const useStyles = themed((t) =>
   disclosureHead: { flexDirection: 'row', alignItems: 'center', minHeight: 32 },
   disclosureTitle: { flex: 1, fontFamily: font.semibold, fontSize: 16, color: t.accent },
   disclosureChevron: { fontFamily: font.bold, fontSize: 20, color: t.accent },
+  confirmHost: { fontSize: 20, lineHeight: 28, color: t.text, marginVertical: 6 },
   code: { fontSize: 13, lineHeight: 20, color: t.codeText, backgroundColor: t.codeBg, borderRadius: radius.input, padding: 12 },
   }),
 );

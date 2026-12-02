@@ -1,29 +1,76 @@
-import { router, Stack, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { MenuView } from '@react-native-menu/menu';
+import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import type { PendingApproval } from '../core/chatStore';
+import { shortWhen, withDayHeaders, type Grouped } from '../core/dayGroups';
+import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { SessionSummary } from '../core/gateway';
+import { SIDEBAR_WIDTH } from '../core/layout';
+import { setAppearance, useAppearance } from '../platform/appearance';
+import { useKeyCommands } from '../platform/keyCommands';
 import { useChats, useGateway, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
+import { ChatPane } from '../ui/ChatPane';
+import { GateGlyph } from '../ui/GateGlyph';
+import { haptic } from '../ui/haptics';
+import { closeSwipeRows, SwipeRow, swipeJustHappened } from '../ui/SwipeRow';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
+import { useHover } from '../ui/useHover';
+import { useLayout } from '../ui/useLayout';
 
-function when(seconds: number | null): string {
-  if (!seconds) return '';
-  return new Date(seconds * 1000).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-}
-
-function openChat(id: string, title: string | null) {
+function pushChat(id: string, title: string | null) {
   router.push({ pathname: '/chat/[id]', params: { id, title: title ?? '' } });
 }
 
+interface Selection {
+  id: string;
+  title: string;
+}
+
+/**
+ * The Chats list. On a wide window it is a sidebar with the open chat beside
+ * it (D15); otherwise opening a chat pushes it full screen. Crossing the
+ * threshold either way (rotation, Split View, Stage Manager, folding) keeps
+ * the same chat open.
+ */
 export default function Sessions() {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const gateway = useGateway();
   const chats = useChats();
+  const focused = useIsFocused();
+  const { mode } = useLayout();
+  const twoPane = mode === 'twoPane';
+  const appearance = useAppearance();
+  const params = useLocalSearchParams<{ open?: string; title?: string }>();
+  const [selected, setSelected] = useState<Selection | null>(params.open ? { id: params.open, title: params.title ?? '' } : null);
+  const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
+
+  // A full-screen chat handed over after the window widened.
+  useEffect(() => {
+    if (params.open) setSelected({ id: params.open, title: params.title ?? '' });
+  }, [params.open, params.title]);
+
+  // The window narrowed with a chat open beside the list: keep it open, full screen.
+  useEffect(() => {
+    if (mode !== 'compact' || !selected) return;
+    pushChat(selected.id, selected.title);
+    setSelected(null);
+    router.setParams({ open: undefined, title: undefined });
+    // Only a change of mode should move the open chat.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  const openChat = useCallback(
+    (id: string, title: string | null) => {
+      if (twoPane) setSelected({ id, title: title ?? '' });
+      else pushChat(id, title);
+    },
+    [twoPane],
+  );
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -65,16 +112,48 @@ export default function Sessions() {
   useFocusEffect(
     useCallback(() => {
       void load();
-    }, [load]),
+      void chats.resync();
+    }, [load, chats]),
   );
+
+  // In two-pane mode the list stays on screen: refresh it when the open chat's
+  // run starts or ends, so its title and preview follow the conversation.
+  const selectedLive = selected ? chats.isLive(selected.id) : false;
+  useEffect(() => {
+    if (twoPane && selected) void load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedLive]);
 
   async function newChat() {
     try {
       const s = await gateway.createSession();
+      haptic.light();
       openChat(s.id, 'New chat');
+      if (twoPane) void load();
     } catch (e) {
       setError((e as Error).message);
     }
+  }
+
+  function rename(s: SessionSummary) {
+    // Alert.prompt is iOS only; Android keeps the server's title until it has a native prompt.
+    Alert.prompt(
+      'Rename chat',
+      undefined,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Save',
+          onPress: (text?: string) => {
+            const title = text?.trim();
+            if (!title || title === s.title) return;
+            gateway.renameSession(s.id, title).then(load, (e: Error) => setError(e.message));
+          },
+        },
+      ],
+      'plain-text',
+      s.title ?? '',
+    );
   }
 
   function confirmDelete(s: SessionSummary) {
@@ -83,27 +162,53 @@ export default function Sessions() {
       {
         text: 'Delete',
         style: 'destructive',
-        onPress: () => gateway.deleteSession(s.id).then(load, (e: Error) => setError(e.message)),
+        onPress: () =>
+          gateway.deleteSession(s.id).then(() => {
+            if (selected?.id === s.id) setSelected(null);
+            return load();
+          }, (e: Error) => setError(e.message)),
       },
     ]);
   }
 
-  const pending = chats.pendingApprovals();
-  const waiting = new Set(pending.map((p) => p.sessionId));
-  const titleOf = (id: string) => sessions?.find((s) => s.id === id)?.title ?? null;
+  useKeyCommands(
+    [
+      { input: 'n', modifiers: ['cmd'], title: 'New chat', run: () => void newChat() },
+      { input: 'f', modifiers: ['cmd'], title: 'Search chats', run: () => searchRef.current?.focus() },
+      { input: ',', modifiers: ['cmd'], title: 'Settings', run: () => router.push('/settings') },
+      { input: 'r', modifiers: ['cmd'], title: 'Refresh', run: () => void load() },
+    ],
+    focused,
+  );
+
+  const titleOf = (id: string) => chats.get(id).title || (sessions?.find((s) => s.id === id)?.title ?? null);
+  // One row per chat that needs the person: the exact command or question when this
+  // app is watching the run, and a plain "waiting" row when the server reports one it is not.
+  const needs: Need[] = [];
+  const waiting = chats.waitingChats();
+  for (const p of chats.pendingApprovals()) needs.push({ key: p.itemId, sessionId: p.sessionId, detail: p.approval.command ?? 'Wants to run a command', code: true, action: 'Review' });
+  for (const p of chats.pendingPrompts()) {
+    const q = p.prompt;
+    const detail = q.kind === 'clarify' ? (q.questions?.[0]?.question ?? 'Has a question for you') : q.kind === 'sudo' ? 'Needs the administrator password' : q.kind === 'secret' ? 'Needs a value from you' : 'Is waiting for you';
+    needs.push({ key: p.itemId, sessionId: p.sessionId, detail, code: false, action: 'Answer' });
+  }
+  for (const id of waiting) if (!needs.some((n) => n.sessionId === id)) needs.push({ key: `waiting-${id}`, sessionId: id, detail: 'Is waiting for you', code: false, action: 'Open' });
+  const pending = needs;
   const searching = results !== null;
   const rest = searching ? results : (sessions ?? []).filter((s) => !waiting.has(s.id));
+  const rows: Grouped<SessionSummary>[] = searching ? rest.map((item) => ({ kind: 'item', id: item.id, item })) : withDayHeaders(rest, new Date());
 
   const header = (
     <View style={styles.header}>
       <View style={styles.titleRow}>
-        <Text accessibilityRole="header" style={styles.largeTitle}>
+        <Text accessibilityRole="header" style={styles.largeTitle} maxFontSizeMultiplier={1.5}>
           Chats
         </Text>
-        <StatusPill demo={gateway.kind === 'demo'} name={gatewayName} />
+        <StatusPill demo={gateway.kind === 'demo'} name={gatewayName} reconnecting={chats.anyReconnecting()} />
       </View>
       {canSearch ? (
         <TextInput
+          ref={searchRef}
           value={query}
           onChangeText={setQuery}
           placeholder="Search chats"
@@ -121,40 +226,31 @@ export default function Sessions() {
         <View style={styles.section}>
           <Text style={[styles.sectionLabel, { color: t.amberText }]}>Needs you</Text>
           {pending.map((p) => (
-            <NeedsYouRow key={p.itemId} pending={p} title={titleOf(p.sessionId)} />
+            <NeedsYouRow key={p.key} need={p} title={titleOf(p.sessionId)} onOpen={openChat} />
           ))}
         </View>
       ) : null}
-      {!searching && rest.length > 0 && pending.length > 0 ? <Text style={styles.sectionLabel}>Recent</Text> : null}
     </View>
   );
 
-  return (
-    <View style={styles.screen}>
-      <Stack.Screen
-        options={{
-          headerRight: () => (
-            <Pressable accessibilityRole="button" onPress={() => router.push('/settings')} style={styles.headerButton}>
-              <Text style={styles.headerLink}>Settings</Text>
-            </Pressable>
-          ),
-        }}
-      />
+  const listPane = (
+    <View style={twoPane ? styles.sidebar : styles.screen}>
       {sessions === null && !error ? (
         <ActivityIndicator style={{ marginTop: 32 }} color={t.accent} />
       ) : (
         <FlatList
-          data={rest}
-          keyExtractor={(s) => s.id}
+          data={rows}
+          keyExtractor={(r) => r.id}
           ListHeaderComponent={header}
           contentContainerStyle={{ paddingBottom: 120 + insets.bottom }}
+          onScrollBeginDrag={closeSwipeRows}
           refreshControl={
             <RefreshControl
               tintColor={t.muted}
               refreshing={refreshing}
               onRefresh={async () => {
                 setRefreshing(true);
-                await load();
+                await Promise.all([load(), chats.resync()]);
                 setRefreshing(false);
               }}
             />
@@ -163,32 +259,34 @@ export default function Sessions() {
             searching ? (
               <Text style={styles.empty}>No chats match.</Text>
             ) : pending.length === 0 ? (
-              <Text style={styles.empty}>No chats yet. Start one below.</Text>
+              <View style={styles.emptyBox}>
+                <GateGlyph size={56} />
+                <Text style={styles.emptyTitle}>No chats yet</Text>
+                <Text style={styles.emptyBody}>Start one and your agent gets to work on your server.</Text>
+              </View>
             ) : undefined
           }
-          ItemSeparatorComponent={() => <View style={styles.separator} />}
-          renderItem={({ item }) => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityHint="Long press to delete"
-              onPress={() => openChat(item.id, item.title)}
-              onLongPress={() => confirmDelete(item)}
-              style={({ pressed }) => [styles.row, pressed && { backgroundColor: t.surface }]}
-            >
-              <View style={styles.rowTop}>
-                <Text numberOfLines={1} style={styles.rowTitle}>
-                  {item.title || 'Untitled chat'}
-                </Text>
-                {chats.isLive(item.id) ? <View style={styles.liveDot} accessibilityLabel="Running" /> : null}
-                <Text style={styles.meta}>{when(item.lastActive)}</Text>
-              </View>
-              {item.preview ? (
-                <Text numberOfLines={2} style={styles.preview}>
-                  {item.preview}
-                </Text>
-              ) : null}
-            </Pressable>
-          )}
+          ItemSeparatorComponent={({ leadingItem }: { leadingItem: Grouped<SessionSummary> }) =>
+            leadingItem.kind === 'item' ? <View style={styles.separator} /> : null
+          }
+          renderItem={({ item: row }) =>
+            row.kind === 'header' ? (
+              <Text accessibilityRole="header" style={[styles.sectionLabel, styles.dayHeader]}>
+                {row.title}
+              </Text>
+            ) : (
+              <SessionRow
+                item={row.item}
+                title={titleOf(row.item.id)}
+                live={chats.isLive(row.item.id)}
+                draft={chats.hasDraft(row.item.id)}
+                selected={twoPane && selected?.id === row.item.id}
+                onOpen={() => openChat(row.item.id, titleOf(row.item.id))}
+                onRename={Platform.OS === 'ios' ? () => rename(row.item) : undefined}
+                onDelete={() => confirmDelete(row.item)}
+              />
+            )
+          }
         />
       )}
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
@@ -196,22 +294,174 @@ export default function Sessions() {
       </View>
     </View>
   );
+
+  return (
+    <View style={styles.screen}>
+      <Stack.Screen
+        options={{
+          headerRight: () => (
+            <MenuView
+              actions={[
+                { id: 'new', title: 'New chat', image: 'square.and.pencil' },
+                {
+                  id: 'appearance',
+                  title: 'Appearance',
+                  image: 'circle.lefthalf.filled',
+                  subactions: APPEARANCE_CHOICES.map((c) => ({
+                    id: `appearance.${c.id}`,
+                    title: c.label,
+                    state: c.id === appearance ? ('on' as const) : ('off' as const),
+                  })),
+                },
+                { id: 'settings', title: 'Settings', image: 'gearshape' },
+              ]}
+              onPressAction={({ nativeEvent }) => {
+                const id = nativeEvent.event;
+                if (id === 'new') void newChat();
+                else if (id === 'settings') router.push('/settings');
+                else if (id.startsWith('appearance.')) setAppearance(parseAppearance(id.slice('appearance.'.length)));
+              }}
+            >
+              <View accessible accessibilityRole="button" accessibilityLabel="Menu" style={styles.headerButton}>
+                <Text style={styles.headerDots} maxFontSizeMultiplier={1.4}>
+                  •••
+                </Text>
+              </View>
+            </MenuView>
+          ),
+        }}
+      />
+      {twoPane ? (
+        <View style={styles.split}>
+          {listPane}
+          <View style={styles.detail}>
+            {selected ? (
+              <ChatPane id={selected.id} title={titleOf(selected.id) || selected.title || 'Chat'} showTitleBar />
+            ) : (
+              <View style={styles.detailEmpty}>
+                <GateGlyph size={64} />
+                <Text style={styles.emptyTitle}>Pick a chat</Text>
+                <Text style={styles.emptyBody}>Or start a new one. Anything waiting on you shows under Needs you.</Text>
+              </View>
+            )}
+          </View>
+        </View>
+      ) : (
+        listPane
+      )}
+    </View>
+  );
 }
 
-function StatusPill({ demo, name }: { demo: boolean; name: string | null }) {
+interface Need {
+  key: string;
+  sessionId: string;
+  detail: string;
+  /** A command, drawn in the mono face. */
+  code: boolean;
+  action: 'Review' | 'Answer' | 'Open';
+}
+
+function SessionRow({
+  item,
+  title,
+  live,
+  draft,
+  selected,
+  onOpen,
+  onRename,
+  onDelete,
+}: {
+  item: SessionSummary;
+  title: string | null;
+  live: boolean;
+  draft: boolean;
+  selected: boolean;
+  onOpen(): void;
+  onRename?(): void;
+  onDelete(): void;
+}) {
   const styles = useStyles();
   const t = useTheme();
+  const [hovered, hover] = useHover();
+  return (
+    // Swipe left for the quick path. Long press on touch, or a secondary click with a trackpad or mouse, opens a native menu.
+    <SwipeRow
+      actions={[
+        ...(onRename ? [{ label: 'Rename', onPress: onRename }] : []),
+        { label: 'Delete', destructive: true, onPress: onDelete },
+      ]}
+    >
+    <MenuView
+      shouldOpenOnLongPress
+      actions={[
+        { id: 'open', title: 'Open' },
+        ...(onRename ? [{ id: 'rename', title: 'Rename' }] : []),
+        { id: 'delete', title: 'Delete', attributes: { destructive: true } },
+      ]}
+      onPressAction={({ nativeEvent }) =>
+        nativeEvent.event === 'delete' ? onDelete() : nativeEvent.event === 'rename' ? onRename?.() : onOpen()
+      }
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityState={{ selected }}
+        accessibilityActions={[
+          ...(onRename ? [{ name: 'rename', label: 'Rename chat' }] : []),
+          { name: 'delete', label: 'Delete chat' },
+        ]}
+        onAccessibilityAction={(e) => (e.nativeEvent.actionName === 'delete' ? onDelete() : e.nativeEvent.actionName === 'rename' ? onRename?.() : undefined)}
+        onPress={() => (swipeJustHappened() ? undefined : onOpen())}
+        {...hover}
+        style={({ pressed }) => [
+          styles.row,
+          (hovered || pressed) && { backgroundColor: t.surface },
+          selected && { backgroundColor: t.raised },
+        ]}
+      >
+        <View style={styles.rowTop}>
+          <Text numberOfLines={1} style={styles.rowTitle}>
+            {title || 'Untitled chat'}
+          </Text>
+          {live ? <View style={styles.liveDot} accessibilityLabel="Running" /> : null}
+          {draft ? <Text style={styles.draft}>Draft</Text> : null}
+          <Text style={styles.meta}>{shortWhen(item.lastActive, new Date())}</Text>
+        </View>
+        {item.preview ? (
+          <Text numberOfLines={2} style={styles.preview}>
+            {item.preview}
+          </Text>
+        ) : null}
+      </Pressable>
+    </MenuView>
+    </SwipeRow>
+  );
+}
+
+function StatusPill({ demo, name, reconnecting }: { demo: boolean; name: string | null; reconnecting: boolean }) {
+  const styles = useStyles();
+  const t = useTheme();
+  if (reconnecting) {
+    return (
+      <View style={styles.pill} accessibilityLiveRegion="polite">
+        <View style={[styles.pillDot, { backgroundColor: t.amberOutline }]} />
+        <Text style={styles.pillText} numberOfLines={1} maxFontSizeMultiplier={1.4}>
+          Reconnecting…
+        </Text>
+      </View>
+    );
+  }
   return (
     <View style={styles.pill}>
       <View style={[styles.pillDot, { backgroundColor: demo ? t.accent : t.success }]} />
-      <Text style={styles.pillText} numberOfLines={1}>
+      <Text style={styles.pillText} numberOfLines={1} maxFontSizeMultiplier={1.4}>
         {demo ? 'Demo' : (name ?? 'Connected')}
       </Text>
     </View>
   );
 }
 
-function NeedsYouRow({ pending, title }: { pending: PendingApproval; title: string | null }) {
+function NeedsYouRow({ need, title, onOpen }: { need: Need; title: string | null; onOpen(id: string, title: string | null): void }) {
   const styles = useStyles();
   return (
     <View style={styles.needs}>
@@ -219,17 +469,17 @@ function NeedsYouRow({ pending, title }: { pending: PendingApproval; title: stri
         <Text numberOfLines={1} style={styles.needsTitle}>
           {title || 'Chat'}
         </Text>
-        <Text numberOfLines={1} style={[styles.needsCommand, mono]}>
-          {pending.approval.command ?? 'Wants to run a command'}
+        <Text numberOfLines={need.code ? 1 : 2} style={[styles.needsCommand, need.code && mono]}>
+          {need.detail}
         </Text>
       </View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`Review the command in ${title || 'this chat'}`}
-        onPress={() => openChat(pending.sessionId, title)}
-        style={({ pressed }) => [styles.review, pressed && { opacity: 0.85 }]}
+        accessibilityLabel={`${need.action} ${title || 'this chat'}`}
+        onPress={() => onOpen(need.sessionId, title)}
+        style={({ pressed }) => [styles.review, pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] }]}
       >
-        <Text style={styles.reviewText}>Review</Text>
+        <Text style={styles.reviewText}>{need.action}</Text>
       </Pressable>
     </View>
   );
@@ -239,10 +489,10 @@ const useStyles = themed((t) =>
   StyleSheet.create({
   screen: { flex: 1, backgroundColor: t.bg },
   header: { paddingHorizontal: 20, paddingBottom: 4, gap: 14 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  titleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   largeTitle: { ...largeTitle, color: t.text },
   headerButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end', marginRight: Platform.OS === 'web' ? 20 : 0 },
-  headerLink: { fontFamily: font.semibold, fontSize: 16, color: t.link },
+  headerDots: { fontFamily: font.bold, fontSize: 18, letterSpacing: 1, color: t.link },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -253,7 +503,7 @@ const useStyles = themed((t) =>
     backgroundColor: t.raised,
   },
   pillDot: { width: 7, height: 7, borderRadius: 4 },
-  pillText: { fontFamily: font.semibold, fontSize: 13, color: t.muted, maxWidth: 140 },
+  pillText: { fontFamily: font.semibold, fontSize: 13, color: t.muted, maxWidth: 200, flexShrink: 1 },
   section: { gap: 8 },
   sectionLabel: { fontFamily: font.bold, fontSize: 13, color: t.muted, textTransform: 'uppercase', letterSpacing: 1 },
   needs: {
@@ -276,9 +526,18 @@ const useStyles = themed((t) =>
   rowTitle: { flex: 1, fontFamily: font.semibold, fontSize: 16, color: t.text },
   liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.accent },
   meta: { fontSize: 13, color: t.muted },
+  draft: { fontFamily: font.bold, fontSize: 12, color: t.accent },
+  dayHeader: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 4 },
   preview: { fontSize: 14, lineHeight: 20, color: t.muted },
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: t.divider, marginLeft: 20 },
   empty: { textAlign: 'center', marginTop: 48, fontSize: 15, color: t.muted },
+  emptyBox: { alignItems: 'center', gap: 8, marginTop: 56, paddingHorizontal: 32 },
+  emptyTitle: { fontFamily: font.heavy, fontSize: 20, color: t.text, textAlign: 'center', marginTop: 4 },
+  emptyBody: { fontSize: 15, lineHeight: 22, color: t.muted, textAlign: 'center', maxWidth: 360 },
+  split: { flex: 1, flexDirection: 'row' },
+  sidebar: { width: SIDEBAR_WIDTH, backgroundColor: t.bg, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: t.divider },
+  detail: { flex: 1 },
+  detailEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 32 },
   error: { fontSize: 14, lineHeight: 20, color: t.error },
     search: {
       borderWidth: 1,

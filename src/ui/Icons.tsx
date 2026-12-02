@@ -1,0 +1,41 @@
+import Svg, { Path, Rect } from 'react-native-svg';
+
+interface Props {
+  color: string;
+  size?: number;
+}
+
+const stroke = { strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none' } as const;
+
+export function PlusIcon({ color, size = 22 }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path d="M12 5v14M5 12h14" stroke={color} {...stroke} />
+    </Svg>
+  );
+}
+
+export function MicIcon({ color, size = 22 }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Rect x={9} y={3} width={6} height={11} rx={3} stroke={color} {...stroke} />
+      <Path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" stroke={color} {...stroke} />
+    </Svg>
+  );
+}
+
+export function StopIcon({ color, size = 22 }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Rect x={7} y={7} width={10} height={10} rx={2} fill={color} />
+    </Svg>
+  );
+}
+
+export function ClipIcon({ color, size = 14 }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path d="M20 11.5l-8.2 8.2a5 5 0 0 1-7.1-7.1l8.5-8.5a3.4 3.4 0 0 1 4.8 4.8l-8.4 8.4a1.8 1.8 0 0 1-2.5-2.5l7.6-7.6" stroke={color} {...stroke} />
+    </Svg>
+  );
+}

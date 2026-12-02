@@ -12,6 +12,7 @@
  * signs in once with it and keeps only the resulting tokens.
  * Pure TS: parsed by hand, not with `URL`.
  */
+import type { GatewayBook } from './gatewayBook';
 import { normalizeBaseUrl } from './url';
 
 export type Pairing =
@@ -90,4 +91,39 @@ function decode(s: string): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * What the confirm step shows before a scanned code or opened link is used
+ * (security pass, D31). Nothing is sent to the code's server until the person
+ * confirms: a link from a web page or message could otherwise point the app at
+ * a server someone else runs, and every later prompt and file would go there.
+ */
+export interface PairingReview {
+  /** Host and port, as the app will contact it. The largest thing on the sheet. */
+  host: string;
+  path: string;
+  /** The `n=` label, which whoever made the code chose. Shown as a suggestion only. */
+  suggestedName: string;
+  /** Name of the saved gateway whose sign-in this replaces, or null for a new server. */
+  replaces: string | null;
+  signIn: string;
+}
+
+export function reviewPairing(p: Pairing, book: GatewayBook): PairingReview {
+  const rest = p.baseUrl.replace(/^https:\/\//i, '');
+  const slash = rest.indexOf('/');
+  const host = slash === -1 ? rest : rest.slice(0, slash);
+  const path = slash === -1 ? '' : rest.slice(slash);
+  const existing = book.gateways.find((g) => g.baseUrl === p.baseUrl);
+  const who = p.kind === 'key' ? '' : p.username;
+  const signIn =
+    p.kind === 'tokens'
+      ? who
+        ? `Signed-in session for ${who}`
+        : 'Signed-in session'
+      : p.kind === 'signIn'
+        ? `Username and password for ${who}`
+        : 'Key';
+  return { host, path, suggestedName: p.name, replaces: existing?.name ?? null, signIn };
 }

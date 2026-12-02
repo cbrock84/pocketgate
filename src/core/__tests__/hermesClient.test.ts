@@ -220,7 +220,13 @@ describe('HermesClient runs transport (D9)', () => {
     ]);
     const events: ChatEvent[] = [];
     await client.sendMessage('s', 'x', (e) => events.push(e)).done;
-    expect(events.map((e) => e.type)).toEqual(['run.started', 'run.terminal', 'done']);
+    expect(events.map((e) => (e.type === 'connection' ? `connection:${e.state}` : e.type))).toEqual([
+      'run.started',
+      'connection:reconnecting',
+      'connection:live',
+      'run.terminal',
+      'done',
+    ]);
   });
 
   it('asks for the stored transcript when the event backlog was truncated', async () => {

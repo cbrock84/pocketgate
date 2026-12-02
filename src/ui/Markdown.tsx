@@ -1,7 +1,9 @@
-import { memo, useMemo, type ReactNode } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { isSafeLink, parseMarkdown, type Block, type Inline } from '../core/markdown';
+import { haptic } from './haptics';
 import { font, radius, themed, useTheme } from './theme';
 
 interface Props {
@@ -43,16 +45,7 @@ function BlockView({ block, last, trailing }: { block: Block; last: boolean; tra
         </Text>
       );
     case 'code':
-      return (
-        <View style={styles.codeBlock}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-            <Text selectable style={styles.codeText}>
-              {block.text}
-              {tail}
-            </Text>
-          </ScrollView>
-        </View>
-      );
+      return <CodeBlock text={block.text} tail={tail} />;
     case 'list':
       return (
         <View style={styles.list}>
@@ -78,6 +71,43 @@ function BlockView({ block, last, trailing }: { block: Block; last: boolean; tra
     case 'rule':
       return <View style={styles.rule} />;
   }
+}
+
+/** A code block with its own Copy: the thing people most often take out of a reply. */
+function CodeBlock({ text, tail }: { text: string; tail: ReactNode }) {
+  const styles = useStyles();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  return (
+    <View style={styles.codeBlock}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+        <Text selectable style={styles.codeText}>
+          {text}
+          {tail}
+        </Text>
+      </ScrollView>
+      {tail ? null : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={copied ? 'Copied' : 'Copy code'}
+          hitSlop={10}
+          onPress={() =>
+            void Clipboard.setStringAsync(text).then(() => {
+              haptic.tap();
+              setCopied(true);
+            })
+          }
+          style={({ pressed }) => [styles.codeCopy, pressed && { opacity: 0.6 }]}
+        >
+          <Text style={styles.codeCopyText}>{copied ? 'Copied' : 'Copy'}</Text>
+        </Pressable>
+      )}
+    </View>
+  );
 }
 
 function Inlines({ nodes }: { nodes: Inline[] }) {
@@ -143,6 +173,8 @@ const useStyles = themed((t) =>
     inlineCode: { fontFamily: font.mono, fontSize: 14, color: t.text, backgroundColor: t.raised },
     codeBlock: { backgroundColor: t.codeBg, borderRadius: radius.input, paddingHorizontal: 14, paddingVertical: 12 },
     codeText: { fontFamily: font.mono, fontSize: 13, lineHeight: 20, color: t.codeText },
+    codeCopy: { alignSelf: 'flex-end', minHeight: 28, justifyContent: 'center', marginTop: 6 },
+    codeCopyText: { fontFamily: font.semibold, fontSize: 13, color: t.codeMuted },
     list: { gap: 4 },
     item: { flexDirection: 'row', gap: 8 },
     marker: { color: t.muted, minWidth: 16 },

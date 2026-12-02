@@ -22,7 +22,7 @@ export async function detectTransport(fetch: FetchLike, baseUrl: string): Promis
   } catch {
     return {
       ok: false,
-      message: `Could not reach ${baseUrl}. Check that Hermes is running and that this phone can reach it (for example, over Tailscale).`,
+      message: `Could not reach ${baseUrl}. Check that Hermes is running and that this device can reach it (for example, over Tailscale).`,
     };
   }
   if (res.ok) {
