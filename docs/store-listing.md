@@ -105,3 +105,5 @@ The web build needs `react-dom` and `react-native-web` installed temporarily and
 - **Privacy policy URL.** Drafted at https://chrisbrockllc.com/privacy/pocketgate (support: /support/pocketgate) in cbrock84/chrisbrockllc-com PR 19; live once deployed. Chris chose on 2026-12-01 to wait for that site, so submission waits on it. Not reviewed by a lawyer.
 - **Category.** Developer Tools is a guess. Productivity is the alternative.
 - **Screenshots come from the web build, not a device.** They show the same screens but no system status bar. Retake them from the TestFlight build before submitting.
+
+Store set (uploaded 2026-12-02): `store/app-store/captioned/` in the studio frame; social cards in `store/social/`. See D39.
