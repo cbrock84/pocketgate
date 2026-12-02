@@ -313,11 +313,13 @@ export default function Sessions() {
                     state: c.id === appearance ? ('on' as const) : ('off' as const),
                   })),
                 },
+                ...(gateway.server ? [{ id: 'server', title: 'Server', image: 'server.rack' }] : []),
                 { id: 'settings', title: 'Settings', image: 'gearshape' },
               ]}
               onPressAction={({ nativeEvent }) => {
                 const id = nativeEvent.event;
                 if (id === 'new') void newChat();
+                else if (id === 'server') router.push('/server');
                 else if (id === 'settings') router.push('/settings');
                 else if (id.startsWith('appearance.')) setAppearance(parseAppearance(id.slice('appearance.'.length)));
               }}

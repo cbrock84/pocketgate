@@ -7,6 +7,7 @@
  */
 
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
+import type { ServerSource } from './serverStats';
 
 export interface SessionSummary {
   id: string;
@@ -99,6 +100,8 @@ export interface Gateway {
   dispose?(): void;
   /** Full-text search of stored sessions. Only the dashboard offers it (D11). */
   searchSessions?(query: string): Promise<SessionSummary[]>;
+  /** Host stats, usage, scheduled jobs and status for the Server tab (D43). Dashboard and demo only. */
+  readonly server?: ServerSource;
   /** Answer a question, a secret or sudo request, or skip a prompt the app cannot draw. */
   answerPrompt?(prompt: PromptRequest, answer: PromptAnswer): Promise<void>;
   /** Sessions the server is running now. Lets a reopened app find runs that wait on the person. */
