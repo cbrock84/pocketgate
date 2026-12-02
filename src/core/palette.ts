@@ -1,5 +1,5 @@
 /**
- * Gate palette (docs/decisions.md D5, contrast fixes D43). Plain data, so the
+ * Gate palette (docs/decisions.md D5, contrast fixes D44). Plain data, so the
  * contrast rules in `__tests__/palette.test.ts` run without a renderer.
  */
 
