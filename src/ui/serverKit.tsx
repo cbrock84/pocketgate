@@ -1,5 +1,5 @@
 /**
- * Shared pieces of the Server tab screens (D18): polling, cards, the
+ * Shared pieces of the Server tab screens (D43): polling, cards, the
  * "Needs you" strip and the demo label.
  */
 

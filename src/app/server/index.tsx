@@ -15,7 +15,7 @@ import { Gauge, Sparkline } from '../../ui/charts';
 import { Card, DemoNote, NeedsYou, Notice, ServerPage, Stat, useCardWidth, usePoll, useServerSource, useServerStyles } from '../../ui/serverKit';
 import { useTheme } from '../../ui/theme';
 
-/** Server overview (D18): health, live CPU while open, today's usage. */
+/** Server overview (D43): health, live CPU while open, today's usage. */
 export default function ServerOverview() {
   const { server, demo } = useServerSource();
   if (!server) {

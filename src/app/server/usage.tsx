@@ -16,7 +16,7 @@ const WINDOWS = [
   { value: 90, label: '90 days' },
 ] as const;
 
-/** Token usage and cost by day, model and tool (D18). */
+/** Token usage and cost by day, model and tool (D43). */
 export default function ServerUsage() {
   const { server, demo } = useServerSource();
   const styles = useServerStyles();

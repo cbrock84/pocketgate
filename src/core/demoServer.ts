@@ -1,5 +1,5 @@
 /**
- * Canned Server tab data for demo mode (D18). Built as the raw Hermes response
+ * Canned Server tab data for demo mode (D43). Built as the raw Hermes response
  * shapes and run through the same parsers, so the demo exercises the real path.
  * Every figure is invented and the screen labels it as a demo.
  */

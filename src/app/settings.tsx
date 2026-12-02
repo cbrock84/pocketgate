@@ -1,19 +1,53 @@
+import { MenuView } from '@react-native-menu/menu';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { Alert, Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { APPEARANCE_CHOICES } from '../core/appearance';
+import type { CheckStep } from '../core/gateway';
 import { hostOf, type SavedGateway } from '../core/gatewayBook';
 import { READABLE_WIDTH } from '../core/layout';
+import { setAppearance, useAppearance } from '../platform/appearance';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
+import { haptic } from '../ui/haptics';
 import { themed, useTheme, font, radius } from '../ui/theme';
+
+// The privacy policy has to be reachable inside the app, not only on the store page (App Review 5.1.1).
+const LINKS = [
+  { label: 'Privacy policy', url: 'https://chrisbrockllc.com/privacy/pocketgate' },
+  { label: 'Help and support', url: 'https://chrisbrockllc.com/support/pocketgate' },
+  { label: 'Report a problem', url: 'https://github.com/cbrock84/pocketgate/issues' },
+  { label: 'Source code', url: 'https://github.com/cbrock84/pocketgate' },
+] as const;
 
 export default function Settings() {
   const styles = useStyles();
   const t = useTheme();
-  const { state, book, switchTo, forget, signOut } = useGatewayContext();
+  const { state, book, switchTo, forget, signOut, rename } = useGatewayContext();
+  const appearance = useAppearance();
   const profile = state.status === 'ready' ? state.profile : null;
   const activeId = profile?.mode === 'hermes' ? profile.gateway.id : null;
+  const gateway = state.status === 'ready' ? state.gateway : null;
+  const [steps, setSteps] = useState<CheckStep[] | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const runCheck = async () => {
+    if (!gateway?.diagnose) return;
+    setChecking(true);
+    try {
+      const result = await gateway.diagnose();
+      setSteps(result);
+      if (result.some((s) => s.status === 'failed')) haptic.error();
+      else haptic.success();
+    } catch (e) {
+      setSteps([{ id: 'reach', label: 'Connection check', status: 'failed', detail: (e as Error).message }]);
+      haptic.error();
+    } finally {
+      setChecking(false);
+    }
+  };
 
   const confirmForget = (g: SavedGateway) =>
     Alert.alert(
@@ -33,6 +67,19 @@ export default function Settings() {
       },
     ]);
 
+  const promptRename = (g: SavedGateway) =>
+    // Alert.prompt is iOS only; Android renames by adding the gateway again.
+    Alert.prompt(
+      'Rename gateway',
+      'Only the name on this device changes.',
+      (text) => {
+        const name = text.trim();
+        if (name && name !== g.name) void rename(g.id, name);
+      },
+      'plain-text',
+      g.name,
+    );
+
   return (
     <ScrollView style={styles.flex} contentContainerStyle={styles.screen}>
       <Text accessibilityRole="header" style={styles.label}>
@@ -49,7 +96,11 @@ export default function Settings() {
                 accessibilityState={{ selected: active }}
                 accessibilityLabel={`${g.name}, ${g.transport === 'dashboard' ? 'dashboard' : 'basic mode'}${active ? ', in use' : ''}`}
                 accessibilityHint={active ? undefined : 'Switches to this gateway'}
-                onPress={() => (active ? undefined : void switchTo(g.id).then(() => router.replace('/sessions')))}
+                onPress={() => {
+                  if (active) return;
+                  haptic.tap();
+                  void switchTo(g.id).then(() => router.replace('/sessions'));
+                }}
                 style={styles.rowMain}
               >
                 <View style={[styles.dot, { backgroundColor: active ? t.accent : 'transparent', borderColor: active ? t.accent : t.border }]} />
@@ -62,9 +113,22 @@ export default function Settings() {
                   </Text>
                 </View>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${g.login ? 'Sign out of' : 'Forget'} ${g.name}`} hitSlop={8} onPress={() => confirmForget(g)}>
-                <Text style={[styles.small, { color: t.error }]}>{g.login ? 'Sign out' : 'Forget'}</Text>
-              </Pressable>
+              <MenuView
+                actions={[
+                  ...(Platform.OS === 'ios' ? [{ id: 'rename', title: 'Rename', image: 'pencil' }] : []),
+                  { id: 'edit', title: g.login ? 'Sign in again' : 'Change address or key', image: 'slider.horizontal.3' },
+                  { id: 'forget', title: g.login ? 'Sign out' : 'Forget', image: 'trash', attributes: { destructive: true } },
+                ]}
+                onPressAction={({ nativeEvent }) => {
+                  if (nativeEvent.event === 'rename') promptRename(g);
+                  else if (nativeEvent.event === 'edit') router.push({ pathname: '/connect', params: { edit: g.id } });
+                  else if (nativeEvent.event === 'forget') confirmForget(g);
+                }}
+              >
+                <View accessible accessibilityRole="button" accessibilityLabel={`Options for ${g.name}`} hitSlop={8} style={styles.more}>
+                  <Text style={styles.moreDots}>•••</Text>
+                </View>
+              </MenuView>
             </View>
           );
         })}
@@ -74,6 +138,89 @@ export default function Settings() {
         <Button label="Leave demo mode" variant="quiet" onPress={() => signOut().then(() => router.replace('/'))} />
       ) : null}
 
+      <Text accessibilityRole="header" style={styles.label}>
+        Appearance
+      </Text>
+      <View accessibilityRole="radiogroup" style={styles.segments}>
+        {APPEARANCE_CHOICES.map((c) => {
+          const on = c.id === appearance;
+          return (
+            <Pressable
+              key={c.id}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+              onPress={() => {
+                if (on) return;
+                haptic.tap();
+                setAppearance(c.id);
+              }}
+              style={[styles.segment, on && styles.segmentOn]}
+            >
+              <Text style={[styles.segmentText, on && styles.segmentTextOn]}>{c.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {gateway?.diagnose ? (
+        <>
+          <Text accessibilityRole="header" style={styles.label}>
+            Connection
+          </Text>
+          <View style={styles.card}>
+            {steps === null ? (
+              <Text style={[styles.small, styles.cardNote]}>
+                Checks each step between this device and your server, and says which one fails.
+              </Text>
+            ) : (
+              steps.map((step, i) => (
+                <View
+                  key={step.id}
+                  accessible
+                  accessibilityLabel={`${step.label}: ${step.status === 'ok' ? 'passed' : step.status === 'failed' ? 'failed' : 'not checked'}${step.detail ? `. ${step.detail}` : ''}`}
+                  style={[styles.check, i > 0 && styles.rowDivider]}
+                >
+                  <Text style={[styles.mark, { color: step.status === 'ok' ? t.success : step.status === 'failed' ? t.error : t.muted }]}>
+                    {step.status === 'ok' ? '✓' : step.status === 'failed' ? '✕' : '–'}
+                  </Text>
+                  <View style={styles.rowText}>
+                    <Text style={[styles.value, step.status === 'skipped' && { color: t.muted }]}>{step.label}</Text>
+                    {step.detail ? (
+                      <Text selectable style={styles.small}>
+                        {step.detail}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              ))
+            )}
+          </View>
+          <Button
+            label={steps ? 'Check again' : 'Check connection'}
+            variant="secondary"
+            busy={checking}
+            onPress={() => void runCheck()}
+          />
+        </>
+      ) : null}
+
+      <Text accessibilityRole="header" style={styles.label}>
+        About
+      </Text>
+      <View style={styles.card}>
+        {LINKS.map((link, i) => (
+          <Pressable
+            key={link.url}
+            accessibilityRole="link"
+            onPress={() => void Linking.openURL(link.url)}
+            style={({ pressed }) => [styles.row, i > 0 && styles.rowDivider, styles.linkRow, pressed && { opacity: 0.6 }]}
+          >
+            <Text style={styles.value}>{link.label}</Text>
+            <Text style={styles.small}>↗</Text>
+          </Pressable>
+        ))}
+      </View>
+
       <Text style={styles.small}>
         Basic mode uses the gateway API server. The dashboard adds search and survives dropped connections; Basic mode
         will be reviewed for removal in mid-2027.
@@ -82,9 +229,6 @@ export default function Settings() {
         Pocketgate {Constants.expoConfig?.version ?? ''} is free, open-source (MIT), and not affiliated with Nous
         Research. It talks only to your gateways and collects no data.
       </Text>
-      <Pressable accessibilityRole="link" onPress={() => Linking.openURL('https://github.com/cbrock84/pocketgate')}>
-        <Text style={[styles.small, { color: t.link }]}>Source code on GitHub</Text>
-      </Pressable>
     </ScrollView>
   );
 }
@@ -98,6 +242,17 @@ const useStyles = themed((t) =>
     rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.divider },
     rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
     rowText: { flex: 1, gap: 2 },
+    cardNote: { paddingVertical: 12 },
+    check: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingVertical: 12 },
+    mark: { width: 16, fontFamily: font.bold, fontSize: 16, lineHeight: 22, textAlign: 'center' },
+    linkRow: { justifyContent: 'space-between', minHeight: 48 },
+    more: { minWidth: 44, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
+    moreDots: { fontFamily: font.bold, fontSize: 16, letterSpacing: 1, color: t.muted },
+    segments: { flexDirection: 'row', backgroundColor: t.surface, borderRadius: radius.card, padding: 4, gap: 4 },
+    segment: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.card - 4 },
+    segmentOn: { backgroundColor: t.bg },
+    segmentText: { fontFamily: font.semibold, fontSize: 15, color: t.muted },
+    segmentTextOn: { color: t.text },
     dot: { width: 12, height: 12, borderRadius: 6, borderWidth: 1.5 },
     label: { fontFamily: font.bold, fontSize: 13, color: t.muted, textTransform: 'uppercase', letterSpacing: 1 },
     value: { fontFamily: font.semibold, fontSize: 16, color: t.text },

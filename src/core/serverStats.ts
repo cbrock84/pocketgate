@@ -1,6 +1,6 @@
 /**
  * Server tab data: host stats, token usage, scheduled jobs and gateway status
- * from the Hermes dashboard (Phase 1 of the Server dashboard, D18).
+ * from the Hermes dashboard (Phase 1 of the Server dashboard, D43).
  *
  * Shapes are read from Hermes source (hermes_cli/web_routers/status.py,
  * analytics.py, cron.py; persistence/sqlite/conversation/usage_analytics.py).

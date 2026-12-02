@@ -1,5 +1,5 @@
 name: Uptime
-# Checks the dashboard's /api/health every 5 minutes from outside the VPS (D18).
+# Checks the dashboard's /api/health every 5 minutes from outside the VPS (D43).
 # A failed run is the alert: GitHub emails the repository owner when a
 # scheduled workflow fails. Scheduled workflows run only from the default
 # branch, and GitHub can delay a run by several minutes under load.

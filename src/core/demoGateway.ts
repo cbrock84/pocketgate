@@ -7,9 +7,9 @@
  * here touches the network. Every reply is labeled as a demo in the UI.
  */
 
-import type { ApprovalChoice, ApprovalRequest, ChatEvent } from './events';
+import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import { demoServer } from './demoServer';
-import type { ConnectionReport, Gateway, HistoryMessage, SessionSummary, StreamHandle } from './gateway';
+import type { Attachment, CheckStep, ConnectionReport, Gateway, HistoryMessage, ModelChoice, ModelList, SessionSummary, StreamHandle } from './gateway';
 import type { ServerSource } from './serverStats';
 
 export interface DemoOptions {
@@ -45,10 +45,24 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
       ],
     ],
   },
+  {
+    title: 'Why is the site slow?',
+    messages: [
+      ['user', 'The site felt slow this morning. What happened?'],
+      ['tool', 'uptime\n 09:12:04 up 41 days, load average: 6.21, 5.80, 3.10', 'terminal'],
+      ['tool', 'ps aux --sort=-%cpu | head -3\npostgres  autovacuum worker  96.0', 'terminal'],
+      [
+        'assistant',
+        'Load peaked around **9:10 AM** while Postgres ran an autovacuum on the `events` table. It finished on its own after 14 minutes.\n\nTo move that work off peak hours:\n\n```sql\nALTER TABLE events SET (autovacuum_vacuum_scale_factor = 0.05);\n```\n\nSay the word and I will apply it. I will ask before running anything that changes the database.',
+      ],
+    ],
+  },
 ];
 
 export class DemoGateway implements Gateway {
   readonly kind = 'demo' as const;
+  /** Files are accepted and named back; nothing leaves the phone. */
+  readonly attachments = true;
   private readonly stepMs: number;
   private readonly now: () => number;
   private sessions: DemoSession[] = [];
@@ -56,6 +70,8 @@ export class DemoGateway implements Gateway {
   private pending = new Map<string, (choice: ApprovalChoice) => void>();
   private cancels = new Map<string, () => void>();
   readonly server: ServerSource;
+  private asked = new Map<string, (answer: PromptAnswer) => void>();
+  private model = 'demo-large';
 
   constructor(options: DemoOptions = {}) {
     this.stepMs = options.stepMs ?? 350;
@@ -92,6 +108,19 @@ export class DemoGateway implements Gateway {
       .map((s) => ({ ...s.summary }));
   }
 
+  /** Titles and message text, matched on the phone. Nothing is sent anywhere. */
+  async searchSessions(query: string): Promise<SessionSummary[]> {
+    const q = query.trim().toLowerCase();
+    if (q === '') return [];
+    const found: SessionSummary[] = [];
+    for (const s of this.sessions) {
+      const hit = s.messages.find((m) => m.content.toLowerCase().includes(q));
+      if (hit) found.push({ ...s.summary, preview: hit.content.split('\n')[0] ?? null });
+      else if ((s.summary.title ?? '').toLowerCase().includes(q)) found.push({ ...s.summary });
+    }
+    return found.sort((a, b) => (b.lastActive ?? 0) - (a.lastActive ?? 0));
+  }
+
   async createSession(title?: string): Promise<SessionSummary> {
     const session: DemoSession = {
       summary: { id: `demo-${this.nextId++}`, title: title ?? null, preview: null, lastActive: this.now(), messageCount: 0 },
@@ -114,7 +143,7 @@ export class DemoGateway implements Gateway {
     return this.find(sessionId).messages.map((m) => ({ ...m }));
   }
 
-  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void): StreamHandle {
+  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void, attachments?: readonly Attachment[]): StreamHandle {
     const session = this.find(sessionId);
     const runId = `demo-run-${this.nextId++}`;
     let cancelled = false;
@@ -144,6 +173,15 @@ export class DemoGateway implements Gateway {
         };
       });
 
+    const waitForAnswer = (prompt: PromptRequest) =>
+      new Promise<PromptAnswer>((resolve, reject) => {
+        this.asked.set(prompt.requestId, resolve);
+        wake = () => {
+          this.asked.delete(prompt.requestId);
+          reject(new Cancelled());
+        };
+      });
+
     const streamText = async (value: string) => {
       for (const word of value.split(/(?<= )/)) {
         await sleep();
@@ -151,27 +189,35 @@ export class DemoGateway implements Gateway {
       }
     };
 
-    session.messages.push({ id: `${sessionId}-${session.messages.length}`, role: 'user', content: text });
-    if (!session.summary.title) session.summary.title = text.slice(0, 40);
-    session.summary.preview = text;
+    const files = attachments ?? [];
+    const said = text || files.map((f) => f.name).join(', ');
+    session.messages.push({ id: `${sessionId}-${session.messages.length}`, role: 'user', content: said });
+    if (!session.summary.title) session.summary.title = said.slice(0, 40);
+    session.summary.preview = said;
     session.summary.lastActive = this.now();
-    const firstTurn = session.turns === 0;
-    session.turns += 1;
+    const firstTurn = session.turns === 0 && files.length === 0;
+    if (files.length === 0) session.turns += 1;
 
     const run = async () => {
       let answer: string;
       onEvent({ type: 'run.started', runId, sessionId });
       try {
-        if (firstTurn) {
+        if (files.length > 0) {
+          const names = files.map((f) => `**${f.name}**`).join(', ');
+          answer = `I received ${names}. This is demo mode, so ${files.length === 1 ? 'the file' : 'the files'} stayed on this device. On your own server the agent reads what you attach.`;
+        } else if (firstTurn) {
           await streamText('I’ll check disk usage first. ');
           await sleep();
-          onEvent({ type: 'tool.started', runId, tool: 'terminal', preview: 'df -h /' });
+          onEvent({ type: 'tool.started', runId, tool: 'terminal', preview: 'df -h /', toolId: `${runId}-t1`, input: 'df -h /' });
           await sleep();
           onEvent({
             type: 'tool.completed',
             runId,
             tool: 'terminal',
+            toolId: `${runId}-t1`,
             preview: 'Filesystem  Size  Used  Avail  Use%\n/dev/sda1   100G   91G   9.0G   91%',
+            output: 'Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1       100G   91G  9.0G  91% /',
+            seconds: 0.2,
             failed: false,
           });
           await streamText('The disk is 91% full. The pip cache is the largest item I can safely clear. ');
@@ -194,6 +240,37 @@ export class DemoGateway implements Gateway {
             onEvent({ type: 'tool.completed', runId, tool: 'terminal', preview: '', failed: false });
             answer = 'Done. I cleared the pip cache and freed about **6 GB**. The disk is now `85%` full.';
           }
+        } else if (session.turns === 2) {
+          onEvent({ type: 'assistant.reasoning', runId, delta: 'A weekly cleanup would keep the disk from filling again. The schedule is theirs to pick.' });
+          await sleep();
+          const prompt: PromptRequest = {
+            runId,
+            requestId: `${runId}-question`,
+            kind: 'clarify',
+            questions: [{ qid: 'when', question: 'When should the weekly cleanup run?', choices: ['Sunday 3 AM', 'Monday 3 AM', 'Do not schedule it'], multi: false }],
+          };
+          onEvent({ type: 'prompt.request', prompt });
+          const reply = await waitForAnswer(prompt);
+          const picked = reply.kind === 'clarify' ? (reply.answers.when ?? '') : '';
+          answer =
+            picked === '' || picked === 'Do not schedule it'
+              ? 'No schedule set. This is demo mode, so nothing would have changed anyway.'
+              : `Noted: **${picked}**. This is demo mode, so nothing was scheduled. Connect your own Hermes gateway in Settings to talk to your agent.`;
+        } else if (session.turns === 3) {
+          await streamText('I’ll look at what is on the schedule, then write the script. ');
+          const step = async (tool: string, n: number, input: string, output: string, seconds: number) => {
+            const toolId = `${runId}-t${n}`;
+            await sleep();
+            onEvent({ type: 'tool.started', runId, tool, preview: input, toolId, input });
+            await sleep();
+            onEvent({ type: 'tool.completed', runId, tool, toolId, preview: output.split('\n')[0] ?? '', output, seconds, failed: false });
+          };
+          await step('terminal', 1, 'crontab -l', '0 3 * * * restic backup /srv', 0.1);
+          await step('read_file', 2, '~/bin/cleanup.sh', 'No such file', 0.1);
+          await step('write_file', 3, '~/bin/cleanup.sh', 'Wrote 4 lines', 0.2);
+          await step('terminal', 4, 'sh -n ~/bin/cleanup.sh', 'Syntax OK', 0.1);
+          answer =
+            'Here is the cleanup script. It checks out clean and sits next to your nightly backup:\n\n```sh\n#!/bin/sh\n# Weekly cleanup: caches and logs older than 14 days\nrm -rf ~/.cache/pip\nfind /var/log -name "*.gz" -mtime +14 -delete\n```\n\nThis is demo mode, so no file was written.';
         } else {
           answer =
             'This is demo mode, so replies are scripted. Connect your own Hermes gateway in Settings to talk to your agent.';
@@ -209,6 +286,7 @@ export class DemoGateway implements Gateway {
       } finally {
         this.cancels.delete(runId);
         this.pending.delete(runId);
+        this.asked.delete(`${runId}-question`);
         onEvent({ type: 'done' });
       }
     };
@@ -225,6 +303,33 @@ export class DemoGateway implements Gateway {
     if (!resolve) throw new Error('This approval is no longer pending.');
     this.pending.delete(approval.runId);
     resolve(choice);
+  }
+
+  async answerPrompt(prompt: PromptRequest, answer: PromptAnswer): Promise<void> {
+    const resolve = this.asked.get(prompt.requestId);
+    if (!resolve) throw new Error('This question is no longer open.');
+    this.asked.delete(prompt.requestId);
+    resolve(answer);
+  }
+
+  async listModels(): Promise<ModelList> {
+    const choices: ModelChoice[] = ['demo-large', 'demo-small'].map((model) => ({
+      model,
+      provider: 'demo',
+      providerName: 'Demo models',
+      current: model === this.model,
+      price: model === 'demo-small' ? 'Free' : '$3 in · $15 out',
+    }));
+    return { model: this.model, provider: 'demo', choices };
+  }
+
+  async setModel(_sessionId: string, choice: Pick<ModelChoice, 'model' | 'provider'>): Promise<{ needsConfirm?: string; warning?: string }> {
+    this.model = choice.model;
+    return {};
+  }
+
+  async diagnose(): Promise<CheckStep[]> {
+    return [{ id: 'live', label: 'Demo mode', status: 'ok', detail: 'No server is contacted in demo mode.' }];
   }
 
   private find(id: string): DemoSession {

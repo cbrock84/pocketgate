@@ -6,7 +6,7 @@ import { font, useTheme } from '../../ui/theme';
 
 const HEALTH: Record<CronJob['health'], string> = { ok: 'OK', failed: 'Failed', paused: 'Paused', unknown: 'Not run yet' };
 
-/** Scheduled jobs and gateway health (D18). */
+/** Scheduled jobs and gateway health (D43). */
 export default function ServerActivity() {
   const { server, demo } = useServerSource();
   const styles = useServerStyles();

@@ -1,5 +1,5 @@
 /**
- * Small charts for the Server tab (D18). Violet and its tints only: amber is
+ * Small charts for the Server tab (D43). Violet and its tints only: amber is
  * reserved for "needs you" and never draws data (D5).
  */
 

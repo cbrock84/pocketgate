@@ -6,7 +6,7 @@
  * Screens only see this interface, so demo mode exercises the same UI paths.
  */
 
-import type { ApprovalChoice, ApprovalRequest, ChatEvent } from './events';
+import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import type { ServerSource } from './serverStats';
 
 export interface SessionSummary {
@@ -42,6 +42,49 @@ export interface StreamHandle {
   wake?(): void;
 }
 
+/** A session the server is running right now, whoever started it. */
+export interface LiveSession {
+  /** Stored session id, as the Chats list shows it. */
+  sessionId: string;
+  /** True when the run is waiting on the person. */
+  waiting: boolean;
+}
+
+/** A file picked on the phone, sent with the next message. `base64` is the file's bytes. */
+export interface Attachment {
+  kind: 'image' | 'pdf' | 'file';
+  name: string;
+  mime: string;
+  base64: string;
+  bytes: number;
+}
+
+export interface ModelChoice {
+  model: string;
+  provider: string;
+  providerName: string;
+  current: boolean;
+  /** "$3 in · $15 out" per million tokens, when the server knows it. */
+  price?: string;
+}
+
+export interface ModelList {
+  model: string;
+  provider: string;
+  choices: ModelChoice[];
+}
+
+export type CheckStatus = 'ok' | 'failed' | 'skipped';
+
+/** One line of the connection check: what was tried, and what to do when it failed. */
+export interface CheckStep {
+  id: 'address' | 'reach' | 'hermes' | 'signin' | 'live';
+  label: string;
+  status: CheckStatus;
+  /** Plain-language cause and fix, for a failed step. */
+  detail?: string;
+}
+
 export interface Gateway {
   readonly kind: 'hermes' | 'demo';
   testConnection(): Promise<ConnectionReport>;
@@ -50,15 +93,33 @@ export interface Gateway {
   renameSession(id: string, title: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
   getMessages(sessionId: string): Promise<HistoryMessage[]>;
-  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void): StreamHandle;
+  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void, attachments?: readonly Attachment[]): StreamHandle;
   stopRun(runId: string): Promise<void>;
   resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void>;
   /** Close any open connection. Called when the person switches gateways or signs out. */
   dispose?(): void;
   /** Full-text search of stored sessions. Only the dashboard offers it (D11). */
   searchSessions?(query: string): Promise<SessionSummary[]>;
-  /** Host stats, usage, scheduled jobs and status for the Server tab (D18). Dashboard and demo only. */
+  /** Host stats, usage, scheduled jobs and status for the Server tab (D43). Dashboard and demo only. */
   readonly server?: ServerSource;
+  /** Answer a question, a secret or sudo request, or skip a prompt the app cannot draw. */
+  answerPrompt?(prompt: PromptRequest, answer: PromptAnswer): Promise<void>;
+  /** Sessions the server is running now. Lets a reopened app find runs that wait on the person. */
+  liveSessions?(): Promise<LiveSession[]>;
+  /** Watch a run this app did not start (or lost when it was closed). Ends at once when nothing is running. */
+  attach?(sessionId: string, onEvent: (event: ChatEvent) => void): StreamHandle;
+  /** Models the server can use for this chat. */
+  listModels?(sessionId: string): Promise<ModelList>;
+  /** Switch this chat's model. Never changes the server's default. */
+  setModel?(
+    sessionId: string,
+    choice: Pick<ModelChoice, 'model' | 'provider'>,
+    confirmExpensive?: boolean,
+  ): Promise<{ needsConfirm?: string; warning?: string }>;
+  /** True when messages can carry files. */
+  readonly attachments?: boolean;
+  /** Step-by-step connection check, each failure with its cause. */
+  diagnose?(): Promise<CheckStep[]>;
 }
 
 /** Features the chat flow depends on. Missing ones are reported, not fatal. */

@@ -50,8 +50,6 @@ const dark = {
   codeMuted: '#ABA5CC',
   codePrompt: '#FFB547',
   scrim: 'rgba(8, 6, 20, 0.62)',
-  glyphOuter: '#FFB547',
-  glyphInner: '#6E62B8',
 };
 
 export type Theme = typeof dark;
@@ -94,8 +92,6 @@ const light: Theme = {
   codeMuted: '#CFC9EA',
   codePrompt: '#FFB547',
   scrim: 'rgba(23, 19, 46, 0.38)',
-  glyphOuter: '#F0A12E',
-  glyphInner: '#5B4BD6',
 };
 
 export const themes = { dark, light } as const;

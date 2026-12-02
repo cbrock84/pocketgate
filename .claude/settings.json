@@ -9,7 +9,8 @@
     "prototyping-testing@designer-skills": true,
     "design-ops@designer-skills": true,
     "designer-toolkit@designer-skills": true,
-    "visual-critique@designer-skills": true
+    "visual-critique@designer-skills": true,
+    "emil@emilkowalski": true
   },
   "extraKnownMarketplaces": {
     "impeccable": {
@@ -22,6 +23,12 @@
       "source": {
         "source": "github",
         "repo": "owl-listener/designer-skills"
+      }
+    },
+    "emilkowalski": {
+      "source": {
+        "source": "github",
+        "repo": "emilkowalski/skills"
       }
     }
   }

@@ -43,3 +43,16 @@ export function isNearBottom(offsetY: number, viewportHeight: number, contentHei
   if (contentHeight <= viewportHeight) return true;
   return offsetY + viewportHeight >= contentHeight - slack;
 }
+
+/**
+ * Whether the transcript keeps following new content after a scroll event.
+ *
+ * Only the reader's own scrolling may turn following off. A scroll event also
+ * fires when a tall row lands and the list has not caught up yet; treating that
+ * as "the reader left" strands them mid-reply with a "Latest" pill they never
+ * asked for.
+ */
+export function stillFollowing(following: boolean, nearBottom: boolean, readerScrolling: boolean): boolean {
+  if (nearBottom) return true;
+  return readerScrolling ? false : following;
+}
