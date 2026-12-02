@@ -1,6 +1,6 @@
 const {chromium}=require('playwright');
 const [scheme,kind]=process.argv.slice(2);
-const V=kind==='ipad'?{viewport:{width:1032,height:1376},deviceScaleFactor:2}:{viewport:{width:440,height:956},deviceScaleFactor:3};
+const V=kind==='ipad'?{viewport:{width:1032,height:1376},deviceScaleFactor:2}:{viewport:{width:402,height:874},deviceScaleFactor:3};
 const out=`shots/${kind}-${scheme}`;require('fs').mkdirSync(out,{recursive:true});
 (async()=>{const b=await chromium.launch();const c=await b.newContext({...V,colorScheme:scheme});const p=await c.newPage();
 const W=ms=>p.waitForTimeout(ms);

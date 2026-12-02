@@ -86,7 +86,8 @@ Entered in App Store Connect 2026-12-01; calculated rating 13+. Apple's form had
 
 Current set (re-rendered 2026-12-02 from the PR 6 branch, commit 8e1705c) is committed in `store/app-store/`, rendered from the web build in demo mode, light and dark, by `tools/store-screens/render.cjs`:
 
-- `ios-6.9/` at 1320 × 2868 (App Store 6.9" display): 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 a multi-step turn ending in a script, 5 connect
+- `ios-6.3/` at 1206 × 2622, the size App Store Connect now asks for in its single "iPhone with Dynamic Island" slot; same five shots
+- `ios-6.9/` at 1320 × 2868 (6.9" display): 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 a multi-step turn ending in a script, 5 connect
 - `ipad-13/` at 2064 × 2752 (App Store 13" iPad), two-pane layout: shots 2 to 5 (on iPad the Needs you list shows beside the approval sheet, so shot 1 is folded into shot 3)
 
 The web build needs `react-dom` and `react-native-web` installed temporarily and a localStorage stand-in for `src/platform/profileStore.ts`, because expo-secure-store has no web implementation; neither is committed. These are web renders of the real screens, not captures from a device; fonts and the status bar differ slightly from an iPhone.
