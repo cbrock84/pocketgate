@@ -84,13 +84,12 @@ Entered in App Store Connect 2026-12-01; calculated rating 13+. Apple's form had
 
 ## Screenshots
 
-Current set (re-rendered 2026-12-01 from commit b2c3d3c) in the project files under `pocketgate/store-screens/`, rendered from the web build of this branch in demo mode, light and dark:
+Current set (re-rendered 2026-12-02 from the PR 6 branch, commit 8e1705c) is committed in `store/app-store/`, rendered from the web build in demo mode, light and dark, by `tools/store-screens/render.cjs`:
 
-- `ios-6.9/` at 1320 × 2868 (App Store 6.9" display)
-- `android/` at 1080 × 2400 (Play phone)
-- `ipad-13/` at 2064 × 2752 (App Store 13" iPad), from the PR 6 branch, two-pane layout
+- `ios-6.9/` at 1320 × 2868 (App Store 6.9" display): 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 a multi-step turn ending in a script, 5 connect
+- `ipad-13/` at 2064 × 2752 (App Store 13" iPad), two-pane layout: shots 2 to 5 (on iPad the Needs you list shows beside the approval sheet, so shot 1 is folded into shot 3)
 
-Order: 1 Needs you, 2 chat with an open steps row, 3 approval sheet, 4 a multi-step turn ending in a script, 5 connect. These are web renders of the real screens, not captures from a device; fonts and the status bar differ slightly from an iPhone.
+The web build needs `react-dom` and `react-native-web` installed temporarily and a localStorage stand-in for `src/platform/profileStore.ts`, because expo-secure-store has no web implementation; neither is committed. These are web renders of the real screens, not captures from a device; fonts and the status bar differ slightly from an iPhone.
 
 ## Unresolved
 
