@@ -144,3 +144,11 @@ Expo SDK 58.1 is the newest release and every Expo-managed package matches it (`
 ## D33. iOS builds use Xcode 27.2 by name
 
 EAS's `sdk-58` alias (what `auto` picks) is `macos-tahoe-26.6-xcode-27.1`, whose Xcode is 27.1 RC. `macos-tahoe-26.6-xcode-27.2` has the stable Xcode 27.2 (27B52). The owner asked for the latest Apple 27 SDK, so the production profile (and the preview and simulator profiles that extend it) pins the 27.2 image by name; the toolchain then changes only in a commit, never under a rebuilt binary. A simulator build compiled on it on 2026-12-01. Two Fable reviewers split: one for the pin, one for keeping `auto` until the alias moves; the pin won because the request named the SDK and a new build is needed for D31 anyway. Rejected: `auto` (a moving alias, and today an RC). Revert by deleting `build.production.ios.image` if a native module misbehaves on 27.2. **Not verified:** no 27.2 build has run on a device.
+
+## D38. Merge PR 1 into main with a merge commit — pending
+
+PR 1 (the app scaffold, 36 commits, CI green, mergeable) goes to `main`. Merging turns on the website roadmap/changelog refresh. Options: A merge now with a merge commit, then retarget PRs 2, 4, 6 and 9 to `main` (recommended: a merge commit keeps the stacked branches' history intact, so they rebase cleanly); B wait until build 19 has been tried on a device; C squash-merge (rejected in the recommendation: squashing rewrites the base the four stacked PRs sit on, so each would need a manual rebase). Merging to `main` publishes nothing to a store. Status: pending Chris's written approval.
+
+## D39. App Store screenshots: dark set, iPhone 6.3" and iPad 13"
+
+App Store Connect's iPhone slot now takes 1206 × 2622 (6.3"), so the phone set was re-rendered at that size. Uploaded 2026-12-02: dark shots 1–5 for iPhone, dark 2–5 for iPad (on iPad the Needs you list sits beside the approval sheet, so shot 1 repeats shot 3). Light renders are committed but not uploaded. Rejected: mixing light and dark in one set (reads as two apps); uploading all ten (the first three carry the page, the rest dilute it). Swap to the light set in Media Manager if preferred.
