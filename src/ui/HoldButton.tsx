@@ -17,6 +17,8 @@ interface Props {
   /** Shown after a first tap, until the second tap or the timeout. */
   armedLabel?: string;
   disabled?: boolean;
+  /** Never confirm on one activation, even with a screen reader (G174: the command hides characters). */
+  strict?: boolean;
   onConfirm(): void;
 }
 
@@ -30,13 +32,14 @@ interface Props {
  * screen reader user activates it once: VoiceOver and TalkBack already demand
  * a deliberate double tap (D7).
  */
-export function HoldButton({ label, holdingLabel = 'Keep holding…', armedLabel = 'Tap again to allow', disabled, onConfirm }: Props) {
+export function HoldButton({ label, holdingLabel = 'Keep holding…', armedLabel = 'Tap again to allow', disabled, strict, onConfirm }: Props) {
   const styles = useStyles();
   const fill = useRef(new Animated.Value(0)).current;
   const holding = useRef(false);
   const fired = useRef(false);
   const [armed, setArmed] = useState(false);
   const screenReader = useScreenReader();
+  const quick = screenReader && !strict;
   const reduceMotion = useReduceMotion();
   const [hovered, hover] = useHover();
 
@@ -66,7 +69,7 @@ export function HoldButton({ label, holdingLabel = 'Keep holding…', armedLabel
   };
 
   const start = () => {
-    if (disabled || screenReader || armed) return;
+    if (disabled || quick || armed) return;
     holding.current = true;
     fired.current = false;
     haptic.light();
@@ -84,7 +87,7 @@ export function HoldButton({ label, holdingLabel = 'Keep holding…', armedLabel
 
   const press = () => {
     if (disabled || fired.current) return;
-    if (screenReader || armed) return confirm();
+    if (quick || armed) return confirm();
     // A short tap, or a keyboard, switch or voice activation: arm and ask for a second one.
     fill.stopAnimation();
     fill.setValue(0);
@@ -101,7 +104,7 @@ export function HoldButton({ label, holdingLabel = 'Keep holding…', armedLabel
       accessibilityRole="button"
       accessibilityLabel={shown}
       accessibilityHint={
-        screenReader ? 'Runs the command once.' : armed ? 'Activate again to run the command once.' : 'Hold, or activate twice, to run the command once.'
+        quick ? 'Runs the command once.' : armed ? 'Activate again to run the command once.' : 'Hold, or activate twice, to run the command once.'
       }
       accessibilityState={{ disabled: !!disabled }}
       disabled={disabled}

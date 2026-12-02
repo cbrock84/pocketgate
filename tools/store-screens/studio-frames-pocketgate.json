@@ -1,0 +1,38 @@
+{
+ "pocketgate": {
+  "name": "Pocketgate",
+  "full": "Pocketgate: AI Agent Client",
+  "bg": "#14112A",
+  "bg2": "#2A2350",
+  "fg": "#F2EFFF",
+  "accent": "#9C8CFF",
+  "tag": "Unofficial Hermes Agent client",
+  "shots": [
+   [
+    "1-needs-you",
+    "Your agent asks first",
+    "Risky commands wait under Needs you."
+   ],
+   [
+    "3-approval",
+    "Approve on purpose",
+    "Hold to allow once, or deny."
+   ],
+   [
+    "2-steps",
+    "See every step",
+    "Each command and its output, as it runs."
+   ],
+   [
+    "4-script",
+    "A daily driver for your agent",
+    "Chat, scripts and answers, on your phone."
+   ],
+   [
+    "5-connect",
+    "Your server, your keys",
+    "No Pocketgate account. Nothing in between."
+   ]
+  ]
+ }
+}

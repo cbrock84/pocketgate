@@ -20,6 +20,8 @@ on:
         type: choice
         options: [preview, production]
         default: preview
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
