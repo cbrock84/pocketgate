@@ -152,3 +152,7 @@ PR 1 (the app scaffold, 36 commits, CI green, mergeable) goes to `main`. Merging
 ## D39. App Store screenshots: captioned studio frames, dark captures, iPhone 6.3" and iPad 13"
 
 App Store Connect's iPhone slot now takes 1206 × 2622 (6.3"), so the phone captures were re-rendered at that size. The store set uses the studio frame (games-v1 `tools/store-screenshots/studio-frames`, Fraunces caption over the app's own violet), like every other studio app, with captions in `tools/store-screenshots/studio-frames-pocketgate.json`. Uploaded 2026-12-02: `store/app-store/captioned/iphone-6.3` (5) and `ipad-13` (4; on iPad the Needs you list sits beside the approval sheet, so shot 1 repeats in shot 2). Order: asks first, approve, steps, daily driver, your server. Raw light and dark captures stay in `store/app-store/{ios-6.3,ios-6.9,ipad-13}`. Rejected: raw captures without captions (breaks the studio standard); mixing light and dark in one set (reads as two apps).
+
+## D40. Merge chrisbrockllc-com PR 29 (Pocketgate pages in the studio look) — pending
+
+The PR regenerates /pocketgate from the studio template, restyles roadmap and changelog, and moves Pocketgate from Products to Apps & games. Options: A merge now (recommended: the pages are the only ones on the site still in the old theme, and the content is unchanged); B merge after App Store submission; C keep the custom page. Merging deploys to production, so it needs Chris's approval.
