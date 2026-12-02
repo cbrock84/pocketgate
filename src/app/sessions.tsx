@@ -541,7 +541,7 @@ const useStyles = themed((t) =>
   error: { fontSize: 14, lineHeight: 20, color: t.error },
     search: {
       borderWidth: 1,
-      borderColor: t.border,
+      borderColor: t.controlBorder,
       borderRadius: radius.input,
       backgroundColor: t.surface,
       paddingHorizontal: 14,

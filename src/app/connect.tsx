@@ -506,7 +506,7 @@ const useStyles = themed((t) =>
   label: { fontFamily: font.semibold, fontSize: 14, color: t.muted, marginTop: 4 },
   input: {
     borderWidth: 1,
-    borderColor: t.border,
+    borderColor: t.controlBorder,
     borderRadius: radius.input,
     backgroundColor: t.bg,
     paddingHorizontal: 14,
