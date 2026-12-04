@@ -37,6 +37,7 @@ export default function ServerUsage() {
       <Segmented options={WINDOWS} value={days} onChange={setDays} />
       {usage.status === 'loading' ? <Loading label="Loading usage" /> : null}
       {usage.status === 'error' ? <Notice title="Couldn’t load usage" body={usage.message} /> : null}
+      {usage.status === 'ok' && usage.staleError ? <Notice title="These figures are out of date" body={usage.staleError} /> : null}
       {usage.status === 'ok' && !u ? <Notice title="Not available" body="This Hermes version does not report usage." /> : null}
       {u ? (
         <>
