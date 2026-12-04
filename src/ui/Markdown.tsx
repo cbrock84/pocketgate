@@ -1,7 +1,8 @@
 import * as Clipboard from 'expo-clipboard';
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { linkPrompt, plainText, reviewLink, type LinkReview } from '../core/linkReview';
 import { isSafeLink, parseMarkdown, type Block, type Inline } from '../core/markdown';
 import { haptic } from './haptics';
 import { font, radius, themed, useTheme } from './theme';
@@ -110,6 +111,20 @@ function CodeBlock({ text, tail }: { text: string; tail: ReactNode }) {
   );
 }
 
+/**
+ * A reply's link never opens on the tap: the person sees where it really goes
+ * first (D46). The web build has the browser's own address bar and status line.
+ */
+function confirmLink(review: LinkReview) {
+  const open = () => void Linking.openURL(review.href).catch(() => undefined);
+  if (Platform.OS === 'web') return open();
+  const { title, message } = linkPrompt(review);
+  Alert.alert(title, message, [
+    { text: 'Cancel', style: 'cancel' },
+    { text: review.kind === 'mail' ? 'Write' : 'Open', onPress: open },
+  ]);
+}
+
 function Inlines({ nodes }: { nodes: Inline[] }) {
   return (
     <>
@@ -147,12 +162,14 @@ function InlineView({ node }: { node: Inline }) {
     case 'code':
       return <Text style={styles.inlineCode}>{node.text}</Text>;
     case 'link': {
-      const safe = isSafeLink(node.href);
+      // A link that cannot be reviewed stays plain text (D46).
+      const review = isSafeLink(node.href) ? reviewLink(node.href, plainText(node.children)) : null;
       return (
         <Text
-          accessibilityRole={safe ? 'link' : undefined}
-          style={safe ? { color: t.link, textDecorationLine: 'underline' } : undefined}
-          onPress={safe ? () => void Linking.openURL(node.href) : undefined}
+          accessibilityRole={review ? 'link' : undefined}
+          accessibilityHint={review ? `Asks before opening ${review.target}` : undefined}
+          style={review ? { color: t.link, textDecorationLine: 'underline' } : undefined}
+          onPress={review ? () => confirmLink(review) : undefined}
         >
           <Inlines nodes={node.children} />
         </Text>

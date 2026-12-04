@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GatewayBook } from '../gatewayBook';
 
-import { hasPairingParams, parsePairing, reviewPairing, type Pairing } from '../pairing';
+import { hasPairingParams, OUTSIDE_LINK_MESSAGE, outsideLinkNotice, parsePairing, reviewPairing, type Pairing } from '../pairing';
 
 const enc = encodeURIComponent;
 
@@ -92,5 +92,31 @@ describe('reviewPairing', () => {
     const r = reviewPairing(pairing('https://h.example', '&u=me&p=hunter2'), book);
     expect(JSON.stringify(r)).not.toContain('hunter2');
     expect(r.signIn).toBe('Username and password for me');
+  });
+});
+
+describe('pairing codes are not links (D52)', () => {
+  it('reads the code the server command prints, which no other app is handed', () => {
+    const r = parsePairing(`PGATE1:scan-inside-pocketgate?v=1&url=${enc('https://dash.example.com')}&a=AT&r=RT&pv=basic&u=admin`);
+    expect(r).toEqual({
+      ok: true,
+      pairing: { kind: 'tokens', baseUrl: 'https://dash.example.com', accessToken: 'AT', refreshToken: 'RT', provider: 'basic', username: 'admin', name: '' },
+    });
+    expect(parsePairing(`  PGATE1:?url=${enc('https://gw.example.com')}&k=abc\n`).ok).toBe(true);
+  });
+
+  it('does not read other text as a code', () => {
+    for (const text of ['', 'PGATE2:x?url=https%3A%2F%2Fa.example&k=x', 'https://a.example/?url=https%3A%2F%2Fa.example&k=x', 'PGATE1 url=x'])
+      expect(parsePairing(text).ok).toBe(false);
+  });
+
+  it('refuses a sign-in carried by a link opened from another app', () => {
+    expect(outsideLinkNotice({ url: 'https://dash.example.com', a: 'AT', r: 'RT' })).toBe(OUTSIDE_LINK_MESSAGE);
+    expect(outsideLinkNotice({ url: 'https://dash.example.com', k: 'key' })).toBe(OUTSIDE_LINK_MESSAGE);
+  });
+
+  it('says nothing when the connect screen was opened normally', () => {
+    expect(outsideLinkNotice({})).toBeNull();
+    expect(outsideLinkNotice({ edit: 'g1' })).toBeNull();
   });
 });
