@@ -6,8 +6,10 @@ Run it on the machine that runs Hermes:
     python3 pocketgate-pair.py --url https://your-dashboard.example.com
 
 It signs in here, on the server, and puts that device's own session token in the
-QR code, so no password is typed on the phone or shown on screen. Scan the code
-with the iPhone Camera (or "Scan QR code" in Pocketgate). One code is one
+QR code, so no password is typed on the phone or shown on screen. Open
+Pocketgate and tap "Scan QR code". The code is not a link, and the phone's own
+camera app cannot use it: a link would be handed to whichever app claims it,
+sign-in and all. One code is one
 device: run it again for each device, because Hermes ends a sign-in that two
 devices share. The code clears itself after 60 seconds. Do not screenshot it or
 show it on a shared screen while it is up.
@@ -17,6 +19,9 @@ Where the sign-in comes from, first match wins:
   otherwise         asks for the username, and the password without echo
 
 The password is never accepted as a flag, so it stays out of shell history.
+
+  --text            print the code as text instead of a QR, to copy and "Paste a code"
+                    in Pocketgate when the terminal is on the same device as the app.
 
   --key             for a dashboard behind `tailscale serve`, or the API server: put the
                     session token or API key in the code instead (HERMES_DASHBOARD_SESSION_TOKEN
@@ -165,7 +170,9 @@ def sign_in(base: str, username: str, password: str) -> dict:
 
 
 def link(fields: dict[str, str]) -> str:
-    return "pocketgate://connect?" + urllib.parse.urlencode({"v": "1", **fields}, quote_via=urllib.parse.quote)
+    # Not a URL on purpose: nothing but Pocketgate's own scanner or paste field reads it.
+    # The words after the colon are what a camera app previews.
+    return "PGATE1:scan-inside-pocketgate?" + urllib.parse.urlencode({"v": "1", **fields}, quote_via=urllib.parse.quote)
 
 
 def draw(text: str) -> None:
@@ -199,6 +206,7 @@ def main() -> int:
     ap.add_argument("--env-file", help="read the sign-in (or with --key, the token) from this .env file")
     ap.add_argument("--name", default="", help="what the app calls this server (optional)")
     ap.add_argument("--key", action="store_true", help="put the session token or API key in the code instead of signing in")
+    ap.add_argument("--text", action="store_true", help="print the code as text to copy, instead of a QR code")
     ap.add_argument("--seconds", type=int, default=SHOW_SECONDS, help=argparse.SUPPRESS)
     a = ap.parse_args()
 
@@ -224,13 +232,17 @@ def main() -> int:
         return 1
 
     clear_screen()
-    print("Scan with the iPhone Camera, or Scan QR code in Pocketgate. One device per code.\n")
-    try:
-        draw(text)
-    except PairError as e:
-        print(f"pocketgate-pair: {e}", file=sys.stderr)
-        return 1
-    print(f"\nThis code clears in {a.seconds} seconds, or press Enter once scanned. Do not screenshot it.")
+    if a.text:
+        print("Copy this whole line, then tap Paste a code in Pocketgate. One device per code.\n")
+        print(text)
+    else:
+        print("Open Pocketgate and tap Scan QR code. The phone's own camera app cannot use this code. One device per code.\n")
+        try:
+            draw(text)
+        except PairError as e:
+            print(f"pocketgate-pair: {e}", file=sys.stderr)
+            return 1
+    print(f"\nThis code clears in {a.seconds} seconds, or press Enter once {'pasted' if a.text else 'scanned'}. Do not screenshot it.")
     try:
         wait_for_enter(a.seconds)
     except KeyboardInterrupt:

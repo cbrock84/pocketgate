@@ -1,9 +1,18 @@
 /**
- * Pairing links (D14): a QR code or link that fills in the connect form.
+ * Pairing codes (D14, D52): a QR code that fills in the connect form.
  *
- *   pocketgate://connect?v=1&url=<https>&a=<access token>&r=<refresh token>&pv=<provider>[&u=<username>][&n=<name>]
- *   pocketgate://connect?v=1&url=<https>&k=<session token or API key>[&n=<name>]
- *   pocketgate://connect?v=1&url=<https>&u=<username>&p=<password>[&n=<name>]   (last resort)
+ *   PGATE1:scan-inside-pocketgate?v=1&url=<https>&a=<access token>&r=<refresh token>&pv=<provider>[&u=<username>][&n=<name>]
+ *   PGATE1:scan-inside-pocketgate?v=1&url=<https>&k=<session token or API key>[&n=<name>]
+ *   PGATE1:scan-inside-pocketgate?v=1&url=<https>&u=<username>&p=<password>[&n=<name>]   (last resort)
+ *
+ * The code is deliberately not a link (D52). A `pocketgate://` link scanned
+ * with the phone's own camera is handed to whichever installed app claims that
+ * scheme, sign-in and all; plain text is handed to nobody. The words after the
+ * colon are what a camera app previews, so they say where to scan instead.
+ * Codes are read only inside the app: by its scanner or pasted. The older
+ * `pocketgate://connect?` text is still read there, so a server with an old
+ * copy of the script keeps working, but a link opened from outside the app is
+ * refused (`outsideLinkNotice`).
  *
  * `tools/pocketgate-pair.py` signs in on the server and prints the first form as
  * a QR code, so no password is typed or shown. Each code is one device's own
@@ -22,7 +31,7 @@ export type Pairing =
 
 export type PairingParse = { ok: true; pairing: Pairing } | { ok: false; message: string };
 
-const PREFIX = /^pocketgate:\/\/connect\/?\?/i;
+const PREFIX = /^(?:PGATE1:[a-z-]*|pocketgate:\/\/connect\/?)\?/i;
 
 /** Parse the query of a pairing link, or the route params Expo Router hands the connect screen. */
 export function parsePairing(input: string | Record<string, string | string[] | undefined>): PairingParse {
@@ -53,7 +62,19 @@ export function parsePairing(input: string | Record<string, string | string[] | 
   return { ok: false, message: 'That code has an address but no sign-in.' };
 }
 
-/** True when route params look like a pairing link, so the connect screen knows to use them. */
+export const OUTSIDE_LINK_MESSAGE =
+  'Pocketgate does not open sign-in links from other apps. Tap Scan QR code and scan the code here, or paste it.';
+
+/**
+ * What to tell the person when the connect screen was opened by a link from
+ * another app that carries a sign-in, or null when it was not (D52). The
+ * sign-in in such a link is never used.
+ */
+export function outsideLinkNotice(params: Record<string, string | string[] | undefined>): string | null {
+  return hasPairingParams(params) ? OUTSIDE_LINK_MESSAGE : null;
+}
+
+/** True when route params look like a pairing link. */
 export function hasPairingParams(params: Record<string, string | string[] | undefined>): boolean {
   return typeof params.url === 'string' && params.url !== '';
 }

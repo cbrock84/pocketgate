@@ -1,12 +1,13 @@
+import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { signIn, type DashboardTokens } from '../core/dashboardAuth';
 import { detectTransport } from '../core/detect';
 import type { SavedGateway } from '../core/gatewayBook';
-import { hasPairingParams, parsePairing, reviewPairing, type Pairing } from '../core/pairing';
+import { hasPairingParams, outsideLinkNotice, parsePairing, reviewPairing, type Pairing } from '../core/pairing';
 import { normalizeBaseUrl } from '../core/url';
 import { gatewayFor, pkce, streamingFetch, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
@@ -47,8 +48,8 @@ export default function Connect() {
   const [message, setMessage] = useState<string | null>(null);
   // The last link handled, so a second, different link opened while this screen is up is not ignored.
   const lastLink = useRef<string | null>(null);
-  // D31: a scanned code or opened link waits here until the person confirms. Nothing is sent before that.
-  const [pending, setPending] = useState<{ pairing: Pairing; source: 'link' | 'scan' } | null>(null);
+  // D31: a scanned or pasted code waits here until the person confirms. Nothing is sent before that.
+  const [pending, setPending] = useState<{ pairing: Pairing; source: 'paste' | 'scan' } | null>(null);
 
   const animate = () => {
     if (!reduceMotion) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
@@ -91,7 +92,7 @@ export default function Connect() {
     }
   }
 
-  /** D14: a scanned code or tapped link. Nothing to type. */
+  /** D14: a scanned or pasted code. Nothing to type. */
   function applyPairing(p: Pairing) {
     return run(async () => {
       if (p.kind === 'tokens') {
@@ -126,20 +127,37 @@ export default function Connect() {
     });
   }
 
-  // A pocketgate://connect link opened from the Camera, Notes or Messages lands here with its fields as params.
+  // D52: a pocketgate://connect link opened from another app is never used. A link is handed to whichever
+  // app claims the scheme, so codes are only read inside this one. Say so, and drop what it carried.
   useEffect(() => {
-    if (!hasPairingParams(params)) return;
+    const notice = outsideLinkNotice(params);
+    if (notice === null) return;
     const signature = JSON.stringify(params);
     if (lastLink.current === signature) return;
     lastLink.current = signature;
-    const parsed = parsePairing(params);
     // Drop the sign-in from the route so it is not kept in navigation state.
     router.setParams({ url: undefined, a: undefined, r: undefined, k: undefined, p: undefined, u: undefined, pv: undefined, n: undefined, v: undefined, edit: undefined });
-    if (!parsed.ok) return setMessage(parsed.message);
-    setMessage(null);
-    setPending({ pairing: parsed.pairing, source: 'link' });
+    setPending(null);
+    setMessage(notice);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
+
+  /** D52: a code copied on this device (for example from an SSH app) instead of scanned. */
+  async function onPaste() {
+    haptic.tap();
+    let text = '';
+    try {
+      text = await Clipboard.getStringAsync();
+    } catch {
+      // Treated as an empty clipboard.
+    }
+    const parsed = parsePairing(text);
+    if (!parsed.ok) return setMessage(text.trim() === '' ? 'Nothing to paste. Copy the code from your server first.' : parsed.message);
+    // The code is a sign-in: do not leave it on the clipboard for the next app to read.
+    void Clipboard.setStringAsync('').catch(() => undefined);
+    setMessage(null);
+    setPending({ pairing: parsed.pairing, source: 'paste' });
+  }
 
   function onScan(text: string) {
     setScanning(false);
@@ -214,7 +232,10 @@ export default function Connect() {
             }}
           />
         ) : (
-          <Button label="Scan QR code" variant="amber" busy={busy && !manual} disabled={busy} onPress={() => setScanning(true)} />
+          <>
+            <Button label="Scan QR code" variant="amber" busy={busy && !manual} disabled={busy} onPress={() => setScanning(true)} />
+            <Button label="Paste a code" variant="quiet" compact disabled={busy} onPress={() => void onPaste()} />
+          </>
         )}
         {message && !manual ? (
           <Text accessibilityLiveRegion="polite" style={styles.error}>
@@ -222,8 +243,8 @@ export default function Connect() {
           </Text>
         ) : null}
         <Text style={styles.hint}>
-          On the server, run pocketgate-pair (see “Setting up a new server?” below).
-          {Platform.OS === 'ios' ? ' The Camera app can scan the code too.' : ' Your phone’s camera app can scan the code too.'}
+          On the server, run pocketgate-pair (see “Setting up a new server?” below). Scan its code here, not with the
+          Camera app: the code only works inside Pocketgate.
         </Text>
 
         <Disclosure
@@ -362,12 +383,13 @@ export default function Connect() {
           <Step index={2} current={step} title="Show the code" onOpen={() => go(2)}>
             <Text style={styles.body}>
               On the server, download the pairing command and run it. It signs in there and shows a QR code that holds
-              this device’s own sign-in, never your password. Run it once for each device.
+              this device’s own sign-in, never your password. Run it once for each device, and scan it with Scan QR
+              code above.
             </Text>
             <Code>{PAIR_COMMAND}</Code>
             <Text style={styles.body}>
-              Behind tailscale serve, add --key --env-file ~/.hermes/.env. The code clears after 60 seconds; don’t
-              screenshot it.
+              Behind tailscale serve, add --key --env-file ~/.hermes/.env. Add --text to get the code as text to copy
+              and paste here. The code clears after 60 seconds; don’t screenshot it.
             </Text>
           </Step>
         </Disclosure>
@@ -382,7 +404,7 @@ export default function Connect() {
   );
 }
 
-/** D31: the confirm step for a scanned code or opened link. The host is the biggest thing on it. */
+/** D31: the confirm step for a scanned or pasted code. The host is the biggest thing on it. */
 function PairingConfirm({
   pairing,
   source,
@@ -390,7 +412,7 @@ function PairingConfirm({
   onCancel,
 }: {
   pairing: Pairing;
-  source: 'link' | 'scan';
+  source: 'paste' | 'scan';
   onConfirm(): void;
   onCancel(): void;
 }) {
@@ -408,7 +430,7 @@ function PairingConfirm({
         {r.path ? <Text style={{ color: t.muted }}>{r.path}</Text> : null}
       </Text>
       <Text style={styles.body}>
-        {source === 'link' ? 'From a link opened in another app.' : 'From the code you scanned.'} Only continue if this is
+        {source === 'paste' ? 'From the code you pasted.' : 'From the code you scanned.'} Only continue if this is
         your own server: your messages, files and approvals will go to it.
       </Text>
       {r.replaces ? (

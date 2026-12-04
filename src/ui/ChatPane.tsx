@@ -27,6 +27,7 @@ import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
 import { sizeLabel } from '../core/attachmentRules';
 import { finalReplyIds, toRows } from '../core/rows';
 import { transcriptMarkdown } from '../core/transcriptText';
+import { confirmAllow } from '../platform/allowLock';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { dictationAvailable, useDictation } from '../platform/dictation';
 import { useKeyCommands } from '../platform/keyCommands';
@@ -445,8 +446,16 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
         onChoose={(choice) => {
           if (!sheetItem) return;
           // Allow already confirmed with its own haptic in the hold button.
-          if (choice === 'deny') haptic.light();
-          void chats.resolve(id, sheetItem.id, choice);
+          if (choice === 'deny') {
+            haptic.light();
+            return void chats.resolve(id, sheetItem.id, choice);
+          }
+          // D53: with the setting on, Allow goes to the server only after the device confirms who is holding it.
+          const item = sheetItem;
+          void confirmAllow().then((ok) => {
+            if (ok) return chats.resolve(id, item.id, choice);
+            haptic.error();
+          });
         }}
         onDismiss={() => sheetItem && setDismissed((d) => new Set(d).add(sheetItem.id))}
       />

@@ -57,7 +57,7 @@ Pocketgate detects which mode your server offers. Addresses must be `https://`: 
      python3 pocketgate-pair.py --url https://your-server.example.com
      ```
 
-     It signs in on the server and shows a QR code holding that device's own tokens. Scan it with the iPhone Camera or **Scan QR code** in the app. The password comes from `--env-file` or a no-echo prompt, never a flag. The code clears after 60 seconds. **One code per device**: Hermes ends a sign-in that two devices share. For a dashboard behind `tailscale serve`, add `--key --env-file ~/.hermes/.env` to put its `HERMES_DASHBOARD_SESSION_TOKEN` in the code instead.
+     It signs in on the server and shows a QR code holding that device's own tokens. Scan it with **Scan QR code** in the app (the phone's own camera app cannot use it; add `--text` to get a code to paste instead). The password comes from `--env-file` or a no-echo prompt, never a flag. The code clears after 60 seconds. **One code per device**: Hermes ends a sign-in that two devices share. For a dashboard behind `tailscale serve`, add `--key --env-file ~/.hermes/.env` to put its `HERMES_DASHBOARD_SESSION_TOKEN` in the code instead.
    - **Type.** Tap **Connect my gateway**, enter the address, and sign in when asked. A loopback dashboard takes `HERMES_DASHBOARD_SESSION_TOKEN`; a network-reachable dashboard takes its username and password once, and Pocketgate keeps only a refresh token (D13).
 
 ### API server (Basic)

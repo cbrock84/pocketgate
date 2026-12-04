@@ -19,3 +19,13 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Read agent replies with Markdown formatting.
 - Stop a run that is in progress.
 - Try every screen in demo mode, with no server.
+- See where a link in a reply really goes before it opens, with a warning when the text names a different site.
+- Turn on "Confirm it's you before allowing" to require Face ID, Touch ID, fingerprint or your passcode before a command is allowed.
+- Paste a pairing code when you cannot scan it.
+- Start clean after a reinstall on iPhone and iPad: sign-ins from a deleted copy are forgotten.
+
+### Security
+- Pair only inside the app: the server's code is no longer a link another app could receive.
+- Send no cookies to your server and keep none on the phone.
+- Keep no copy of server responses in the system cache on iPhone and iPad.
+- Show hidden characters in password and secret requests, not only in commands.

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { ClarifyQuestion, PromptAnswer, PromptRequest } from '../core/events';
+import { revealHidden } from '../core/hiddenText';
 import type { ChatItem } from '../core/transcript';
 import { Button } from './Button';
 import { haptic } from './haptics';
@@ -61,7 +62,7 @@ export function PromptCard({ item, onAnswer }: Props) {
       ) : (
         <>
           <Text style={styles.question}>The agent asked for something this app cannot show yet.</Text>
-          {prompt.label ? <Text style={[styles.hint, mono]}>{prompt.label}</Text> : null}
+          {prompt.label ? <Text style={[styles.hint, mono]}>{revealHidden(prompt.label).text}</Text> : null}
           <Text style={styles.hint}>Skip it to let the run continue without an answer, or stop the run.</Text>
           <Button label="Skip" variant="secondary" compact busy={sending} onPress={() => answer({ kind: 'skip' })} />
         </>
@@ -175,22 +176,30 @@ function SecretEntry({ prompt, sending, onAnswer }: { prompt: PromptRequest; sen
   // Held only while this card is on screen; never written to the transcript, a draft or storage.
   const [value, setValue] = useState('');
   const sudo = prompt.kind === 'sudo';
+  // What the server says it is asking for is text the agent can shape: hidden characters are shown (D41, D47).
+  const label = prompt.label ? revealHidden(prompt.label) : null;
+  const envVar = prompt.envVar ? revealHidden(prompt.envVar).text : null;
   const send = () => {
     onAnswer({ kind: 'value', value });
     setValue('');
   };
   return (
     <>
-      <Text style={styles.question}>{sudo ? 'A command needs the administrator password' : (prompt.label ?? 'The agent needs a value it does not have')}</Text>
-      {sudo && prompt.label ? (
+      <Text style={styles.question}>{sudo ? 'A command needs the administrator password' : (label?.text ?? 'The agent needs a value it does not have')}</Text>
+      {sudo && label ? (
         <View style={styles.command}>
           <Text selectable style={[styles.commandText, mono]}>
             <Text style={{ color: t.codePrompt }}>$ </Text>
-            {prompt.label}
+            {label.text}
           </Text>
         </View>
       ) : null}
-      {!sudo && prompt.envVar ? <Text style={styles.hint}>Saved on your server as {prompt.envVar}.</Text> : null}
+      {label && label.hidden > 0 ? (
+        <Text accessibilityRole="alert" style={styles.hiddenWarning}>
+          This request contains hidden characters, shown as ⟨U+…⟩. They can make it look different from what it is. Skip unless you expected them.
+        </Text>
+      ) : null}
+      {!sudo && envVar ? <Text style={styles.hint}>Saved on your server as {envVar}.</Text> : null}
       <Text style={styles.hint}>It goes to your server and nowhere else. This app does not keep it.</Text>
       <TextInput
         value={value}
@@ -232,6 +241,7 @@ const useStyles = themed((t) =>
     block: { gap: 8 },
     question: { fontFamily: font.bold, fontSize: 17, lineHeight: 24, color: t.text },
     hint: { fontSize: 14, lineHeight: 20, color: t.muted },
+    hiddenWarning: { color: t.error, fontWeight: '600', fontSize: 14, lineHeight: 20 },
     choice: {
       minHeight: 48,
       justifyContent: 'center',

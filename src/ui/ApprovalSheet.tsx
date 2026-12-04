@@ -207,7 +207,7 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
           ) : null}
 
           <View style={styles.facts}>
-            <Fact label="What" value={shown.description ?? 'Run a shell command on your server'} />
+            <Fact label="What" value={shown.description ? revealHidden(shown.description).text : 'Run a shell command on your server'} />
             <Fact label="Where" value={where} />
             <Fact label="Scope" value="This once. Asked again next time." last />
           </View>

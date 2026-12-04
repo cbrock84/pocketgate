@@ -7,6 +7,12 @@
  * no reason to redirect; a proxy or sign-in page in front of it does, and that
  * was never going to work anyway. The one sign-in step that expects a redirect
  * asks for 'manual' and keeps it.
+ *
+ * They carry no cookies either (second security pass, D45). The native fetch
+ * defaults to the system cookie store: a cookie any response sets is written to
+ * disk outside the keychain, sent on every later request, and keeps working
+ * after the gateway is forgotten. Requests authenticate with the bearer token
+ * alone; the two sign-in steps that need the flow's cookie ask for 'include'.
  */
 import { HermesError, type FetchLike, type FetchResponseLike } from './hermesClient';
 
@@ -26,7 +32,7 @@ export function refuseRedirects(fetch: FetchLike): FetchLike {
     const redirect = init.redirect === 'manual' ? 'manual' : 'error';
     let res: FetchResponseLike;
     try {
-      res = await fetch(url, { ...init, redirect });
+      res = await fetch(url, { ...init, redirect, credentials: init.credentials ?? 'omit' });
     } catch (e) {
       throw mapped(e);
     }
