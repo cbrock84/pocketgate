@@ -8,16 +8,18 @@ import { ActivityIndicator, AppState, Pressable, RefreshControl, ScrollView, Sty
 
 import { readableInset } from '../core/layout';
 import type { ServerSource } from '../core/serverStats';
-import { latestOnly } from '../core/uiRules';
+import { latestOnly, pollFailed, type Polled } from '../core/uiRules';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { themed, useTheme, font, radius } from './theme';
 import { useLayout } from './useLayout';
 
-export type Loaded<T> = { status: 'loading' } | { status: 'ok'; value: T } | { status: 'error'; message: string };
+export type Loaded<T> = Polled<T>;
 
 /**
  * Calls `load` now and every `everyMs` while the app is in the foreground.
- * A failed poll keeps the last good value so a blip does not blank the screen.
+ * A failed poll keeps the last good value, marked stale (D54), so a blip does
+ * not blank the screen. New deps (another usage window) start from loading, so
+ * old figures never sit under the new label.
  */
 export function usePoll<T>(load: () => Promise<T>, everyMs: number | null, deps: readonly unknown[]): [Loaded<T>, () => Promise<void>] {
   const [state, setState] = useState<Loaded<T>>({ status: 'loading' });
@@ -29,12 +31,17 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number | null, deps:
       const value = await load();
       if (current()) setState({ status: 'ok', value });
     } catch (e) {
-      if (current()) setState((s) => (s.status === 'ok' ? s : { status: 'error', message: e instanceof Error ? e.message : String(e) }));
+      if (current()) setState((s) => pollFailed(s, e instanceof Error ? e.message : String(e)));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
+  const shown = useRef(run);
   useEffect(() => {
+    if (shown.current !== run) {
+      shown.current = run;
+      setState({ status: 'loading' });
+    }
     void run();
     if (everyMs === null) return () => guard.cancel();
     let timer: ReturnType<typeof setInterval> | null = setInterval(() => void run(), everyMs);

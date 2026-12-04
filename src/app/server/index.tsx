@@ -62,6 +62,8 @@ function Overview({ s, demo }: { s: ServerSource; demo: boolean }) {
       {attention ? <NeedsYou text={attention} /> : null}
       {starting ? <Loading label="Loading server status" /> : null}
       {failed && stats.status === 'error' ? <Notice title="Can’t reach the server" body={stats.message} /> : null}
+      {!failed && stats.status === 'error' ? <Notice title="System stats unavailable" body={stats.message} /> : null}
+      {stats.status === 'ok' && stats.staleError ? <Notice title="System stats are out of date" body={stats.staleError} /> : null}
 
       {gw || st ? (
         <Card>

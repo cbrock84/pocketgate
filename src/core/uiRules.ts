@@ -26,6 +26,17 @@ export function latestOnly(): { begin(): () => boolean; cancel(): void } {
   };
 }
 
+/** A polled value: still loading, loaded (possibly stale after a failed refresh), or failed with nothing to show. */
+export type Polled<T> = { status: 'loading' } | { status: 'ok'; value: T; staleError?: string } | { status: 'error'; message: string };
+
+/**
+ * State after a poll fails (D54). A loaded value stays on screen so a blip does
+ * not blank it, but is marked stale so the screen can say the figures are old.
+ */
+export function pollFailed<T>(s: Polled<T>, message: string): Polled<T> {
+  return s.status === 'ok' ? { status: 'ok', value: s.value, staleError: message } : { status: 'error', message };
+}
+
 /** `value / top` as a 0–1 share. A zero, negative or missing top never yields NaN or Infinity. */
 export function shareOf(value: number, top: number): number {
   if (!Number.isFinite(value) || !Number.isFinite(top) || top <= 0 || value <= 0) return 0;
