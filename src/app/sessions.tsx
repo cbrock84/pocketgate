@@ -7,7 +7,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { shortWhen, withDayHeaders, type Grouped } from '../core/dayGroups';
 import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { SessionSummary } from '../core/gateway';
+import { revealHidden } from '../core/hiddenText';
 import { SIDEBAR_WIDTH } from '../core/layout';
+import { sessionRowLabel } from '../core/uiRules';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
 import { useChats, useGateway, useGatewayContext } from '../platform/GatewayProvider';
@@ -90,7 +92,12 @@ export default function Sessions() {
     let live = true;
     const timer = setTimeout(() => {
       gateway.searchSessions!(q).then(
-        (found) => live && setResults(found),
+        (found) => {
+          if (!live) return;
+          setResults(found);
+          // A search that works again clears the message a failed one left behind.
+          setError(null);
+        },
         (e: Error) => live && setError(e.message),
       );
     }, 300);
@@ -124,14 +131,24 @@ export default function Sessions() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedLive]);
 
+  // One chat per press: a second tap, or Cmd+N held down, while the server answers must not create another.
+  const creating = useRef(false);
+  const [creatingChat, setCreatingChat] = useState(false);
   async function newChat() {
+    if (creating.current) return;
+    creating.current = true;
+    setCreatingChat(true);
     try {
       const s = await gateway.createSession();
       haptic.light();
       openChat(s.id, 'New chat');
       if (twoPane) void load();
     } catch (e) {
+      haptic.error();
       setError((e as Error).message);
+    } finally {
+      creating.current = false;
+      setCreatingChat(false);
     }
   }
 
@@ -186,7 +203,8 @@ export default function Sessions() {
   // app is watching the run, and a plain "waiting" row when the server reports one it is not.
   const needs: Need[] = [];
   const waiting = chats.waitingChats();
-  for (const p of chats.pendingApprovals()) needs.push({ key: p.itemId, sessionId: p.sessionId, detail: p.approval.command ?? 'Wants to run a command', code: true, action: 'Review' });
+  // The command is shown the way the approval sheet shows it (D41), hidden characters marked.
+  for (const p of chats.pendingApprovals()) needs.push({ key: p.itemId, sessionId: p.sessionId, detail: p.approval.command ? revealHidden(p.approval.command).text : 'Wants to run a command', code: !!p.approval.command, action: 'Review' });
   for (const p of chats.pendingPrompts()) {
     const q = p.prompt;
     const detail = q.kind === 'clarify' ? (q.questions?.[0]?.question ?? 'Has a question for you') : q.kind === 'sudo' ? 'Needs the administrator password' : q.kind === 'secret' ? 'Needs a value from you' : 'Is waiting for you';
@@ -221,7 +239,11 @@ export default function Sessions() {
           style={styles.search}
         />
       ) : null}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? (
+        <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
       {!searching && pending.length > 0 ? (
         <View style={styles.section}>
           <Text style={[styles.sectionLabel, { color: t.amberText }]}>Needs you</Text>
@@ -258,6 +280,13 @@ export default function Sessions() {
           ListEmptyComponent={
             searching ? (
               <Text style={styles.empty}>No chats match.</Text>
+            ) : sessions === null ? (
+              // The list never arrived: "No chats yet" would be untrue. The reason is in the message above.
+              <View style={styles.emptyBox}>
+                <Text style={styles.emptyTitle}>Couldn’t load your chats</Text>
+                <Text style={styles.emptyBody}>Check the connection to your server, then try again.</Text>
+                <Button label="Try again" variant="secondary" compact onPress={() => void load()} style={{ marginTop: 8 }} />
+              </View>
             ) : pending.length === 0 ? (
               <View style={styles.emptyBox}>
                 <GateGlyph size={56} />
@@ -290,7 +319,7 @@ export default function Sessions() {
         />
       )}
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-        <Button label="New chat" onPress={newChat} />
+        <Button label="New chat" busy={creatingChat} onPress={() => void newChat()} />
       </View>
     </View>
   );
@@ -386,6 +415,7 @@ function SessionRow({
   const styles = useStyles();
   const t = useTheme();
   const [hovered, hover] = useHover();
+  const when = shortWhen(item.lastActive, new Date());
   return (
     // Swipe left for the quick path. Long press on touch, or a secondary click with a trackpad or mouse, opens a native menu.
     <SwipeRow
@@ -407,6 +437,7 @@ function SessionRow({
     >
       <Pressable
         accessibilityRole="button"
+        accessibilityLabel={sessionRowLabel({ title, live, draft, when, preview: item.preview })}
         accessibilityState={{ selected }}
         accessibilityActions={[
           ...(onRename ? [{ name: 'rename', label: 'Rename chat' }] : []),
@@ -425,9 +456,9 @@ function SessionRow({
           <Text numberOfLines={1} style={styles.rowTitle}>
             {title || 'Untitled chat'}
           </Text>
-          {live ? <View style={styles.liveDot} accessibilityLabel="Running" /> : null}
+          {live ? <View style={styles.liveDot} /> : null}
           {draft ? <Text style={styles.draft}>Draft</Text> : null}
-          <Text style={styles.meta}>{shortWhen(item.lastActive, new Date())}</Text>
+          <Text style={styles.meta}>{when}</Text>
         </View>
         {item.preview ? (
           <Text numberOfLines={2} style={styles.preview}>

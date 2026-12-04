@@ -4,10 +4,11 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { readableInset } from '../core/layout';
 import type { ServerSource } from '../core/serverStats';
+import { latestOnly } from '../core/uiRules';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { themed, useTheme, font, radius } from './theme';
 import { useLayout } from './useLayout';
@@ -20,21 +21,22 @@ export type Loaded<T> = { status: 'loading' } | { status: 'ok'; value: T } | { s
  */
 export function usePoll<T>(load: () => Promise<T>, everyMs: number | null, deps: readonly unknown[]): [Loaded<T>, () => Promise<void>] {
   const [state, setState] = useState<Loaded<T>>({ status: 'loading' });
-  const alive = useRef(true);
+  // Only the newest request writes: a slow answer for the last window never lands under the new one's label.
+  const guard = useRef(latestOnly()).current;
   const run = useCallback(async () => {
+    const current = guard.begin();
     try {
       const value = await load();
-      if (alive.current) setState({ status: 'ok', value });
+      if (current()) setState({ status: 'ok', value });
     } catch (e) {
-      if (alive.current) setState((s) => (s.status === 'ok' ? s : { status: 'error', message: e instanceof Error ? e.message : String(e) }));
+      if (current()) setState((s) => (s.status === 'ok' ? s : { status: 'error', message: e instanceof Error ? e.message : String(e) }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 
   useEffect(() => {
-    alive.current = true;
     void run();
-    if (everyMs === null) return () => void (alive.current = false);
+    if (everyMs === null) return () => guard.cancel();
     let timer: ReturnType<typeof setInterval> | null = setInterval(() => void run(), everyMs);
     const sub = AppState.addEventListener('change', (s) => {
       if (s === 'active' && !timer) {
@@ -46,11 +48,11 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number | null, deps:
       }
     });
     return () => {
-      alive.current = false;
+      guard.cancel();
       if (timer) clearInterval(timer);
       sub.remove();
     };
-  }, [run, everyMs]);
+  }, [run, everyMs, guard]);
 
   return [state, run];
 }
@@ -133,6 +135,12 @@ export function NeedsYou({ text }: { text: string }) {
   );
 }
 
+/** Shown while a screen's first answer is on its way, so it is never a blank page. */
+export function Loading({ label = 'Loading' }: { label?: string }) {
+  const t = useTheme();
+  return <ActivityIndicator accessibilityLabel={label} style={{ marginTop: 24 }} color={t.accent} />;
+}
+
 export function DemoNote() {
   const styles = useStyles();
   return <Text style={styles.small}>Demo data. Connect your own gateway in Settings to see your server.</Text>;
@@ -172,6 +180,8 @@ export function Segmented<T extends string | number>({ options, value, onChange 
             key={String(o.value)}
             accessibilityRole="tab"
             accessibilityState={{ selected: on }}
+            // The pill is 36 points tall; the slop makes the target 44.
+            hitSlop={{ top: 4, bottom: 4 }}
             onPress={() => onChange(o.value)}
             style={[styles.segItem, on && styles.segOn]}
           >

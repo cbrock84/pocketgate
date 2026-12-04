@@ -83,14 +83,14 @@ export default function Model() {
       {[...groups].map(([provider, choices]) => (
         <View key={provider} style={styles.block}>
           <Text style={styles.label}>{provider}</Text>
-          <View style={styles.card}>
+          <View accessibilityRole="radiogroup" accessibilityLabel={provider} style={styles.card}>
             {choices.map((c, i) => {
               const busy = switching === keyOf(c);
               return (
                 <Pressable
                   key={keyOf(c)}
                   accessibilityRole="radio"
-                  accessibilityState={{ selected: c.current, busy, disabled: !!switching }}
+                  accessibilityState={{ checked: c.current, busy, disabled: !!switching }}
                   accessibilityLabel={`${c.model}${c.price ? `, ${c.price}` : ''}${c.current ? ', in use' : ''}`}
                   disabled={!!switching}
                   onPress={() => void choose(c)}

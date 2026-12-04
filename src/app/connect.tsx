@@ -1,7 +1,8 @@
 import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { signIn, type DashboardTokens } from '../core/dashboardAuth';
 import { detectTransport } from '../core/detect';
@@ -25,6 +26,7 @@ export default function Connect() {
   const t = useTheme();
   const { connect: save, book } = useGatewayContext();
   const reduceMotion = useReduceMotion();
+  const headerHeight = useHeaderHeight();
   const params = useLocalSearchParams<Record<string, string>>();
   // Opened from a gateway's menu in Settings: the saved entry is replaced, even at a new address.
   // A pairing link never edits a saved entry, whatever it carries (D31).
@@ -210,7 +212,9 @@ export default function Connect() {
     });
   }
   return (
-    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    // SDK 58 draws edge to edge on Android, so the window does not resize for the keyboard there either:
+    // without padding on both platforms the keyboard covers the fields being typed in and the Connect button.
+    <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={headerHeight}>
       <ScrollView contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
         <Text accessibilityRole="header" style={styles.title}>
           {editing ? `Update ${editing.name}` : 'Connect your gateway'}
@@ -229,7 +233,7 @@ export default function Connect() {
           />
         ) : (
           <>
-            <Button label="Scan QR code" variant="amber" busy={busy && !manual} onPress={() => setScanning(true)} />
+            <Button label="Scan QR code" variant="amber" busy={busy && !manual} disabled={busy} onPress={() => setScanning(true)} />
             <Button label="Paste a code" variant="quiet" compact disabled={busy} onPress={() => void onPaste()} />
           </>
         )}
@@ -266,6 +270,9 @@ export default function Connect() {
             autoCorrect={false}
             keyboardType="url"
             textContentType="URL"
+            accessibilityLabel="Gateway address"
+            returnKeyType="go"
+            onSubmitEditing={() => !busy && void connectTyped()}
             style={styles.input}
           />
           {needsSignIn ? (
@@ -278,6 +285,8 @@ export default function Connect() {
                 autoCorrect={false}
                 textContentType="username"
                 autoComplete="username"
+                accessibilityLabel="Username"
+                returnKeyType="next"
                 style={styles.input}
               />
               <Text style={styles.label}>Password</Text>
@@ -289,6 +298,9 @@ export default function Connect() {
                 secureTextEntry
                 textContentType="password"
                 autoComplete="current-password"
+                accessibilityLabel="Password"
+                returnKeyType="go"
+                onSubmitEditing={() => !busy && void connectTyped()}
                 style={styles.input}
               />
               <Text style={styles.hint}>
@@ -309,6 +321,9 @@ export default function Connect() {
                 autoCorrect={false}
                 secureTextEntry
                 textContentType="password"
+                accessibilityLabel="Session token or API key"
+                returnKeyType="go"
+                onSubmitEditing={() => !busy && void connectTyped()}
                 style={styles.input}
               />
               <Text style={styles.hint}>Stored only in this device’s secure keychain.</Text>
@@ -322,6 +337,9 @@ export default function Connect() {
             placeholderTextColor={t.muted}
             autoCorrect={false}
             maxLength={40}
+            accessibilityLabel="Name, optional"
+            returnKeyType="go"
+            onSubmitEditing={() => !busy && void connectTyped()}
             style={styles.input}
           />
           {message && manual ? (
@@ -434,7 +452,7 @@ function Disclosure({ title, open, onToggle, children }: { title: string; open: 
   const styles = useStyles();
   return (
     <View style={styles.disclosure}>
-      <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={onToggle} style={styles.disclosureHead}>
+      <Pressable accessibilityRole="button" accessibilityLabel={title} accessibilityState={{ expanded: open }} hitSlop={{ top: 6, bottom: 6 }} onPress={onToggle} style={styles.disclosureHead}>
         <Text style={styles.disclosureTitle}>{title}</Text>
         <Text style={styles.disclosureChevron}>{open ? '−' : '+'}</Text>
       </Pressable>
@@ -474,6 +492,7 @@ function Step({
         accessibilityRole="button"
         accessibilityState={{ expanded: active }}
         accessibilityLabel={`Step ${index + 1} of 3, ${title}${done ? ', done' : ''}`}
+        hitSlop={{ top: 6, bottom: 6 }}
         onPress={onOpen}
         style={styles.stepHead}
       >

@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+
+import { gaugeSize, latestOnly, sessionRowLabel, shareOf } from '../uiRules';
+
+describe('latestOnly', () => {
+  it('lets a lone request write', () => {
+    const guard = latestOnly();
+    const current = guard.begin();
+    expect(current()).toBe(true);
+  });
+
+  it('drops an older request once a newer one has begun, whichever lands first', () => {
+    const guard = latestOnly();
+    const ninetyDays = guard.begin();
+    const sevenDays = guard.begin();
+    expect(sevenDays()).toBe(true);
+    // The slow first answer arrives last: it must not overwrite the newer one.
+    expect(ninetyDays()).toBe(false);
+  });
+
+  it('drops everything in flight after cancel, and works again afterwards', () => {
+    const guard = latestOnly();
+    const inFlight = guard.begin();
+    guard.cancel();
+    expect(inFlight()).toBe(false);
+    expect(guard.begin()()).toBe(true);
+  });
+});
+
+describe('shareOf', () => {
+  it('is the fraction of the top value', () => {
+    expect(shareOf(50, 200)).toBe(0.25);
+    expect(shareOf(200, 200)).toBe(1);
+  });
+
+  it('never returns NaN or Infinity when the top value is zero', () => {
+    expect(shareOf(0, 0)).toBe(0);
+    expect(shareOf(5, 0)).toBe(0);
+    expect(shareOf(5, Number.NaN)).toBe(0);
+  });
+
+  it('stays inside 0 to 1', () => {
+    expect(shareOf(300, 200)).toBe(1);
+    expect(shareOf(-3, 200)).toBe(0);
+  });
+});
+
+describe('gaugeSize', () => {
+  it('keeps the full size when there is room', () => {
+    expect(gaugeSize(340, 3)).toBe(96);
+  });
+
+  it('shrinks three gauges to fit a narrow Split View card', () => {
+    // 320-point window: 320 - 32 page padding - 36 card padding.
+    const size = gaugeSize(252, 3);
+    expect(size).toBe(78);
+    expect(size * 3 + 8 * 2).toBeLessThanOrEqual(252);
+  });
+
+  it('never goes below the smallest readable size or breaks on no width', () => {
+    expect(gaugeSize(100, 3)).toBe(56);
+    expect(gaugeSize(0, 3)).toBe(96);
+  });
+});
+
+describe('sessionRowLabel', () => {
+  it('reads the title, state, time and preview in order', () => {
+    expect(sessionRowLabel({ title: 'Disk check', live: true, draft: true, when: '2h', preview: 'All clear' })).toBe(
+      'Disk check, running, has a draft, 2h, All clear',
+    );
+  });
+
+  it('leaves out what is not there', () => {
+    expect(sessionRowLabel({ title: null, live: false, draft: false, when: '', preview: null })).toBe('Untitled chat');
+  });
+});

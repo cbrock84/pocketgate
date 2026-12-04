@@ -249,7 +249,8 @@ export default function Settings() {
           <Pressable
             key={link.url}
             accessibilityRole="link"
-            onPress={() => void Linking.openURL(link.url)}
+            // No browser, or a managed device that blocks the link: say so instead of doing nothing.
+            onPress={() => void Linking.openURL(link.url).catch(() => Alert.alert('Couldn’t open the link', link.url))}
             style={({ pressed }) => [styles.row, i > 0 && styles.rowDivider, styles.linkRow, pressed && { opacity: 0.6 }]}
           >
             <Text style={styles.value}>{link.label}</Text>

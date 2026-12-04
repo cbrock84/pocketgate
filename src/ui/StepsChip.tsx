@@ -79,10 +79,13 @@ function Step({ step }: { step: ToolItem }) {
             accessibilityLabel={copied ? 'Copied' : 'Copy output'}
             hitSlop={10}
             onPress={() =>
-              void Clipboard.setStringAsync(output).then(() => {
-                haptic.tap();
-                setCopied(true);
-              })
+              void Clipboard.setStringAsync(output).then(
+                () => {
+                  haptic.tap();
+                  setCopied(true);
+                },
+                () => haptic.error(),
+              )
             }
             style={({ pressed }) => pressed && { opacity: 0.6 }}
           >

@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { LayoutAnimation, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 
 import type { PromptAnswer } from '../core/events';
+import { revealHidden } from '../core/hiddenText';
 import type { Row } from '../core/rows';
 import { haptic } from './haptics';
 import { ClipIcon } from './Icons';
@@ -61,14 +62,16 @@ export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props
     case 'approval': {
       const { status, approval } = row;
       const waiting = status === 'pending' || status === 'sending';
+      // Shown the way the sheet shows it (D41): a hidden or direction-flipping character cannot dress the command up here either.
+      const command = approval.command ? revealHidden(approval.command).text : null;
       if (waiting) {
         return (
           <View accessibilityRole="alert" style={styles.waiting}>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={styles.waitingTitle}>Waiting for you</Text>
-              {approval.command ? (
+              {command ? (
                 <Text numberOfLines={1} style={styles.waitingCommand}>
-                  {approval.command}
+                  {command}
                 </Text>
               ) : null}
             </View>
@@ -85,9 +88,9 @@ export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props
       }
       const outcome = status === 'approved' ? 'Allowed once' : status === 'denied' ? 'Denied' : 'Approval expired';
       return (
-        <Text style={styles.record}>
+        <Text numberOfLines={3} style={styles.record}>
           {outcome}
-          {approval.command ? ` · ${approval.command}` : ''}
+          {command ? ` · ${command}` : ''}
         </Text>
       );
     }
@@ -144,10 +147,13 @@ function ReplyActions({ text }: { text: string }) {
         accessibilityLabel={copied ? 'Copied' : 'Copy reply'}
         hitSlop={10}
         onPress={() =>
-          void Clipboard.setStringAsync(text).then(() => {
-            haptic.tap();
-            setCopied(true);
-          })
+          void Clipboard.setStringAsync(text).then(
+            () => {
+              haptic.tap();
+              setCopied(true);
+            },
+            () => haptic.error(),
+          )
         }
         style={({ pressed }) => [styles.action, pressed && { opacity: 0.6 }]}
       >

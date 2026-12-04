@@ -112,6 +112,17 @@ function Questions({
     });
   };
 
+  // A clarify request that arrived with no questions can only be skipped; Send would post an empty answer.
+  if (questions.length === 0) {
+    return (
+      <>
+        <Text style={styles.question}>Your agent has a question, but did not send its text.</Text>
+        <Text style={styles.hint}>Skip it to let the run continue, then ask what it needs.</Text>
+        <Button label="Skip" variant="secondary" compact busy={sending} onPress={() => onAnswer({ kind: 'skip' })} />
+      </>
+    );
+  }
+
   return (
     <>
       {questions.map((q) => {
@@ -120,11 +131,11 @@ function Questions({
           <View key={q.qid} style={styles.block}>
             <Text style={styles.question}>{q.question}</Text>
             {q.multi && q.choices.length > 0 ? <Text style={styles.hint}>Pick any that apply.</Text> : null}
-            {q.choices.map((choice) => {
+            {q.choices.map((choice, i) => {
               const on = chosen.includes(choice);
               return (
                 <Pressable
-                  key={choice}
+                  key={`${i}-${choice}`}
                   accessibilityRole={q.multi ? 'checkbox' : 'button'}
                   accessibilityState={{ checked: q.multi ? on : undefined, selected: !q.multi && on, disabled: sending }}
                   disabled={sending}

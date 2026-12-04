@@ -1,5 +1,5 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Linking, Modal, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -14,17 +14,39 @@ export function QrScanner({ visible, onScan, onClose }: { visible: boolean; onSc
   const styles = useStyles();
   const [permission, requestPermission] = useCameraPermissions();
   const done = useRef(false);
+  // One system prompt per opening. Android answers a first "Don't allow" with "may ask again", which would prompt twice in a row.
+  const asked = useRef(false);
+
+  const [declined, setDeclined] = useState(false);
 
   useEffect(() => {
-    if (!visible) return;
+    if (!visible) {
+      asked.current = false;
+      setDeclined(false);
+      return;
+    }
     done.current = false;
-    if (permission && !permission.granted && permission.canAskAgain) void requestPermission();
+    if (permission && !permission.granted && permission.canAskAgain && !asked.current) {
+      asked.current = true;
+      void requestPermission().then(
+        (answer) => !answer.granted && setDeclined(true),
+        () => setDeclined(true),
+      );
+    }
   }, [visible, permission, requestPermission]);
 
-  const denied = permission !== null && !permission.granted && !permission.canAskAgain;
+  // Also after a "Don't allow" this opening: say why the screen is black instead of only "point the camera".
+  const denied = permission !== null && !permission.granted && (!permission.canAskAgain || declined);
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="fullScreen"
+      // Without this an iPad or unfolded phone held sideways draws the scanner in portrait.
+      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}
+      onRequestClose={onClose}
+    >
       <View style={styles.screen}>
         {permission?.granted ? (
           <CameraView

@@ -1,7 +1,7 @@
 import { Text, View } from 'react-native';
 
 import { formatAgo, type CronJob } from '../../core/serverStats';
-import { Card, DemoNote, Notice, ServerPage, Stat, usePoll, useServerSource, useServerStyles } from '../../ui/serverKit';
+import { Card, DemoNote, Loading, Notice, ServerPage, Stat, usePoll, useServerSource, useServerStyles } from '../../ui/serverKit';
 import { font, useTheme } from '../../ui/theme';
 
 const HEALTH: Record<CronJob['health'], string> = { ok: 'OK', failed: 'Failed', paused: 'Paused', unknown: 'Not run yet' };
@@ -24,6 +24,7 @@ export default function ServerActivity() {
   return (
     <ServerPage onRefresh={() => Promise.all([reloadJobs(), reloadStatus()]).then(() => undefined)}>
       {demo ? <DemoNote /> : null}
+      {jobs.status === 'loading' && status.status === 'loading' ? <Loading label="Loading activity" /> : null}
       {gw ? (
         <Card title="Gateway">
           <Stat label="State" value={gw.gatewayRunning ? 'Running' : 'Stopped'} />
