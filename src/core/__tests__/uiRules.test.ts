@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { gaugeSize, latestOnly, sessionRowLabel, shareOf } from '../uiRules';
+import { gaugeSize, latestOnly, pollFailed, sessionRowLabel, shareOf } from '../uiRules';
 
 describe('latestOnly', () => {
   it('lets a lone request write', () => {
@@ -72,5 +72,15 @@ describe('sessionRowLabel', () => {
 
   it('leaves out what is not there', () => {
     expect(sessionRowLabel({ title: null, live: false, draft: false, when: '', preview: null })).toBe('Untitled chat');
+  });
+});
+
+describe('pollFailed (D54)', () => {
+  it('keeps the last good value but marks it stale with the error', () => {
+    expect(pollFailed({ status: 'ok', value: 7 }, 'timeout')).toEqual({ status: 'ok', value: 7, staleError: 'timeout' });
+  });
+  it('reports the error when nothing has loaded yet', () => {
+    expect(pollFailed({ status: 'loading' }, 'timeout')).toEqual({ status: 'error', message: 'timeout' });
+    expect(pollFailed({ status: 'error', message: 'old' }, 'new')).toEqual({ status: 'error', message: 'new' });
   });
 });
