@@ -13,6 +13,7 @@ import { setAppearance, useAppearance } from '../platform/appearance';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
+import { useTextPrompt } from '../ui/TextPrompt';
 import { themed, useTheme, font, radius } from '../ui/theme';
 
 // The privacy policy has to be reachable inside the app, not only on the store page (App Review 5.1.1).
@@ -80,21 +81,18 @@ export default function Settings() {
       },
     ]);
 
+  const [renamePrompt, askName] = useTextPrompt();
   const promptRename = (g: SavedGateway) =>
-    // Alert.prompt is iOS only; Android renames by adding the gateway again.
-    Alert.prompt(
-      'Rename gateway',
-      'Only the name on this device changes.',
-      (text) => {
-        const name = text.trim();
-        if (name && name !== g.name) void rename(g.id, name);
-      },
-      'plain-text',
-      g.name,
-    );
+    askName({
+      title: 'Rename gateway',
+      message: 'Only the name on this device changes.',
+      value: g.name,
+      onSave: (name) => void rename(g.id, name),
+    });
 
   return (
     <ScrollView style={styles.flex} contentContainerStyle={styles.screen}>
+      {renamePrompt}
       <Text accessibilityRole="header" style={styles.label}>
         Gateways
       </Text>
@@ -128,7 +126,7 @@ export default function Settings() {
               </Pressable>
               <MenuView
                 actions={[
-                  ...(Platform.OS === 'ios' ? [{ id: 'rename', title: 'Rename', image: 'pencil' }] : []),
+                  { id: 'rename', title: 'Rename', image: 'pencil' },
                   { id: 'edit', title: g.login ? 'Sign in again' : 'Change address or key', image: 'slider.horizontal.3' },
                   { id: 'forget', title: g.login ? 'Sign out' : 'Forget', image: 'trash', attributes: { destructive: true } },
                 ]}

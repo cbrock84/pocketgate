@@ -58,3 +58,17 @@ export function sessionRowLabel(row: { title: string | null; live: boolean; draf
     .filter((part): part is string => !!part)
     .join(', ');
 }
+
+/** Longest name the rename prompt accepts; longer input is cut, not refused. */
+export const MAX_NAME_LENGTH = 120;
+
+/**
+ * What a rename prompt's input means: the new name to save, or `null` when
+ * there is nothing to do (empty, only spaces, or the same as now). Inner runs
+ * of whitespace, including pasted newlines, collapse to one space.
+ */
+export function renameValue(input: string | undefined, current: string | null | undefined): string | null {
+  const name = (input ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_NAME_LENGTH).trim();
+  if (!name || name === (current ?? '').trim()) return null;
+  return name;
+}
