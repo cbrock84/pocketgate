@@ -279,3 +279,15 @@ The 1.1 headline (roadmap, D34). A Fable council (product, engineering, safety/s
 Also agreed: the hook only queues work (the network call runs on the plugin's own thread with a 10 s timeout); sends are rate limited (one per request id, at most 6 a minute); the last send's result is recorded on the host and shown in the app with a "Send a test alert" button; prompts from surfaces that draw their own prompt (CLI, TUI, ACP and messaging platforms such as Telegram) are skipped by default (host setting). The tap opens `pocketgate://alert?g=<id>&s=<session>`: `g` is a random alert id the plugin made, which the app matches to a saved gateway (never a host or a key); the link only navigates, the chat id is checked, and Allow still needs the hold and, when on, Face ID (D7, D53). Deny from the notification is ruled out (it would put a credential in the notification). Pushover uses the owner's own application token; Pocketgate ships none (D34). Basic mode has no plugin routes, so the app says alerts need dashboard mode.
 
 **Version floor:** the hooks exist at a 0.21.6-era tag and on 1.0; Chris's server runs 0.21.1, where they are unverified. The capabilities route reports the Hermes version, and the app says when the host is too old. **Not verified:** whether iOS opens `pocketgate://` from an ntfy or Pushover notification needs a device run.
+
+## D60. Ship 1.1 to TestFlight (pending Chris's written go-ahead)
+
+2026-12-08, option A picked on the decision card: merge this pull request, tag `v1.1.0` on the merge commit (the plugin install command pins that tag), and upload iOS build 23 to TestFlight. Not done until Chris writes the go-ahead in the 1.1 thread. App Store review stays a separate step that needs Chris. Rejected: holding the merge until the plugin has run on a live host (testers can use everything except alerts, and the alerts screen says when the host lacks the plugin).
+
+## D61. Prepare Chris's server for alerts (pending Chris's written go-ahead)
+
+2026-12-08, option A picked on the decision card: update Hermes on the VPS to a release with the input hooks (0.21.6 or later), install the Pocketgate plugin pinned to `v1.1.0`, and let `/api/plugins/pocketgate/*` through the Traefik login with the dashboard token still required. This changes production, so it waits for D60's tag and Chris's written go-ahead. Rejected: leaving the server on 0.21.1 (alerts cannot fire there) and opening the whole dashboard route (wider than the plugin needs).
+
+## D62. Android checks on Expo's cloud emulator
+
+2026-12-08, option A picked on the decision card (money): one short Expo Simulators session per Android change. Price: $0.10 a minute; paid plans include 60 minutes a month until 2027. Each session capped at 15 minutes with a 5-minute idle stop. Rejected: buying an Android phone (D36) and shipping Android changes with no device run.
