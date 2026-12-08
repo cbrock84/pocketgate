@@ -1,0 +1,306 @@
+"""Tests for the Pocketgate Hermes plugin (D59). Run: python -m pytest plugins/hermes/tests"""
+
+import importlib.util
+import json
+import os
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+PLUGIN = HERE.parent / "pocketgate"
+
+spec = importlib.util.spec_from_file_location("pocketgate_alerts_under_test", PLUGIN / "pocketgate_alerts.py")
+A = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = A
+spec.loader.exec_module(A)
+
+
+class FakeClock:
+    def __init__(self):
+        self.t = 1000.0
+
+    def __call__(self):
+        return self.t
+
+
+class Recorder:
+    def __init__(self, status=200):
+        self.calls = []
+        self.status = status
+
+    def __call__(self, url, body, headers):
+        self.calls.append((url, body, headers))
+        return self.status
+
+
+def ntfy_settings(**over):
+    s = A.Settings(enabled=True, service="ntfy", ntfy_topic="pg-" + "a" * 32, alert_id="0123456789abcdef")
+    for k, v in over.items():
+        setattr(s, k, v)
+    return s
+
+
+class MemStore:
+    def __init__(self, s):
+        self.s = s
+        self.status = {}
+
+    def load(self):
+        return self.s
+
+    def record(self, entry):
+        self.status = entry
+
+
+def approval(rid="r1", **over):
+    p = {"kind": "approval", "request_id": rid, "session_id": "sess_1", "session_key": "k", "platform": "api_server",
+         "prompt": "rm -rf /srv/secret-project"}
+    p.update(over)
+    return p
+
+
+class DecideTests(unittest.TestCase):
+    def test_alerts_for_the_three_needs_you_kinds_only(self):
+        s = ntfy_settings()
+        for kind in ("approval", "clarify", "sudo"):
+            self.assertTrue(A.should_alert(approval(kind=kind), s), kind)
+        self.assertFalse(A.should_alert(approval(kind="elicitation"), s))
+        self.assertFalse(A.should_alert(approval(kind="something_new"), s))
+
+    def test_skips_surfaces_that_draw_their_own_prompt(self):
+        s = ntfy_settings()
+        for platform in ("cli", "telegram", "TUI"):
+            self.assertFalse(A.should_alert(approval(platform=platform), s), platform)
+        self.assertTrue(A.should_alert(approval(platform="api_server"), s))
+        self.assertTrue(A.should_alert(approval(platform=""), s))
+
+    def test_nothing_when_off_or_incomplete(self):
+        self.assertFalse(A.should_alert(approval(), ntfy_settings(enabled=False)))
+        self.assertFalse(A.should_alert(approval(), ntfy_settings(ntfy_topic="")))
+        self.assertFalse(A.should_alert(approval(), ntfy_settings(ntfy_server="http://ntfy.example")))
+        self.assertFalse(A.should_alert(approval(), A.Settings(enabled=True, service="pushover", pushover_app_token="x")))
+
+
+class ComposeTests(unittest.TestCase):
+    def test_never_carries_the_prompt(self):
+        a = A.compose(approval(), ntfy_settings(name_chat=True), chat_title="Deploy")
+        for text in (a.title, a.body, a.link or ""):
+            self.assertNotIn("rm -rf", text)
+            self.assertNotIn("secret-project", text)
+
+    def test_generic_unless_chat_naming_is_on(self):
+        self.assertEqual(A.compose(approval(), ntfy_settings(), chat_title="Deploy").title, A.GENERIC_TITLE)
+        self.assertEqual(A.compose(approval(), ntfy_settings(name_chat=True), chat_title="Deploy").title, "Deploy")
+        self.assertEqual(A.compose(approval(), ntfy_settings(name_chat=True), chat_title="  ").title, A.GENERIC_TITLE)
+
+    def test_link_names_the_alert_id_and_chat_only(self):
+        a = A.compose(approval(), ntfy_settings())
+        self.assertEqual(a.link, "pocketgate://alert?g=0123456789abcdef&s=sess_1")
+        odd = A.compose(approval(session_id="x y&evil=1"), ntfy_settings())
+        self.assertEqual(odd.link, "pocketgate://alert?g=0123456789abcdef")
+
+    def test_label_prefixes_the_body(self):
+        a = A.compose(approval(), ntfy_settings(label="Home server"))
+        self.assertTrue(a.body.startswith("Home server: "))
+
+
+class SendTests(unittest.TestCase):
+    def test_ntfy_request(self):
+        post = Recorder()
+        s = ntfy_settings(ntfy_token="tk_123")
+        A.send(A.compose(approval(), s), s, post)
+        url, body, headers = post.calls[0]
+        self.assertEqual(url, "https://ntfy.sh/" + s.ntfy_topic)
+        self.assertEqual(headers["Click"], "pocketgate://alert?g=0123456789abcdef&s=sess_1")
+        self.assertEqual(headers["Authorization"], "Bearer tk_123")
+        self.assertIn(b"approval", body)
+
+    def test_non_latin_title_is_encoded_for_the_header(self):
+        post = Recorder()
+        s = ntfy_settings(name_chat=True)
+        A.send(A.compose(approval(), s, chat_title="Déploiement 🚀"), s, post)
+        self.assertTrue(post.calls[0][2]["Title"].startswith("=?UTF-8?B?"))
+
+    def test_pushover_request(self):
+        post = Recorder()
+        s = A.Settings(enabled=True, service="pushover", pushover_app_token="app", pushover_user_key="usr",
+                       alert_id="0123456789abcdef")
+        A.send(A.compose(approval(), s), s, post)
+        url, body, _ = post.calls[0]
+        self.assertEqual(url, "https://api.pushover.net/1/messages.json")
+        self.assertIn(b"token=app", body)
+        self.assertIn(b"url=pocketgate", body)
+
+    def test_refusals_raise_a_reason(self):
+        s = ntfy_settings()
+        with self.assertRaisesRegex(RuntimeError, "access token"):
+            A.send(A.compose(approval(), s), s, Recorder(403))
+
+    def test_http_post_refuses_cleartext(self):
+        with self.assertRaises(ValueError):
+            A.http_post("http://ntfy.example/x", b"", {})
+
+
+class NotifierTests(unittest.TestCase):
+    def make(self, s=None, status=200):
+        clock = FakeClock()
+        post = Recorder(status)
+        store = MemStore(s or ntfy_settings())
+        n = A.Notifier(store, post=post, clock=clock, now=lambda: 5.0)
+        n._ensure_worker = lambda: None  # drive it by hand
+        return n, clock, post, store
+
+    def test_waits_then_sends_once(self):
+        n, clock, post, store = self.make()
+        n.on_request(**approval())
+        self.assertEqual(n.run_due(), 0)
+        clock.t += 9
+        self.assertEqual(n.run_due(), 1)
+        self.assertEqual(n.run_due(), 0)
+        self.assertTrue(store.status["ok"])
+
+    def test_answered_in_time_sends_nothing(self):
+        n, clock, post, _ = self.make()
+        n.on_request(**approval())
+        n.on_resolved(**approval(), outcome="once")
+        clock.t += 9
+        self.assertEqual(n.run_due(), 0)
+        self.assertEqual(post.calls, [])
+
+    def test_a_repeat_fire_of_the_same_request_is_one_alert(self):
+        n, clock, post, _ = self.make()
+        n.on_request(**approval())
+        n.on_request(**approval())
+        clock.t += 9
+        n.run_due()
+        n.on_request(**approval())
+        clock.t += 9
+        n.run_due()
+        self.assertEqual(len(post.calls), 1)
+
+    def test_rate_limit(self):
+        n, clock, post, store = self.make()
+        for i in range(10):
+            n.on_request(**approval(rid=f"r{i}"))
+        clock.t += 9
+        n.run_due()
+        self.assertEqual(len(post.calls), A.MAX_SENDS_PER_MINUTE)
+        self.assertFalse(store.status["ok"])
+
+    def test_turned_off_while_waiting(self):
+        n, clock, post, store = self.make()
+        n.on_request(**approval())
+        store.s = ntfy_settings(enabled=False)
+        clock.t += 9
+        self.assertEqual(n.run_due(), 0)
+
+    def test_failure_is_recorded(self):
+        n, clock, _, store = self.make(status=500)
+        n.on_request(**approval())
+        clock.t += 9
+        n.run_due()
+        self.assertFalse(store.status["ok"])
+        self.assertIn("500", store.status["error"])
+
+    def test_title_lookup_failure_falls_back(self):
+        n, clock, post, _ = self.make(ntfy_settings(name_chat=True))
+        n.title_of = lambda sid: (_ for _ in ()).throw(RuntimeError("db locked"))
+        n.on_request(**approval())
+        clock.t += 9
+        n.run_due()
+        self.assertEqual(post.calls[0][2]["Title"], A.GENERIC_TITLE)
+
+
+class SettingsTests(unittest.TestCase):
+    def test_change_rules(self):
+        s = A.apply_change(A.Settings(), {"service": "ntfy"})
+        self.assertRegex(s.ntfy_topic, r"^pg-[0-9a-f]{32}$")
+        self.assertRegex(s.alert_id, r"^[0-9a-f]{16}$")
+        s2 = A.apply_change(s, {"rotate_topic": True})
+        self.assertNotEqual(s.ntfy_topic, s2.ntfy_topic)
+        self.assertEqual(s.alert_id, s2.alert_id)
+        with self.assertRaises(A.SettingsError):
+            A.apply_change(s, {"ntfy_server": "http://ntfy.example"})
+        with self.assertRaises(A.SettingsError):
+            A.apply_change(A.Settings(), {"service": "pushover", "enabled": True})
+
+    def test_secrets_are_write_only(self):
+        s = A.apply_change(A.Settings(), {"service": "pushover", "pushover_app_token": "app", "pushover_user_key": "usr",
+                                          "enabled": True})
+        view = json.dumps(A.public_settings(s))
+        self.assertNotIn('"app"', view)
+        self.assertNotIn("usr", view)
+        kept = A.apply_change(s, {"label": "Home"})
+        self.assertEqual(kept.pushover_app_token, "app")
+        cleared = A.apply_change(s, {"pushover_user_key": "", "enabled": False})
+        self.assertEqual(cleared.pushover_user_key, "")
+
+    def test_file_is_private_and_survives_a_round_trip(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = A.SettingsStore(Path(d) / "pocketgate")
+            s = A.apply_change(A.Settings(), {"service": "ntfy", "enabled": True, "name_chat": True})
+            store.save(s)
+            mode = stat.S_IMODE(os.stat(store.path).st_mode)
+            self.assertEqual(mode, 0o600)
+            back = store.load()
+            self.assertEqual(back.ntfy_topic, s.ntfy_topic)
+            self.assertTrue(back.ready() and back.name_chat)
+
+    def test_garbage_file_means_off(self):
+        self.assertFalse(A.parse_settings({"enabled": "yes", "service": "ntfy"}).ready())
+        self.assertFalse(A.parse_settings([1, 2]).enabled)
+        self.assertEqual(A.parse_settings({"ntfy": {"topic": "../etc"}}).ntfy_topic, "")
+
+
+try:
+    import fastapi  # noqa: F401
+    from fastapi.testclient import TestClient
+except Exception:  # pragma: no cover
+    TestClient = None
+
+
+@unittest.skipIf(TestClient is None, "fastapi not installed")
+class RouteTests(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.TemporaryDirectory()
+        os.environ["HERMES_HOME"] = self.home.name
+        sys.modules.pop("pocketgate_plugin_alerts", None)
+        api_spec = importlib.util.spec_from_file_location("pocketgate_plugin_api", PLUGIN / "dashboard" / "plugin_api.py")
+        self.api = importlib.util.module_from_spec(api_spec)
+        api_spec.loader.exec_module(self.api)
+        app = fastapi.FastAPI()
+        app.include_router(self.api.router, prefix="/api/plugins/pocketgate")
+        self.client = TestClient(app)
+
+    def tearDown(self):
+        self.home.cleanup()
+        os.environ.pop("HERMES_HOME", None)
+
+    def test_capabilities(self):
+        body = self.client.get("/api/plugins/pocketgate/capabilities").json()
+        self.assertEqual(body["plugin"], "pocketgate")
+        self.assertIn("alerts", body["features"])
+
+    def test_setup_flow_and_no_secret_read_back(self):
+        r = self.client.put("/api/plugins/pocketgate/alerts", json={"service": "pushover", "pushover_app_token": "apptok",
+                                                                    "pushover_user_key": "userkey", "enabled": True})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("apptok", r.text)
+        self.assertNotIn("userkey", self.client.get("/api/plugins/pocketgate/alerts").text)
+        self.assertTrue(r.json()["ready"])
+        saved = json.loads((Path(self.home.name) / "pocketgate" / "alerts.json").read_text())
+        self.assertEqual(saved["pushover"]["app_token"], "apptok")
+
+    def test_bad_change_is_422(self):
+        r = self.client.put("/api/plugins/pocketgate/alerts", json={"ntfy_server": "http://x.example"})
+        self.assertEqual(r.status_code, 422)
+
+    def test_test_alert_needs_a_service(self):
+        self.assertEqual(self.client.post("/api/plugins/pocketgate/alerts/test").status_code, 409)
+
+
+if __name__ == "__main__":
+    unittest.main()

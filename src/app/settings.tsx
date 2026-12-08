@@ -173,6 +173,30 @@ export default function Settings() {
         })}
       </View>
 
+      {gateway && state.status === 'ready' ? (
+        <>
+          <Text accessibilityRole="header" style={styles.label}>
+            Alerts
+          </Text>
+          <View style={styles.card}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityHint="Opens alert setup for this host"
+              onPress={() => router.push('/alerts')}
+              style={[styles.row, styles.linkRow]}
+            >
+              <View style={styles.rowText}>
+                <Text style={styles.value}>When Pocketgate is closed</Text>
+                <Text style={styles.small}>
+                  {gateway.hostAlerts ? 'Through your own ntfy or Pushover, sent by your host.' : 'Needs a dashboard gateway.'}
+                </Text>
+              </View>
+              <Text style={styles.moreDots}>›</Text>
+            </Pressable>
+          </View>
+        </>
+      ) : null}
+
       {Platform.OS === 'web' ? null : (
         <>
           <Text accessibilityRole="header" style={styles.label}>

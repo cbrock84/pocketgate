@@ -11,6 +11,8 @@ import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRe
 import { demoServer } from './demoServer';
 import type { Attachment, CheckStep, ConnectionReport, Gateway, HistoryMessage, ModelChoice, ModelList, SessionSummary, StreamHandle } from './gateway';
 import type { ServerSource } from './serverStats';
+import { demoHostAlerts } from './demoHostAlerts';
+import type { HostAlertsSource } from './hostAlerts';
 
 export interface DemoOptions {
   /** Milliseconds between scripted steps. Tests pass 0. */
@@ -70,6 +72,7 @@ export class DemoGateway implements Gateway {
   private pending = new Map<string, (choice: ApprovalChoice) => void>();
   private cancels = new Map<string, () => void>();
   readonly server: ServerSource;
+  readonly hostAlerts: HostAlertsSource;
   private asked = new Map<string, (answer: PromptAnswer) => void>();
   private model = 'demo-large';
 
@@ -77,6 +80,7 @@ export class DemoGateway implements Gateway {
     this.stepMs = options.stepMs ?? 350;
     this.now = options.now ?? (() => Date.now() / 1000);
     this.server = demoServer(this.now);
+    this.hostAlerts = demoHostAlerts(this.now);
     SEED.forEach((seed, i) => {
       const id = `demo-${this.nextId++}`;
       this.sessions.push({

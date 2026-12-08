@@ -1,0 +1,566 @@
+"""Pocketgate alerts for a Hermes host (docs/decisions.md D59).
+
+When the agent blocks on a person (an approval, a question, a sudo password),
+Hermes fires ``on_human_input_request``. This module waits a few seconds, and if
+nothing has answered the prompt by then (``on_human_input_resolved``), sends one
+short alert to the owner's own ntfy topic or Pushover account. The alert never
+carries the command or the question: by default it says only that the agent is
+waiting. Tapping it opens Pocketgate on that chat, where Allow still needs the
+hold (D7).
+
+Plain Python with no Hermes imports, so the hook process, the dashboard routes
+and the tests all load the same file. Everything that can fail here fails
+quietly: an alert is a convenience, the prompt itself must never be held up.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import secrets
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+PLUGIN_VERSION = "1.1.0"
+SETTINGS_FILE = "alerts.json"
+STATUS_FILE = "status.json"
+
+# Kinds that put "Needs you" on the phone. Hermes may add kinds later; others are ignored.
+ALERT_KINDS = frozenset({"approval", "clarify", "sudo"})
+
+# Surfaces that draw their own prompt in front of the person, so a phone alert would be a second copy.
+DEFAULT_SKIP_PLATFORMS = (
+    "cli", "tui", "acp",
+    "telegram", "discord", "slack", "whatsapp", "signal", "matrix", "mattermost",
+    "email", "sms", "homeassistant", "dingtalk", "feishu", "wecom", "weixin", "qqbot",
+)
+
+DEFAULT_DELAY_SECONDS = 8.0
+MAX_DELAY_SECONDS = 120.0
+SEND_TIMEOUT_SECONDS = 10.0
+MAX_SENDS_PER_MINUTE = 6
+MAX_LABEL = 40
+MAX_TITLE = 80
+
+GENERIC_TITLE = "Your agent is waiting for you"
+KIND_BODY = {
+    "approval": "A command needs your approval.",
+    "clarify": "Your agent has a question.",
+    "sudo": "Your agent is asking for a password.",
+}
+
+_TOPIC_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SESSION_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_ALERT_ID_RE = re.compile(r"^[a-f0-9]{16}$")
+
+
+def hermes_home() -> Path:
+    """The Hermes home of the running profile (lazy import: no Hermes needed to load this file)."""
+    try:
+        from hermes_constants import get_hermes_home
+
+        return Path(get_hermes_home())
+    except Exception:  # noqa: BLE001 - older or test runtime
+        return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
+
+
+def plugin_folder() -> Path:
+    return hermes_home() / "pocketgate"
+
+
+# --- settings -----------------------------------------------------------------------------------
+
+
+def new_topic() -> str:
+    """A 128-bit random ntfy topic. On ntfy.sh the topic is the only secret."""
+    return "pg-" + secrets.token_hex(16)
+
+
+def new_alert_id() -> str:
+    """Names this host in an alert link, so the app can tell which saved gateway it came from."""
+    return secrets.token_hex(8)
+
+
+@dataclass
+class Settings:
+    enabled: bool = False
+    service: str = ""  # "ntfy" | "pushover" | ""
+    ntfy_server: str = "https://ntfy.sh"
+    ntfy_topic: str = ""
+    ntfy_token: str = ""
+    pushover_app_token: str = ""
+    pushover_user_key: str = ""
+    alert_id: str = ""
+    label: str = ""
+    name_chat: bool = False
+    delay_seconds: float = DEFAULT_DELAY_SECONDS
+    skip_platforms: tuple = DEFAULT_SKIP_PLATFORMS
+
+    def ready(self) -> bool:
+        """On, and complete enough to send."""
+        return self.enabled and self.configured()
+
+    def configured(self) -> bool:
+        """Complete enough to send, whether or not alerts are on (a test alert needs only this)."""
+        if self.service == "ntfy":
+            return bool(self.ntfy_topic) and is_https(self.ntfy_server)
+        if self.service == "pushover":
+            return bool(self.pushover_app_token and self.pushover_user_key)
+        return False
+
+
+def is_https(url: str) -> bool:
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return False
+    return parts.scheme == "https" and bool(parts.hostname) and not parts.username and not parts.password
+
+
+def _clean_text(value: Any, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return re.sub(r"\s+", " ", value).strip()[:limit]
+
+
+def parse_settings(raw: Any) -> Settings:
+    """Settings from the file's JSON. Anything missing or malformed falls back to a safe default."""
+    s = Settings()
+    if not isinstance(raw, dict):
+        return s
+    s.enabled = raw.get("enabled") is True
+    service = raw.get("service")
+    s.service = service if service in ("ntfy", "pushover") else ""
+    ntfy = raw.get("ntfy") if isinstance(raw.get("ntfy"), dict) else {}
+    server = ntfy.get("server")
+    if isinstance(server, str) and is_https(server):
+        s.ntfy_server = server.rstrip("/")
+    topic = ntfy.get("topic")
+    s.ntfy_topic = topic if isinstance(topic, str) and _TOPIC_RE.match(topic) else ""
+    s.ntfy_token = ntfy.get("token") if isinstance(ntfy.get("token"), str) else ""
+    po = raw.get("pushover") if isinstance(raw.get("pushover"), dict) else {}
+    s.pushover_app_token = po.get("app_token") if isinstance(po.get("app_token"), str) else ""
+    s.pushover_user_key = po.get("user_key") if isinstance(po.get("user_key"), str) else ""
+    alert_id = raw.get("alert_id")
+    s.alert_id = alert_id if isinstance(alert_id, str) and _ALERT_ID_RE.match(alert_id) else ""
+    s.label = _clean_text(raw.get("label"), MAX_LABEL)
+    s.name_chat = raw.get("name_chat") is True
+    delay = raw.get("delay_seconds")
+    if isinstance(delay, (int, float)) and not isinstance(delay, bool) and delay == delay:
+        s.delay_seconds = float(min(max(delay, 0.0), MAX_DELAY_SECONDS))
+    skip = raw.get("skip_platforms")
+    if isinstance(skip, list) and all(isinstance(p, str) for p in skip):
+        s.skip_platforms = tuple(p.strip().lower() for p in skip if p.strip())
+    return s
+
+
+def settings_to_json(s: Settings) -> dict:
+    return {
+        "version": 1,
+        "enabled": s.enabled,
+        "service": s.service,
+        "ntfy": {"server": s.ntfy_server, "topic": s.ntfy_topic, "token": s.ntfy_token},
+        "pushover": {"app_token": s.pushover_app_token, "user_key": s.pushover_user_key},
+        "alert_id": s.alert_id,
+        "label": s.label,
+        "name_chat": s.name_chat,
+        "delay_seconds": s.delay_seconds,
+        "skip_platforms": list(s.skip_platforms),
+    }
+
+
+def public_settings(s: Settings) -> dict:
+    """What the app may read back. Secrets come back only as set or unset; the
+    ntfy topic is shown, because the person must subscribe to it."""
+    return {
+        "enabled": s.enabled,
+        "service": s.service,
+        "ready": s.ready(),
+        "configured": s.configured(),
+        "ntfy": {
+            "server": s.ntfy_server,
+            "topic": s.ntfy_topic,
+            "token_set": bool(s.ntfy_token),
+            "subscribe_url": subscribe_url(s) if s.ntfy_topic else None,
+        },
+        "pushover": {"app_token_set": bool(s.pushover_app_token), "user_key_set": bool(s.pushover_user_key)},
+        "alert_id": s.alert_id,
+        "label": s.label,
+        "name_chat": s.name_chat,
+        "delay_seconds": s.delay_seconds,
+    }
+
+
+def subscribe_url(s: Settings) -> str:
+    """The ntfy web/app address of the topic (ntfy's apps open https://<server>/<topic>)."""
+    return f"{s.ntfy_server}/{s.ntfy_topic}"
+
+
+class SettingsError(ValueError):
+    """A change the app asked for that cannot be saved; the message is shown to the person."""
+
+
+def apply_change(current: Settings, change: Any) -> Settings:
+    """A copy of ``current`` with the app's change applied.
+
+    Secrets are write-only: a key that is absent stays as it is, an empty string
+    clears it. ``rotate_topic`` makes a new topic. Enabling needs a complete
+    service, so a half-filled form cannot claim alerts are on.
+    """
+    if not isinstance(change, dict):
+        raise SettingsError("Expected a JSON object.")
+    s = parse_settings(settings_to_json(current))
+    if "service" in change:
+        if change["service"] not in ("ntfy", "pushover", ""):
+            raise SettingsError("Service must be ntfy or Pushover.")
+        s.service = change["service"]
+    if "ntfy_server" in change:
+        server = change["ntfy_server"]
+        if not isinstance(server, str) or not is_https(server.strip()):
+            raise SettingsError("The ntfy server must be an https:// address.")
+        s.ntfy_server = server.strip().rstrip("/")
+    for key, attr in (("ntfy_token", "ntfy_token"), ("pushover_app_token", "pushover_app_token"),
+                      ("pushover_user_key", "pushover_user_key")):
+        if key in change:
+            value = change[key]
+            if not isinstance(value, str) or len(value) > 200 or re.search(r"\s", value.strip()):
+                raise SettingsError("That key does not look right.")
+            setattr(s, attr, value.strip())
+    if "label" in change:
+        s.label = _clean_text(change["label"], MAX_LABEL)
+    if "name_chat" in change:
+        if not isinstance(change["name_chat"], bool):
+            raise SettingsError("name_chat must be true or false.")
+        s.name_chat = change["name_chat"]
+    if change.get("rotate_topic") is True or (s.service == "ntfy" and not s.ntfy_topic):
+        s.ntfy_topic = new_topic()
+    if not s.alert_id:
+        s.alert_id = new_alert_id()
+    if "enabled" in change:
+        if not isinstance(change["enabled"], bool):
+            raise SettingsError("enabled must be true or false.")
+        s.enabled = change["enabled"]
+        if s.enabled and not s.configured():
+            raise SettingsError(
+                "Pushover needs both the application token and your user key."
+                if s.service == "pushover" else "Choose ntfy or Pushover first."
+            )
+    return s
+
+
+class SettingsStore:
+    """The settings file in the plugin's folder under the Hermes home (mode 0600)."""
+
+    def __init__(self, folder: Path):
+        self.folder = Path(folder)
+
+    @property
+    def path(self) -> Path:
+        return self.folder / SETTINGS_FILE
+
+    def load(self) -> Settings:
+        try:
+            return parse_settings(json.loads(self.path.read_text("utf-8")))
+        except (OSError, ValueError):
+            return Settings()
+
+    def save(self, s: Settings) -> None:
+        write_private_json(self.path, settings_to_json(s))
+
+    def load_status(self) -> dict:
+        try:
+            raw = json.loads((self.folder / STATUS_FILE).read_text("utf-8"))
+            return raw if isinstance(raw, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def record(self, entry: dict) -> None:
+        try:
+            write_private_json(self.folder / STATUS_FILE, entry)
+        except OSError:
+            pass
+
+
+def write_private_json(path: Path, data: dict) -> None:
+    """Write atomically (temp file, then rename) with owner-only permissions."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
+    try:
+        os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+# --- deciding and wording -----------------------------------------------------------------------
+
+
+def should_alert(payload: dict, s: Settings) -> bool:
+    if not s.ready():
+        return False
+    if payload.get("kind") not in ALERT_KINDS:
+        return False
+    platform = str(payload.get("platform") or "").strip().lower()
+    return platform not in s.skip_platforms
+
+
+def alert_link(s: Settings, session_id: str) -> Optional[str]:
+    """Where a tap goes: ``pocketgate://alert?g=<alert id>&s=<session id>``. No host, no key, no action."""
+    if not s.alert_id:
+        return None
+    query = {"g": s.alert_id}
+    if session_id and _SESSION_RE.match(session_id):
+        query["s"] = session_id
+    return "pocketgate://alert?" + urllib.parse.urlencode(query)
+
+
+@dataclass
+class Alert:
+    title: str
+    body: str
+    link: Optional[str]
+
+
+def compose(payload: dict, s: Settings, chat_title: str = "") -> Alert:
+    """The alert's words. Never the prompt itself: that can hold a command or a path."""
+    kind = payload.get("kind", "")
+    body = KIND_BODY.get(kind, "Open Pocketgate to see what it needs.")
+    title = GENERIC_TITLE
+    named = _clean_text(chat_title, MAX_TITLE) if s.name_chat else ""
+    if named:
+        title = named
+    if s.label:
+        body = f"{s.label}: {body}"
+    return Alert(title=title, body=body, link=alert_link(s, str(payload.get("session_id") or "")))
+
+
+# --- sending ------------------------------------------------------------------------------------
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401 - urllib hook
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+Poster = Callable[[str, bytes, dict], int]
+
+
+def http_post(url: str, body: bytes, headers: dict) -> int:
+    """POST over https with no redirects. Returns the status code."""
+    if not is_https(url):
+        raise ValueError("refusing a non-https address")
+    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
+    try:
+        with _opener.open(req, timeout=SEND_TIMEOUT_SECONDS) as resp:
+            return resp.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def send(alert: Alert, s: Settings, post: Poster = http_post) -> None:
+    """Deliver one alert. Raises with a short reason the app can show."""
+    if s.service == "ntfy":
+        headers = {
+            "Title": _header_safe(alert.title),
+            "Priority": "high",
+            "Tags": "door",
+            "Content-Type": "text/plain; charset=utf-8",
+        }
+        if alert.link:
+            headers["Click"] = alert.link
+        if s.ntfy_token:
+            headers["Authorization"] = f"Bearer {s.ntfy_token}"
+        status = post(f"{s.ntfy_server}/{s.ntfy_topic}", alert.body.encode("utf-8"), headers)
+        if status in (401, 403):
+            raise RuntimeError(f"ntfy refused the topic ({status}). Check the access token.")
+        if status == 429:
+            raise RuntimeError("ntfy is rate limiting this server (429).")
+        if not 200 <= status < 300:
+            raise RuntimeError(f"ntfy answered {status}.")
+        return
+    if s.service == "pushover":
+        form = {
+            "token": s.pushover_app_token,
+            "user": s.pushover_user_key,
+            "title": alert.title,
+            "message": alert.body,
+            "priority": "1",
+        }
+        if alert.link:
+            form["url"] = alert.link
+            form["url_title"] = "Open Pocketgate"
+        status = post(
+            "https://api.pushover.net/1/messages.json",
+            urllib.parse.urlencode(form).encode("utf-8"),
+            {"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        if status in (400, 401, 403):
+            raise RuntimeError(f"Pushover refused the keys ({status}).")
+        if not 200 <= status < 300:
+            raise RuntimeError(f"Pushover answered {status}.")
+        return
+    raise RuntimeError("No alert service is set.")
+
+
+def _header_safe(text: str) -> str:
+    """HTTP headers are Latin-1; ntfy decodes RFC 2047, so non-Latin titles go encoded."""
+    try:
+        text.encode("latin-1")
+        return text
+    except UnicodeEncodeError:
+        import base64
+
+        return "=?UTF-8?B?" + base64.b64encode(text.encode("utf-8")).decode("ascii") + "?="
+
+
+# --- the notifier: wait, cancel on answer, rate limit -------------------------------------------
+
+
+@dataclass
+class _Pending:
+    payload: dict
+    due: float
+
+
+@dataclass
+class Notifier:
+    """Holds each prompt for ``delay_seconds``; sends only if it is still unanswered.
+
+    ``on_request`` and ``on_resolved`` are what the Hermes hooks call. They only
+    record and return: the wait and the network call happen on one worker thread.
+    """
+
+    store: SettingsStore
+    title_of: Callable[[str], str] = lambda _sid: ""
+    post: Poster = http_post
+    clock: Callable[[], float] = time.monotonic
+    now: Callable[[], float] = time.time
+    _pending: dict = field(default_factory=dict)
+    _sent_at: list = field(default_factory=list)
+    _done: set = field(default_factory=set)
+    _cond: threading.Condition = field(default_factory=threading.Condition)
+    _thread: Optional[threading.Thread] = None
+
+    def on_request(self, **payload: Any) -> None:
+        try:
+            request_id = str(payload.get("request_id") or "")
+            if not request_id or request_id in self._done:
+                return
+            s = self.store.load()
+            if not should_alert(payload, s):
+                return
+            with self._cond:
+                if request_id in self._pending:
+                    return
+                self._pending[request_id] = _Pending(dict(payload), self.clock() + s.delay_seconds)
+                self._cond.notify()
+            self._ensure_worker()
+        except Exception:  # noqa: BLE001 - never hold up the prompt
+            pass
+
+    def on_resolved(self, **payload: Any) -> None:
+        request_id = str(payload.get("request_id") or "")
+        with self._cond:
+            self._pending.pop(request_id, None)
+            self._remember_done(request_id)
+
+    def _remember_done(self, request_id: str) -> None:
+        if not request_id:
+            return
+        self._done.add(request_id)
+        if len(self._done) > 512:
+            self._done.clear()
+            self._done.add(request_id)
+
+    # Exposed for tests: run whatever is due now, without the thread.
+    def run_due(self) -> int:
+        sent = 0
+        for item in self._take_due():
+            if self._deliver(item.payload):
+                sent += 1
+        return sent
+
+    def _take_due(self) -> list:
+        now = self.clock()
+        with self._cond:
+            due = [rid for rid, p in self._pending.items() if p.due <= now]
+            items = [self._pending.pop(rid) for rid in due]
+            for rid in due:
+                self._remember_done(rid)
+        return items
+
+    def _allowed_by_rate(self) -> bool:
+        now = self.clock()
+        self._sent_at[:] = [t for t in self._sent_at if now - t < 60.0]
+        if len(self._sent_at) >= MAX_SENDS_PER_MINUTE:
+            return False
+        self._sent_at.append(now)
+        return True
+
+    def _deliver(self, payload: dict) -> bool:
+        s = self.store.load()
+        if not should_alert(payload, s):  # turned off while it waited
+            return False
+        if not self._allowed_by_rate():
+            self.store.record({"at": self.now(), "ok": False, "error": "Too many alerts in a minute; some were skipped."})
+            return False
+        chat_title = ""
+        if s.name_chat:
+            try:
+                chat_title = self.title_of(str(payload.get("session_id") or ""))
+            except Exception:  # noqa: BLE001 - generic text instead
+                chat_title = ""
+        try:
+            send(compose(payload, s, chat_title), s, self.post)
+            self.store.record({"at": self.now(), "ok": True, "kind": payload.get("kind", "")})
+            return True
+        except Exception as e:  # noqa: BLE001 - recorded for the app to show
+            self.store.record({"at": self.now(), "ok": False, "error": _reason(e)})
+            return False
+
+    def _ensure_worker(self) -> None:
+        if self._thread and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(target=self._loop, name="pocketgate-alerts", daemon=True)
+        self._thread.start()
+
+    def _loop(self) -> None:
+        while True:
+            with self._cond:
+                while not self._pending:
+                    if not self._cond.wait(timeout=300):
+                        if not self._pending:
+                            return  # idle; the next request starts a new worker
+                wait = min(p.due for p in self._pending.values()) - self.clock()
+                if wait > 0:
+                    self._cond.wait(timeout=wait)
+            self.run_due()
+
+
+def _reason(e: Exception) -> str:
+    if isinstance(e, urllib.error.URLError):
+        return f"Could not reach the alert service ({e.reason})."[:200]
+    if isinstance(e, TimeoutError):
+        return "The alert service did not answer in time."
+    return str(e)[:200] or e.__class__.__name__
+
+
+def send_test(s: Settings, post: Poster = http_post) -> None:
+    """A test alert, sent at once, with the same words a real one has."""
+    send(compose({"kind": "approval", "session_id": ""}, s), s, post)
