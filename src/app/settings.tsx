@@ -8,6 +8,7 @@ import { APPEARANCE_CHOICES } from '../core/appearance';
 import type { CheckStep } from '../core/gateway';
 import { hostOf, type SavedGateway } from '../core/gatewayBook';
 import { READABLE_WIDTH } from '../core/layout';
+import { writeReviewUrl } from '../core/reviewPrompt';
 import { ALLOW_LOCK_HINT, setAllowLock, useAllowLock } from '../platform/allowLock';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { useGatewayContext } from '../platform/GatewayProvider';
@@ -21,7 +22,11 @@ const LINKS = [
   { label: 'Help and support', url: 'https://chrisbrockllc.com/support/pocketgate' },
   { label: 'Report a problem', url: 'https://github.com/cbrock84/pocketgate/issues' },
   { label: 'Source code', url: 'https://github.com/cbrock84/pocketgate' },
-] as const;
+]
+
+// D56: always offered, with neutral wording and no question before it (App Review 5.6.1).
+const RATE_URL = writeReviewUrl(Platform.OS);
+const ABOUT_LINKS = RATE_URL ? [{ label: 'Rate Pocketgate', url: RATE_URL }, ...LINKS] : LINKS;
 
 export default function Settings() {
   const styles = useStyles();
@@ -245,7 +250,7 @@ export default function Settings() {
         About
       </Text>
       <View style={styles.card}>
-        {LINKS.map((link, i) => (
+        {ABOUT_LINKS.map((link, i) => (
           <Pressable
             key={link.url}
             accessibilityRole="link"

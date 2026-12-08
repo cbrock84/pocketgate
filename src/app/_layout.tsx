@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 
 import { loadAppearance } from '../platform/appearance';
 import { GatewayProvider, useGatewayContext } from '../platform/GatewayProvider';
+import { useReviewPrompt } from '../platform/reviewPrompt';
 import { themed, useTheme, font } from '../ui/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
@@ -47,6 +48,7 @@ function RootStack() {
   const t = useTheme();
   const { state } = useGatewayContext();
   const loading = state.status === 'loading';
+  useReviewPrompt();
 
   // Keep the splash up until the saved profile is read, so a cold-start deep
   // link never renders a gateway screen before there is a gateway.

@@ -127,6 +127,17 @@ export class ChatStore {
     return this.streams.has(sessionId);
   }
 
+  /** Every chat the store holds state for. */
+  sessionIds(): string[] {
+    return [...this.chats.keys()];
+  }
+
+  /** True while a run is streaming in any chat. */
+  anyBusy(): boolean {
+    for (const state of this.chats.values()) if (state.busy) return true;
+    return false;
+  }
+
   /** True while any open run's stream is dropped and retrying. */
   anyReconnecting(): boolean {
     for (const state of this.chats.values()) if (state.reconnecting) return true;

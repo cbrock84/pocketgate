@@ -8,6 +8,9 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 
 ## [Unreleased]
 
+### Added
+- Rate Pocketgate from Settings. After a few good days of use, Pocketgate may ask once for a store rating, never during a run or while something waits on you.
+
 ## [1.0.0] - 2026-12-08
 
 ### Added

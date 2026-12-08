@@ -255,3 +255,17 @@ PR 14 left four findings open. A Fable council (product, engineering, store/safe
 - Deferred to 1.1: Android rename for chats and gateways (Rename is hidden off iOS, not broken; a cross-platform input sheet needs a device to verify, D36). Android model formSheet (a verification task, not code; check on an emulator before any Play release).
 
 Rejected: fixing all four now (the Android items cannot be verified here and are outside the iOS review); deferring all four (wrong cost figures under the wrong label should not ship). **Not verified:** not run on a device.
+
+## D55. Feature requests go to GitHub Issues, with email for everyone else
+
+Chris asked for a public feature-request page on chrisbrockllc.com at launch (2026-12-08). A two-seat Fable council agreed: chrisbrockllc.com/pocketgate/requests sends people to the existing `feature_request.yml` issue form, offers hello@chrisbrockllc.com for anyone without a GitHub account, and lists open `enhancement` issues by thumbs-up count, refreshed by the site's 6-hour job. The page warns that issues are public and never to paste a server address, key, token, password or QR code.
+
+Rejected: B, GitHub Discussions (a second inbox to watch that still needs a GitHub account, so the email fallback is needed anyway, and accepted ideas have to be copied into issues; revisit if requests drown out bugs); C, a form on the site (needs a backend, which Pocketgate does not have, and invites spam).
+
+## D56. When Pocketgate asks for a store rating
+
+1.0 is live with no ratings, and with no analytics the store reviews are the only feedback signal. A two-seat Fable council chose option D: an automatic ask plus an always-present "Rate Pocketgate" row in Settings.
+
+The app calls StoreKit / Play in-app review (`expo-store-review`) only when all of these hold (`src/core/reviewPrompt.ts`): good runs on 3 distinct days (a run is good when the latest turn ends in a finished reply with no error notice, denied or expired approval); at least 4 days since first launch; not in demo mode; no run streaming and nothing waiting on the person; no bad run today; not already asked for this version; at least 120 days since the last ask. The ask happens at a calm moment, on returning to the app or to the chats list after a short settle, not while a reply is being read (the second seat's change). The app cannot tell whether the store showed the sheet, so the attempt is what is counted. The Settings row opens the store's write-a-review page, with neutral wording and no question before it (App Review 5.6.1). All state stays on the phone.
+
+Rejected: B, the same at 5 days / 7 days (Apple already caps the sheet at three a year and the exclusions do the filtering; it loses launch-week ratings); C, the Settings row alone (almost nobody rates from Settings, and those who do skew negative). Every rule's guard was seen failing when disabled. **Not verified:** not run on a device; StoreKit never shows the sheet in TestFlight (development builds show it every time), so the real behavior is only visible in the store build.
