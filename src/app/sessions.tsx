@@ -10,6 +10,7 @@ import type { ChatStatus } from '../core/chatStore';
 import type { SessionSummary } from '../core/gateway';
 import { revealHidden } from '../core/hiddenText';
 import { SIDEBAR_WIDTH } from '../core/layout';
+import { rowPreview } from '../core/rowPreview';
 import { sessionRowLabel } from '../core/uiRules';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
@@ -299,6 +300,7 @@ export default function Sessions() {
                 title={titleOf(row.item.id)}
                 status={chats.statusOf(row.item.id)}
                 draft={chats.hasDraft(row.item.id)}
+                preview={rowPreview(row.item, chats.get(row.item.id).items)}
                 selected={twoPane && selected?.id === row.item.id}
                 onOpen={() => openChat(row.item.id, titleOf(row.item.id))}
                 onRename={() => rename(row.item)}
@@ -387,6 +389,7 @@ interface Need {
 function SessionRow({
   item,
   title,
+  preview,
   status,
   draft,
   selected,
@@ -396,6 +399,7 @@ function SessionRow({
 }: {
   item: SessionSummary;
   title: string | null;
+  preview: string | null;
   status: ChatStatus | null;
   draft: boolean;
   selected: boolean;
@@ -428,7 +432,7 @@ function SessionRow({
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={sessionRowLabel({ title, status, draft, when, preview: item.preview })}
+        accessibilityLabel={sessionRowLabel({ title, status, draft, when, preview })}
         accessibilityState={{ selected }}
         accessibilityActions={[
           ...(onRename ? [{ name: 'rename', label: 'Rename chat' }] : []),
@@ -455,9 +459,9 @@ function SessionRow({
           {draft ? <Text style={styles.draft}>Draft</Text> : null}
           <Text style={styles.meta}>{when}</Text>
         </View>
-        {item.preview ? (
+        {preview ? (
           <Text numberOfLines={2} style={styles.preview}>
-            {item.preview}
+            {preview}
           </Text>
         ) : null}
       </Pressable>

@@ -16,6 +16,8 @@ export interface SessionSummary {
   id: string;
   title: string | null;
   preview: string | null;
+  /** The newest reply, shortened, when the gateway reports it (Hermes 1.0 gateway sessions). */
+  lastReply?: string;
   /** Unix seconds. */
   lastActive: number | null;
   messageCount: number | null;

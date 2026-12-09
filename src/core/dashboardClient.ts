@@ -40,6 +40,7 @@ import type {
   StreamHandle,
 } from './gateway';
 import { SignInExpired, type DashboardLogin } from './dashboardAuth';
+import { waitLineFor } from './waitLine';
 import { HermesError, Waker, toHistoryMessage, toSessionSummary, type FetchLike } from './hermesClient';
 import {
   parseCronJobs,
@@ -211,6 +212,14 @@ export function toTurnEvent(event: RpcEvent): ChatEvent | null {
       const title = str(p.title);
       return title ? { type: 'session.title', title } : null;
     }
+    case 'status.update': {
+      const line = waitLineFor(str(p.kind) ?? 'status', str(p.text) ?? '');
+      return line === null ? null : { type: 'status', runId: event.sessionId, line };
+    }
+    case 'thinking.delta': {
+      const line = waitLineFor('thinking', str(p.text) ?? '');
+      return line === null ? null : { type: 'status', runId: event.sessionId, line };
+    }
     case 'request.cancel': {
       const id = str(p.id);
       return id ? { type: 'prompt.cancelled', requestIds: [id] } : null;
@@ -358,9 +367,41 @@ export class DashboardClient implements Gateway {
   }
 
   async listSessions(): Promise<SessionSummary[]> {
-    const body = obj(await this.request('GET', '/api/sessions?order=recent&limit=100&exclude_sources=cron'));
+    const [body, replies] = await Promise.all([
+      this.request('GET', '/api/sessions?order=recent&limit=100&exclude_sources=cron').then(obj),
+      this.lastReplies(),
+    ]);
     const rows = Array.isArray(body.sessions) ? body.sessions : [];
-    return rows.map(toSessionSummary).filter((s): s is SessionSummary => s !== null);
+    return rows
+      .map(toSessionSummary)
+      .filter((s): s is SessionSummary => s !== null)
+      .map((s) => {
+        const reply = replies.get(s.id);
+        return reply ? { ...s, lastReply: reply } : s;
+      });
+  }
+
+  /**
+   * The newest reply per chat, from a Hermes 1.0 gateway's stored listing
+   * (`session.list` with `picker`). Asked only on a socket that is already
+   * open, never waits long, and is empty on a gateway that does not offer it.
+   */
+  private async lastReplies(): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const socket = this.socket;
+    if (!socket || socket.closed) return out;
+    try {
+      const body = obj(await socket.call('session.list', { scope: 'stored', picker: true, limit: 100 }, 3000));
+      for (const raw of Array.isArray(body.sessions) ? body.sessions : []) {
+        const o = obj(raw);
+        const id = str(o.session_id) ?? str(o.id);
+        const reply = str(o.last_reply)?.trim();
+        if (id && reply) out.set(id, reply);
+      }
+    } catch {
+      // Legacy dashboards refuse the parameters; the first prompt stays the preview.
+    }
+    return out;
   }
 
   /** Full-text search across stored sessions (titles, ids, message text). */

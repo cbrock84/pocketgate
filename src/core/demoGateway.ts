@@ -208,6 +208,9 @@ export class DemoGateway implements Gateway {
     const run = async () => {
       let answer: string;
       onEvent({ type: 'run.started', runId, sessionId });
+      // The wait line a real gateway sends while the model thinks.
+      onEvent({ type: 'status', runId, line: 'Thinking' });
+      await sleep();
       try {
         if (files.length > 0) {
           const names = files.map((f) => `**${f.name}**`).join(', ');

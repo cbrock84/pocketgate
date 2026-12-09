@@ -14,6 +14,8 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Rate Pocketgate from Settings on iPhone and iPad. After a few good days of use, Pocketgate may ask once for a store rating, never during a run or while something waits on you.
 - See when another chat needs you from inside any chat, and open it with one tap from a sheet of active chats. Pocketgate checks what is running every 25 seconds while it is open.
 - See how full a chat's context is and the gateway's cache hit rate, from Context in the + menu. A line appears under the chat's header when context runs low. Needs a gateway that reports these figures.
+- See why your agent is quiet during a run: rate limited, retrying, compacting or thinking, in a line under the reply. Needs a dashboard gateway.
+- Chat rows show the newest message instead of the first one you sent.
 
 ### Changed
 - Chat rows say Needs you or Working instead of showing a dot.
@@ -21,6 +23,8 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Paste a code is a full button under Scan QR code on the Add gateway screen. A code that fails to scan now says what was read and suggests pasting it instead.
 - The app calls the computer your agent runs on "gateway" everywhere, including the Gateway screen (was Server).
 - Drag the model sheet on Android by its handle, and scroll the list inside it.
+- Replies stream in at an even pace instead of in bursts. Reduce Motion shows each piece as it arrives.
+- The connection check recognizes Tailscale addresses and says what to check: Tailscale switched on, the same tailnet, or the gateway's .ts.net name instead of its 100.x address.
 
 ## [1.0.0] - 2026-12-08
 

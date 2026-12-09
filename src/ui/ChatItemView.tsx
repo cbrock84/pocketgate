@@ -10,6 +10,7 @@ import type { Row } from '../core/rows';
 import { haptic } from './haptics';
 import { ClipIcon } from './Icons';
 import { Markdown } from './Markdown';
+import { usePacedText } from './usePacedText';
 import { useReduceMotion } from './motion';
 import { PromptCard } from './PromptCard';
 import { StepsChip } from './StepsChip';
@@ -50,7 +51,7 @@ export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props
       return (
         <View style={styles.agentWrap}>
           <View style={[styles.bubble, styles.agent]}>
-            <Markdown text={row.text} trailing={row.streaming ? <Text style={{ color: t.accent }}> ▍</Text> : null} />
+            <PacedMarkdown text={row.text} streaming={row.streaming} />
           </View>
           {actions && !row.streaming ? <ReplyActions text={row.text} /> : null}
         </View>
@@ -102,6 +103,14 @@ export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props
 }
 
 /** The model's own notes on a turn: one quiet line, open on request. Never mixed into the reply. */
+/** A reply drawn at an even pace while it streams, with the caret until the reveal catches up. */
+function PacedMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
+  const t = useTheme();
+  const shown = usePacedText(text, streaming);
+  const typing = streaming || shown.length < text.length;
+  return <Markdown text={shown} trailing={typing ? <Text style={{ color: t.accent }}> ▍</Text> : null} />;
+}
+
 function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
   const styles = useStyles();
   const reduceMotion = useReduceMotion();

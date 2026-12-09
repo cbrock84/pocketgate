@@ -7,7 +7,7 @@ type Reply = { status: number; body?: string } | 'throw' | 'hang';
 
 function check(replies: Record<string, Reply | Reply[]>, over: Partial<DashboardCheck> = {}): DashboardCheck {
   const fetch: FetchLike = async (url) => {
-    const path = url.replace('https://box.example.com', '').split('?')[0]!;
+    const path = url.replace(/^https:\/\/[^/]+/, '').split('?')[0]!;
     const entry = replies[path] ?? { status: 200, body: '{}' };
     const reply = Array.isArray(entry) ? (entry.length > 1 ? entry.shift()! : entry[0]!) : entry;
     if (reply === 'throw') throw new Error('Network request failed');
@@ -39,6 +39,13 @@ describe('connection check', () => {
     expect(summarize(down)).toMatch(/Could not reach box\.example\.com/);
     const slow = await checkDashboard(check({ '/api/health': 'hang' }));
     expect(summarize(slow)).toMatch(/did not answer/);
+  });
+
+  it('names the tailnet causes for a Tailscale address', async () => {
+    const tsName = await checkDashboard(check({ '/api/health': 'throw' }, { baseUrl: 'https://box.tail1.ts.net' }));
+    expect(summarize(tsName)).toMatch(/Tailscale app on this device/);
+    const tsIp = await checkDashboard(check({ '/api/health': 'throw' }, { baseUrl: 'https://100.100.1.2' }));
+    expect(summarize(tsIp)).toMatch(/\.ts\.net name/);
   });
 
   it('says when something other than a Hermes dashboard answers', async () => {

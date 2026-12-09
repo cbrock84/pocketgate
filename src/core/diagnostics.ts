@@ -9,6 +9,7 @@
 
 import type { CheckStep } from './gateway';
 import type { FetchLike, FetchResponseLike } from './hermesClient';
+import { tailnetUnreachable } from './tailnet';
 
 export interface DashboardCheck {
   baseUrl: string;
@@ -106,9 +107,10 @@ export async function checkDashboard(check: DashboardCheck): Promise<CheckStep[]
       ...steps,
       failed(
         'reach',
-        slow
+        tailnetUnreachable(check.baseUrl, slow) ??
+          (slow
           ? `${host} did not answer in ${Math.round(timeoutMs / 1000)} seconds. Check that the gateway is up, and that this device is on the network or VPN that can reach it (Tailscale switched on, for a tailnet address).`
-          : `Could not reach ${host}. Causes, most likely first: this device is off the network or VPN that reaches the gateway, the gateway or its proxy is down, the address is misspelled, or its certificate is not trusted by this device.`,
+          : `Could not reach ${host}. Causes, most likely first: this device is off the network or VPN that reaches the gateway, the gateway or its proxy is down, the address is misspelled, or its certificate is not trusted by this device.`),
       ),
     ]);
   }

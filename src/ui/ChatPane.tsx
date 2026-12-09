@@ -350,6 +350,17 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           onLayout={() => {
             if (followingRef.current) list.current?.scrollToEnd({ animated: false });
           }}
+          // Why a running turn is quiet: rate limited, retrying, compacting, thinking.
+          ListFooterComponent={
+            state.busy && state.waitLine ? (
+              <View accessibilityLiveRegion="polite" style={styles.waitLine}>
+                <ActivityIndicator size="small" color={t.muted} />
+                <Text numberOfLines={2} style={styles.waitLineText}>
+                  {state.waitLine}
+                </Text>
+              </View>
+            ) : undefined
+          }
           ListHeaderComponent={loadError ? <Text style={[styles.banner, { color: t.error }]}>{loadError}</Text> : undefined}
           // A chat that is still being read from the server says so instead of showing a blank screen.
           ListEmptyComponent={
@@ -505,6 +516,8 @@ const useStyles = themed((t) =>
       borderRadius: 12,
       backgroundColor: t.raised,
     },
+    waitLine: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 4 },
+    waitLineText: { flex: 1, fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: t.muted },
     reconnectingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.amberOutline },
     reconnectingText: { flex: 1, fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: t.text },
     body: { flex: 1 },
