@@ -150,7 +150,7 @@ export function endedRuns(
   const next = new Map<string, RunSnapshot>();
   for (const [id, snap] of now) {
     const before = prev.get(id);
-    if (before?.busy && !snap.busy && !before.reconnecting && !snap.reconnecting) ended.push(id);
+    if (before?.busy && !snap.busy && !before.reconnecting) ended.push(id);
     next.set(id, { busy: snap.busy, reconnecting: snap.reconnecting });
   }
   return { ended, next };

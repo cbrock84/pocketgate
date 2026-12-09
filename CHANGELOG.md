@@ -9,7 +9,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 ## [Unreleased]
 
 ### Added
-- Rate Pocketgate from Settings. After a few good days of use, Pocketgate may ask once for a store rating, never during a run or while something waits on you.
+- Rate Pocketgate from Settings on iPhone and iPad. After a few good days of use, Pocketgate may ask once for a store rating, never during a run or while something waits on you.
 
 ## [1.0.0] - 2026-12-08
 
@@ -28,16 +28,20 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Turn on "Confirm it's you before allowing" to require Face ID, Touch ID, fingerprint or your passcode before a command is allowed.
 - Paste a pairing code when you cannot scan it.
 - Start clean after a reinstall on iPhone and iPad: sign-ins from a deleted copy are forgotten.
-- Pick the model for each chat.
-- Attach photos and files to a message.
-- Dictate a message with on-device speech recognition.
+- Pick the model for each chat when you connect through the Hermes dashboard.
+- Attach photos and files to a message when you connect through the Hermes dashboard.
+- Dictate a message with on-device speech recognition, where your device supports it.
 - Keep an unsent draft in each chat.
-- Answer the agent's questions, and its password and sudo requests, inside the chat.
-- Rename chats, browse them by day, open full tool output, and copy or share replies.
-- Run a connection check that names the step that failed.
-- Watch your server's load and token usage on the Server tab, with a notice when figures are stale or could not be read.
+- Answer the agent's questions, and its requests for a secret or the sudo password, inside the chat when you connect through the Hermes dashboard.
+- Rename a chat on iPhone and iPad.
+- Browse chats by day.
+- Open a tool call's full output.
+- Copy or share a reply.
+- Run a connection check that names the step that failed when you connect through the Hermes dashboard.
+- Watch your server's load and token usage on the Server tab when you connect through the Hermes dashboard, with a notice when figures are stale or could not be read.
 - Choose light, dark or system appearance.
-- Use iPad layouts, and approve by keyboard or Switch Control.
+- Use two-pane layouts on iPad.
+- Approve with Full Keyboard Access or Switch Control by activating Allow twice.
 
 ### Security
 - Pair only inside the app: the server's code is no longer a link another app could receive.
