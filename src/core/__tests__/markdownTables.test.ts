@@ -51,8 +51,8 @@ describe('tableToTsv', () => {
   });
 
   it('neutralizes cells a spreadsheet would run as formulas', () => {
-    const [t] = parseMarkdown('| v |\n|---|\n| =HYPERLINK("x") |\n| +1 |\n| -2 |\n| @SUM |\n| ok |');
-    expect(t && t.type === 'table' ? tableToTsv(t) : '').toBe("v\n'=HYPERLINK(\"x\")\n'+1\n'-2\n'@SUM\nok");
+    const [t] = parseMarkdown('| v |\n|---|\n| =HYPERLINK("x") |\n| +1 |\n| -2+3 |\n| @SUM |\n| ok |');
+    expect(t && t.type === 'table' ? tableToTsv(t) : '').toBe("v\n'=HYPERLINK(\"x\")\n'+1\n'-2+3\n'@SUM\nok");
   });
 
   it('flattens tabs and line breaks inside a cell', () => {
@@ -76,5 +76,12 @@ describe('checklists', () => {
   it('leaves checks off a list with no task items', () => {
     const [list] = parseMarkdown('- a\n- b');
     expect(list).not.toHaveProperty('checks');
+  });
+});
+
+describe('tableToTsv numbers', () => {
+  it('leaves plain negative numbers alone', () => {
+    const [t] = parseMarkdown('| v |\n|---|\n| -5 |\n| -2.5% |\n| -x |');
+    expect(t && t.type === 'table' ? tableToTsv(t) : '').toBe("v\n-5\n-2.5%\n'-x");
   });
 });

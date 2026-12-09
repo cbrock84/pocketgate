@@ -5,6 +5,9 @@
  * hold anything a command printed, so the person is warned before it leaves.
  */
 
+export const EXPORT_TEXT_NOTE =
+  'The file includes the commands your agent ran and the first 1,200 characters of each output. If a command printed a secret, it may be in the file.';
+
 export const EXPORT_RECORD_WARNING =
   'The full record includes every command’s output exactly as the gateway stored it. If a command printed a password, key or other secret, it is in the file. Share it only with people you trust.';
 
@@ -26,5 +29,6 @@ export function exportFileName(title: string, when: Date, ext: 'md' | 'json'): s
       .replace(/\s+/g, ' ')
       .trim()
       .replace(/^[.\s]+/, '') || 'Chat';
-  return base.slice(0, MAX_NAME - suffix.length).trimEnd() + suffix;
+  // Cut by characters, not UTF-16 units, so an emoji is never split in half.
+  return Array.from(base).slice(0, MAX_NAME - suffix.length).join('').trimEnd() + suffix;
 }

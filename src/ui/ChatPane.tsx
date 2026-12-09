@@ -29,8 +29,9 @@ import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
 import { sizeLabel } from '../core/attachmentRules';
 import { finalReplyIds, toRows } from '../core/rows';
 import { transcriptMarkdown } from '../core/transcriptText';
-import { EXPORT_RECORD_WARNING } from '../core/chatExport';
+import { EXPORT_RECORD_WARNING, EXPORT_TEXT_NOTE } from '../core/chatExport';
 import { shareExport } from '../platform/exportChat';
+import { stopSpeaking } from '../platform/speech';
 import { confirmAllow } from '../platform/allowLock';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { dictationAvailable, useDictation } from '../platform/dictation';
@@ -93,6 +94,9 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
 
   // Switching chats in two-pane mode reuses this component.
   const cancelDictation = dictation.cancel;
+  // Reading a reply aloud ends when the chat closes or another chat opens here.
+  useEffect(() => () => stopSpeaking(), [id]);
+
   useEffect(() => {
     setDraftState(chats.draft(id));
     setDismissed(new Set());
@@ -194,6 +198,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     if (dictation.listening) return dictation.stop();
     haptic.light();
     const base = draft.trim() === '' ? '' : `${draft.trimEnd()} `;
+    stopSpeaking();
     void dictation.start((text) => setDraft(base + text));
   };
 
@@ -201,10 +206,20 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     void Share.share({ message: transcriptMarkdown(state.title || title || 'Chat', state.items) }).catch(() => undefined);
 
   const chatName = state.title || title || 'Chat';
-  const exportText = () =>
-    void shareExport(chatName, 'md', transcriptMarkdown(chatName, state.items)).catch((e: Error) =>
-      Alert.alert('Couldn’t export the chat', e.message),
-    );
+  const exportText = () => {
+    const run = () =>
+      void shareExport(chatName, 'md', transcriptMarkdown(chatName, state.items)).catch((e: Error) =>
+        Alert.alert('Couldn’t export the chat', e.message),
+      );
+    if (Platform.OS === 'web') {
+      if (window.confirm(EXPORT_TEXT_NOTE)) run();
+      return;
+    }
+    Alert.alert('Export this chat?', EXPORT_TEXT_NOTE, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Export', onPress: run },
+    ]);
+  };
   const exportRecord = () => {
     if (!gateway.exportSession) return;
     const run = () =>
@@ -386,6 +401,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           renderItem={({ item }) => (
             <ChatItemView
               row={item}
+              chatId={id}
               actions={finalReplies.has(item.id)}
               onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
               onReview={(itemId) =>

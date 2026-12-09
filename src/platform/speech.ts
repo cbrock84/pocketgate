@@ -1,7 +1,7 @@
 import * as Speech from 'expo-speech';
 import { useSyncExternalStore } from 'react';
 
-import { speakableText } from '../core/speakable';
+import { speakableText, speechChunks } from '../core/speakable';
 
 /**
  * Read a reply aloud with the device's own voice (1.2). On-device; nothing is
@@ -24,7 +24,17 @@ export function speakReply(key: string, markdown: string): void {
   const end = () => {
     if (speaking === key) set(null);
   };
-  Speech.speak(text, { onDone: end, onStopped: end, onError: end });
+  // Android refuses text over maxSpeechInputLength; speak it in pieces, queued in order.
+  const limit = Math.max(200, (Speech.maxSpeechInputLength || 4000) - 100);
+  const chunks = speechChunks(text, limit);
+  chunks.forEach((chunk, i) => {
+    const last = i === chunks.length - 1;
+    try {
+      Speech.speak(chunk, { onDone: last ? end : undefined, onStopped: end, onError: end });
+    } catch {
+      end();
+    }
+  });
 }
 
 export function stopSpeaking(): void {

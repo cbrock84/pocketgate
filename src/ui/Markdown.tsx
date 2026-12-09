@@ -37,7 +37,6 @@ function useSized() {
       h1: { fontSize: m.heading, lineHeight: m.headingLineHeight },
       h3: { fontSize: m.body },
       code: [styles.codeText, { fontSize: m.code, lineHeight: m.codeLineHeight }],
-      inlineCode: { fontSize: Math.round(m.body * 0.875) },
       box: Math.max(16, Math.round(m.body * 1.05)),
       boxTop: Math.max(0, Math.round((m.lineHeight - Math.max(16, Math.round(m.body * 1.05))) / 2)),
     }),
@@ -245,9 +244,15 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
   );
 }
 
+/** Inline code is the one inline node sized by Reading settings; it alone reads them. */
+function InlineCode({ text }: { text: string }) {
+  const styles = useStyles();
+  const m = useReadingMetrics();
+  return <Text style={[styles.inlineCode, { fontSize: Math.round(m.body * 0.875) }]}>{text}</Text>;
+}
+
 function InlineView({ node }: { node: Inline }) {
   const styles = useStyles();
-  const sized = useSized();
   const t = useTheme();
   switch (node.type) {
     case 'text':
@@ -271,7 +276,7 @@ function InlineView({ node }: { node: Inline }) {
         </Text>
       );
     case 'code':
-      return <Text style={[styles.inlineCode, sized.inlineCode]}>{node.text}</Text>;
+      return <InlineCode text={node.text} />;
     case 'link': {
       // A link that cannot be reviewed stays plain text (D46).
       const review = isSafeLink(node.href) ? reviewLink(node.href, plainText(node.children)) : null;
@@ -320,7 +325,7 @@ const useStyles = themed((t) =>
     tableStripe: { backgroundColor: t.surface },
     tableCell: { paddingHorizontal: 12, paddingVertical: 8 },
     tableText: { fontFamily: font.regular, color: t.text },
-    tableCopy: { alignSelf: 'flex-end', minHeight: 28, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 6 },
+    tableCopy: { alignSelf: 'flex-end', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 6 },
     tableCopyText: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
   }),
 );

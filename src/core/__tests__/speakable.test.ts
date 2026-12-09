@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { speakableText } from '../speakable';
+import { speakableText, speechChunks } from '../speakable';
 
 describe('speakableText', () => {
   it('reads paragraphs and headings as plain sentences without markup', () => {
@@ -30,5 +30,24 @@ describe('speakableText', () => {
 
   it('reads nothing for an empty reply', () => {
     expect(speakableText('  \n')).toBe('');
+  });
+});
+
+describe('speechChunks', () => {
+  it('keeps short text whole', () => {
+    expect(speechChunks('One. Two.', 100)).toEqual(['One. Two.']);
+  });
+
+  it('splits long text at sentence and line ends under the limit', () => {
+    const text = 'First sentence here. Second one is here.\nThird line.';
+    const chunks = speechChunks(text, 25);
+    expect(chunks.every((c) => c.length <= 25)).toBe(true);
+    expect(chunks.join(' ').replace(/\s+/g, ' ')).toBe(text.replace(/\s+/g, ' '));
+  });
+
+  it('hard-splits a sentence longer than the limit at a space', () => {
+    const chunks = speechChunks('word '.repeat(20).trim(), 12);
+    expect(chunks.every((c) => c.length <= 12 && c.length > 0)).toBe(true);
+    expect(chunks.join(' ')).toBe('word '.repeat(20).trim());
   });
 });

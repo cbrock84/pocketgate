@@ -49,3 +49,38 @@ export function speakableText(markdown: string): string {
     .filter((l) => l.trim() !== '')
     .join('\n');
 }
+
+/**
+ * Android's speech engine refuses text over a length limit, so a long reply is
+ * spoken in pieces, split at sentence or line ends and only at a space when one
+ * sentence alone is too long.
+ */
+export function speechChunks(text: string, max: number): string[] {
+  const pieces = text.match(/[^.!?\n]+[.!?]*\s*|\n+/g) ?? [text];
+  const out: string[] = [];
+  let cur = '';
+  const pushWords = (piece: string) => {
+    for (const word of piece.split(/\s+/).filter(Boolean)) {
+      if (cur && cur.length + 1 + word.length > max) {
+        out.push(cur);
+        cur = '';
+      }
+      cur = cur ? `${cur} ${word}` : word.slice(0, max);
+    }
+  };
+  for (const raw of pieces) {
+    const piece = raw.trim();
+    if (!piece) continue;
+    if (piece.length > max) {
+      pushWords(piece);
+      continue;
+    }
+    if (cur && cur.length + 1 + piece.length > max) {
+      out.push(cur);
+      cur = '';
+    }
+    cur = cur ? `${cur} ${piece}` : piece;
+  }
+  if (cur) out.push(cur);
+  return out;
+}

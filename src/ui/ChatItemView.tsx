@@ -23,9 +23,11 @@ interface Props {
   /** Reopen the approval sheet for this item. */
   onReview(itemId: string): void;
   onAnswer(itemId: string, answer: PromptAnswer): void;
+  /** The chat this row belongs to; keeps read-aloud state per chat. */
+  chatId?: string;
 }
 
-export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props) {
+export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const reading = useReadingMetrics();
@@ -54,7 +56,7 @@ export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props
           <View style={[styles.bubble, styles.agent]}>
             <Markdown text={row.text} trailing={row.streaming ? <Text style={{ color: t.accent }}> ▍</Text> : null} />
           </View>
-          {actions && !row.streaming ? <ReplyActions text={row.text} speakKey={row.id} /> : null}
+          {actions && !row.streaming ? <ReplyActions text={row.text} speakKey={`${chatId ?? ''}:${row.id}`} /> : null}
         </View>
       );
     case 'steps':

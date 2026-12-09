@@ -15,6 +15,7 @@ import { useEffect, useState } from 'react';
 import { loadAppearance } from '../platform/appearance';
 import { loadReading } from '../platform/readingComfort';
 import { useWhatsNew } from '../platform/whatsNew';
+import { purgeExports } from '../platform/exportChat';
 import { GatewayProvider, useGatewayContext } from '../platform/GatewayProvider';
 import { useReviewPrompt } from '../platform/reviewPrompt';
 import { themed, useTheme, font } from '../ui/theme';
@@ -34,6 +35,7 @@ export default function RootLayout() {
   // The saved light or dark choice is applied before the first screen, so it never flashes the other one.
   const [appearanceReady, setAppearanceReady] = useState(false);
   useEffect(() => {
+    purgeExports();
     void Promise.all([loadAppearance(), loadReading()]).finally(() => setAppearanceReady(true));
   }, []);
   // Fonts are bundled, so this is a frame or two; a failure falls back to system fonts.
@@ -87,7 +89,7 @@ function RootStack() {
             name="model"
             options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}
           />
-<Stack.Screen
+          <Stack.Screen
             name="whats-new"
             options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}
           />

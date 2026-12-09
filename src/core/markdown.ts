@@ -283,6 +283,7 @@ function inlineText(nodes: readonly Inline[]): string {
 export function tableToTsv(table: Extract<Block, { type: 'table' }>): string {
   const cell = (nodes: Inline[]) => {
     const text = inlineText(nodes).replace(/[\t\r\n]+/g, ' ');
+    if (/^-\d[\d.,]*%?$/.test(text)) return text; // a plain negative number, not a formula
     return /^[=+\-@]/.test(text) ? `'${text}` : text;
   };
   return [table.header, ...table.rows].map((row) => row.map(cell).join('\t')).join('\n');

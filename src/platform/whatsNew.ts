@@ -22,6 +22,8 @@ export function useWhatsNew(): void {
   const { state } = useGatewayContext();
   const pathname = usePathname();
   const done = useRef(false);
+  const pathnameRef = useRef(pathname);
+  pathnameRef.current = pathname;
 
   useEffect(() => {
     if (done.current || state.status === 'loading') return;
@@ -33,17 +35,22 @@ export function useWhatsNew(): void {
       return;
     }
     if (pathname !== '/sessions') return;
-    done.current = true;
+    const { chats } = state;
+    // On iPad the chats list hosts an open chat: never cover something waiting on the person or a live run.
+    const busy = () => chats.waitingChats().size > 0 || chats.anyBusy();
+    if (busy()) return;
     const timer = setTimeout(() => {
+      if (done.current || busy() || pathnameRef.current !== '/sessions') return;
+      done.current = true;
       void AsyncStorage.getItem(KEY)
         .catch(() => null)
         .then((lastSeen) => {
           const current = appVersion();
           const notes = whatsNewToShow({ current, lastSeen, hadAppBefore: true });
           void AsyncStorage.setItem(KEY, current).catch(() => undefined);
-          if (notes.length > 0) router.push({ pathname: '/whats-new', params: { since: lastSeen ?? '' } });
+          if (notes.length > 0 && pathnameRef.current === '/sessions' && !busy()) router.push({ pathname: '/whats-new', params: { since: lastSeen ?? '' } });
         });
     }, SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [state.status, pathname]);
+  }, [state, pathname]);
 }
