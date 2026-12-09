@@ -566,14 +566,18 @@ export class DashboardClient implements Gateway {
 
   async runCommand(storedId: string, name: string, arg: string): Promise<CommandResult> {
     const socket = await this.connection();
-    const sessionId = await this.runtime(socket, storedId);
+    let sessionId = await this.runtime(socket, storedId);
     const typed = arg ? `/${name} ${arg}` : `/${name}`;
     // A gateway-mode session resolves aliases itself before running (gateway/session_commands.py
     // _resolve_alias), so the end of the chain is checked here, from the catalog, first.
     if (!this.routes) await this.commands().catch(() => undefined);
+    // A runtime id learned from the live list carries no snapshot: resume once to learn whether it is gateway-mode.
+    if (!this.generations.has(sessionId)) sessionId = await this.runtime(socket, storedId, true);
+    const gatewayMode = this.generations.has(sessionId);
+    if (!this.routes && gatewayMode) throw new HermesError('Couldn’t read your gateway’s command list, so Pocketgate didn’t run that. Try again.');
     const route = resolveRoute(this.routes ?? { canon: {}, quick: {} }, name);
     if ('blocked' in route) throw new HermesError(`/${name} leads to /${route.blocked}. Pocketgate doesn’t run it: approvals stay a press and hold.`);
-    if ('unknown' in route && this.generations.has(sessionId)) {
+    if ('unknown' in route && gatewayMode) {
       throw new HermesError(`Pocketgate can’t see where /${name} leads, so it doesn’t run it. Give it the default description in Hermes, or run it there.`);
     }
     let target = name;
@@ -992,7 +996,7 @@ export class DashboardClient implements Gateway {
   /** A resume snapshot: its generation, and whether the owner knows `hold_queue` (it reports `queue_held`). */
   private noteSnapshot(runtimeId: string, resumed: Json): void {
     this.noteGeneration(runtimeId, resumed.execution_generation);
-    if ('queue_held' in resumed) this.holdsQueue.add(runtimeId);
+    if (typeof resumed.queue_held === 'boolean') this.holdsQueue.add(runtimeId);
   }
 
   private noteGeneration(runtimeId: string, value: unknown): void {

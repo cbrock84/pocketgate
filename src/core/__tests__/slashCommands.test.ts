@@ -126,6 +126,9 @@ describe('"/" commands', () => {
     expect(resolveRoute(routes, 'hh')).toEqual({ name: 'help' });
     expect(resolveRoute(routes, 'mine')).toEqual({ unknown: true });
     expect(resolveRoute(routes, 'compress')).toEqual({ name: 'compress' });
+    // Hermes folds case and `_`/`-` when it follows a hop.
+    const folded = parseRoutes({ categories: [{ name: 'User commands', pairs: [['/a', 'alias → b_x'], ['/b-x', 'alias → /approve']] }] });
+    expect(resolveRoute(folded, 'a')).toEqual({ blocked: 'approve' });
   });
 
   it('refuses an alias to an approval, and an unreadable quick command on a gateway-mode session', async () => {
@@ -143,6 +146,13 @@ describe('"/" commands', () => {
     expect(await run(4, 'lgtm')).toEqual({ result: expect.stringMatching(/leads to \/approve/), ran: [] });
     expect(await run(undefined, 'lgtm')).toEqual({ result: expect.stringMatching(/leads to \/approve/), ran: [] });
     expect(await run(4, 'mine')).toEqual({ result: expect.stringMatching(/can’t see where/), ran: [] });
+    // No command list on a gateway-mode session: refused rather than run unchecked.
+    {
+      const server = new FakeServer();
+      server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, execution_generation: 4 });
+      server.handlers['slash.exec'] = () => ({ output: 'ran' });
+      await expect(client(server).runCommand!('s', 'compress', '')).rejects.toThrow(/command list/);
+    }
     // A legacy session answers an alias with a directive, which the app checks hop by hop.
     expect(await run(undefined, 'mine')).toEqual({ result: { kind: 'output', text: 'ran' }, ran: ['/mine'] });
   });

@@ -118,12 +118,16 @@ export function parseRoutes(raw: unknown): CommandRoutes {
  * blocked command, `unknown` when a quick command's target can't be seen.
  */
 export function resolveRoute(routes: CommandRoutes, name: string): { name: string } | { blocked: string } | { unknown: true } {
+  // Hermes matches names with case and `_`/`-` folded (hermes_cli/commands.py registered_command_key).
+  const fold = (k: string) => k.toLowerCase().replace(/_/g, '-');
+  const canon = new Map(Object.entries(routes.canon).map(([k, v]) => [fold(k), v]));
+  const quick = new Map(Object.entries(routes.quick).map(([k, v]) => [fold(k), v]));
   let n = bare(name);
   for (let hop = 0; hop < 8; hop++) {
-    n = routes.canon[n] ?? n;
-    if (BLOCKED_COMMANDS.has(n)) return { blocked: n };
-    if (!(n in routes.quick)) return { name: n };
-    const target = routes.quick[n];
+    n = canon.get(fold(n)) ?? n;
+    if (BLOCKED_COMMANDS.has(fold(n)) || BLOCKED_COMMANDS.has(n)) return { blocked: fold(n) };
+    if (!quick.has(fold(n))) return { name: n };
+    const target = quick.get(fold(n));
     if (target === null || target === undefined) return { unknown: true };
     if (target === '') return { name: n };
     n = target;
