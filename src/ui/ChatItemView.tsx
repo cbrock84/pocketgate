@@ -32,6 +32,7 @@ export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props
     case 'user':
       return (
         <View style={[styles.bubble, styles.user]}>
+          {row.steer ? <Text style={styles.steerLabel}>Note during the turn</Text> : null}
           {row.text ? (
             <Text selectable style={[styles.text, { color: t.userText }]}>
               {row.text}
@@ -232,6 +233,7 @@ const useStyles = themed((t) =>
   text: { fontSize: 16, lineHeight: 24, color: t.text },
   attachedRow: { flexDirection: 'row', alignItems: 'center', gap: 6, opacity: 0.9 },
   attached: { flexShrink: 1, fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: t.userText },
+  steerLabel: { fontFamily: font.semibold, fontSize: 12, color: t.userText, opacity: 0.75, marginBottom: 2 },
   reasoning: { alignSelf: 'flex-start', maxWidth: '100%', marginVertical: 2 },
   reasoningHead: { minHeight: 32, justifyContent: 'center' },
   reasoningLabel: { fontFamily: font.semibold, fontSize: 13, color: t.muted },

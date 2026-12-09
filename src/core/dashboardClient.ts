@@ -43,6 +43,7 @@ import type {
   ModelChoice,
   ModelList,
   SessionSummary,
+  SteerResult,
   StreamHandle,
 } from './gateway';
 import { SignInExpired, type DashboardLogin } from './dashboardAuth';
@@ -525,6 +526,30 @@ export class DashboardClient implements Gateway {
       'session.interrupt',
       generation === undefined ? { session_id: runId } : { session_id: runId, execution_generation: generation, hold_queue: true },
     );
+  }
+
+  async steer(runId: string, text: string): Promise<SteerResult> {
+    const socket = await this.connection();
+    const generation = this.generations.get(runId);
+    let result: Json;
+    try {
+      result = obj(
+        await socket.call(
+          'session.steer',
+          generation === undefined ? { session_id: runId, text } : { session_id: runId, execution_generation: generation, text },
+        ),
+      );
+    } catch (e) {
+      if (e instanceof RpcError && e.code === 4010) {
+        throw new HermesError('This agent can’t take a note mid-turn. Queue it for after the turn instead.');
+      }
+      throw e;
+    }
+    if (result.status === 'queued' || result.status === 'redirected') return 'accepted';
+    // Legacy sessions reject only when no turn was running. A gateway session may reject after
+    // delivery, so only an explicit `delivered: false` is safe to send again.
+    if (result.status === 'rejected') return generation === undefined || result.delivered === false ? 'ended' : 'unknown';
+    return 'unknown';
   }
 
   async resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void> {

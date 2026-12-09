@@ -18,7 +18,7 @@ export type ApprovalStatus = 'pending' | 'sending' | 'approved' | 'denied' | 'ex
 export type PromptStatus = 'pending' | 'sending' | 'answered' | 'skipped' | 'expired';
 
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string; attachments?: string[] }
+  | { kind: 'user'; id: string; text: string; attachments?: string[]; /** Sent into a running turn (steer), not as a new message. */ steer?: true }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean; runId?: string }
   /** The model's reasoning before a reply, shown folded. */
   | { kind: 'reasoning'; id: string; text: string; streaming: boolean }
@@ -66,6 +66,8 @@ export interface ChatState {
 
 export type LocalAction =
   | { type: 'local.send'; text: string; attachments?: string[] }
+  | { type: 'local.steered'; text: string }
+  | { type: 'local.note'; text: string }
   | { type: 'local.promptSending'; itemId: string }
   | { type: 'local.promptResolved'; itemId: string; outcome: 'answered' | 'skipped' }
   | { type: 'local.promptFailed'; itemId: string; message: string }
@@ -143,6 +145,13 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         })),
         busy: true,
       };
+
+    case 'local.steered':
+      // A note into the running turn: shown where it was sent, and the run carries on.
+      return withItem(state, (id) => ({ kind: 'user', id, text: action.text, steer: true }));
+
+    case 'local.note':
+      return withItem(state, (id) => ({ kind: 'notice', id, text: action.text, tone: 'info' }));
 
     case 'local.history':
       return { ...initialChatState, title: state.title, usage: state.usage, items: action.items, nextId: action.items.length + 1 };

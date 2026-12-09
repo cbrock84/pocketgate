@@ -143,4 +143,36 @@ describe('Hermes 1.0 gateway sessions', () => {
     expect(live.detail).toMatch(/hermes gateway/);
     void checkDashboard;
   });
+
+  it('steers a running turn, naming the generation on a gateway session', async () => {
+    for (const [generation, reply, expected] of [
+      [undefined, { status: 'queued', text: 'x' }, 'accepted'],
+      [undefined, { status: 'rejected', text: 'x' }, 'ended'],
+      [4, { status: 'queued', text: 'x' }, 'accepted'],
+      [4, { status: 'rejected', text: 'x' }, 'unknown'],
+      [4, { status: 'rejected', text: 'x', delivered: false }, 'ended'],
+    ] as const) {
+      const server = new FakeServer();
+      const sent: Record<string, unknown>[] = [];
+      server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, ...(generation === undefined ? {} : { execution_generation: generation }), prompts: [] });
+      server.handlers['prompt.submit'] = () => ({ status: 'admitted' });
+      server.handlers['session.steer'] = (p) => (sent.push(p), reply);
+      const c = client(server);
+      const { on } = collect();
+      const handle = c.sendMessage('s', 'go', on);
+      for (let i = 0; i < 4; i++) await tick();
+      await expect(c.steer!('rt-1', 'use staging')).resolves.toBe(expected);
+      expect(sent).toEqual([generation === undefined ? { session_id: 'rt-1', text: 'use staging' } : { session_id: 'rt-1', execution_generation: generation, text: 'use staging' }]);
+      server.last.event('message.complete', 'rt-1', 9, { text: 'ok', status: 'complete' });
+      await handle.done;
+    }
+  });
+
+  it('says plainly when the agent cannot take a steer', async () => {
+    const server = new FakeServer();
+    server.handlers['session.steer'] = () => {
+      throw Object.assign(new Error('agent does not support steer'), { code: 4010 });
+    };
+    await expect(client(server).steer!('rt-1', 'x')).rejects.toThrow(/Queue it/);
+  });
 });

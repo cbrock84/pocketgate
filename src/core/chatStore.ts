@@ -37,12 +37,17 @@ export interface DraftStore {
   save(drafts: Record<string, string>): void;
 }
 
+/** A few messages may wait behind a turn; more than that is a new plan, not a queue. */
+export const MAX_QUEUED = 5;
+
 export class ChatStore {
   private readonly chats = new Map<string, ChatState>();
   private readonly loadErrors = new Map<string, string>();
   private readonly streams = new Map<string, StreamHandle>();
   private readonly drafts = new Map<string, string>();
   private readonly pendingFiles = new Map<string, Attachment[]>();
+  /** Messages typed during a run, sent one at a time as each turn ends. */
+  private readonly queues = new Map<string, string[]>();
   private readonly loaded = new Set<string>();
   /** Chats the server says are waiting on the person, before this app has attached to them. */
   private waitingElsewhere = new Set<string>();
@@ -300,14 +305,92 @@ export class ChatStore {
       this.emit();
       // Events were missed while away: the stored transcript has what happened.
       if (needsReload()) void this.load(sessionId);
+      // The stream is finished, so nothing late from it can land on the next turn.
+      else if (!this.get(sessionId).busy) this.sendQueued(sessionId);
     };
     handle.done.then(release, release);
   }
 
   dispatch(sessionId: string, action: ChatAction): void {
     if (this.disposed) return;
+    const wasBusy = this.get(sessionId).busy;
     this.chats.set(sessionId, chatReducer(this.get(sessionId), action));
     this.emit();
+    // A turn this app was not streaming ended. One it streams sends its queue when the stream closes (own()).
+    if (wasBusy && !this.get(sessionId).busy && !this.streams.has(sessionId) && this.queued(sessionId).length > 0) {
+      setTimeout(() => this.sendQueued(sessionId), 0);
+    }
+  }
+
+  /** What waits to be sent after the running turn, oldest first. */
+  queued(sessionId: string): readonly string[] {
+    return this.queues.get(sessionId) ?? [];
+  }
+
+  /** Hold a message until the running turn ends. Sends at once when nothing is running. */
+  queue(sessionId: string, text: string): boolean {
+    const trimmed = text.trim();
+    if (trimmed === '' || this.disposed) return false;
+    if (!this.get(sessionId).busy) return this.send(sessionId, trimmed);
+    const list = this.queued(sessionId);
+    if (list.length >= MAX_QUEUED) return false;
+    this.queues.set(sessionId, [...list, trimmed]);
+    this.setDraft(sessionId, '');
+    this.emit();
+    return true;
+  }
+
+  /** Take a queued message back; it returns to the message box when that is empty. */
+  unqueue(sessionId: string, index: number): string | undefined {
+    const list = [...this.queued(sessionId)];
+    const [taken] = list.splice(index, 1);
+    if (taken === undefined) return undefined;
+    if (list.length === 0) this.queues.delete(sessionId);
+    else this.queues.set(sessionId, list);
+    this.emit();
+    return taken;
+  }
+
+  private sendQueued(sessionId: string): void {
+    const [next, ...rest] = this.queued(sessionId);
+    if (next === undefined || this.get(sessionId).busy || this.disposed) return;
+    if (rest.length === 0) this.queues.delete(sessionId);
+    else this.queues.set(sessionId, rest);
+    // send() keeps a draft typed meanwhile: it only clears the draft for a message from the box.
+    const draft = this.draft(sessionId);
+    const files = this.pendingFiles.get(sessionId);
+    this.pendingFiles.delete(sessionId);
+    if (!this.send(sessionId, next)) this.queues.set(sessionId, [next, ...rest]);
+    if (draft !== '') this.setDraft(sessionId, draft);
+    if (files) this.pendingFiles.set(sessionId, files);
+  }
+
+  get canSteer(): boolean {
+    return typeof this.gateway.steer === 'function';
+  }
+
+  /**
+   * Add a note to the running turn without stopping it. If the turn ended first, the note
+   * goes as the next message. Throws a sentence to show when the gateway refuses.
+   */
+  async steer(sessionId: string, text: string): Promise<void> {
+    const trimmed = text.trim();
+    const state = this.get(sessionId);
+    if (trimmed === '' || this.disposed) return;
+    if (!state.busy || !state.runId || !this.gateway.steer) {
+      this.queue(sessionId, trimmed);
+      return;
+    }
+    const result = await this.gateway.steer(state.runId, trimmed);
+    if (result === 'ended') {
+      this.queue(sessionId, trimmed);
+      return;
+    }
+    this.setDraft(sessionId, '');
+    this.dispatch(sessionId, { type: 'local.steered', text: trimmed });
+    if (result === 'unknown') {
+      this.dispatch(sessionId, { type: 'local.note', text: 'Your gateway didn’t confirm the agent saw that note. It was not sent again.' });
+    }
   }
 
   /** Read the stored transcript, unless a live run already owns this chat's state. */
@@ -376,6 +459,13 @@ export class ChatStore {
   }
 
   async stop(sessionId: string): Promise<void> {
+    // Stop means stop: queued messages go back to the message box instead of starting the next turn.
+    const held = this.queued(sessionId);
+    if (held.length > 0) {
+      this.queues.delete(sessionId);
+      this.setDraft(sessionId, [...held, this.draft(sessionId)].filter((t) => t !== '').join('\n\n'));
+      this.emit();
+    }
     const state = this.get(sessionId);
     const runId = state.runId;
     // With the connection down there is nobody to ask: stop watching, so the composer unlocks now.

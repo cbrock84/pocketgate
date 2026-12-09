@@ -93,6 +93,8 @@ export interface CheckStep {
 
 export type CompressResult = { ok: true; usage?: ContextUsage } | { ok: false; message: string };
 
+export type SteerResult = 'accepted' | 'ended' | 'unknown';
+
 export interface Gateway {
   readonly kind: 'hermes' | 'demo';
   testConnection(): Promise<ConnectionReport>;
@@ -103,6 +105,13 @@ export interface Gateway {
   getMessages(sessionId: string): Promise<HistoryMessage[]>;
   sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void, attachments?: readonly Attachment[]): StreamHandle;
   stopRun(runId: string): Promise<void>;
+  /**
+   * Add a note to the running turn without stopping it (Hermes `session.steer`): the agent
+   * reads it with its next tool result. 'accepted' reached the turn; 'ended' means the turn
+   * finished first and the text should go as the next message; 'unknown' means it may have
+   * reached the agent and must not be sent again.
+   */
+  steer?(runId: string, text: string): Promise<SteerResult>;
   resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void>;
   /** Close any open connection. Called when the person switches gateways or signs out. */
   dispose?(): void;
