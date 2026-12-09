@@ -36,7 +36,7 @@ const PREFIX = /^(?:PGATE1:[a-z-]*|pocketgate:\/\/connect\/?)\?/i;
 /** Parse the query of a pairing link, or the route params Expo Router hands the connect screen. */
 export function parsePairing(input: string | Record<string, string | string[] | undefined>): PairingParse {
   const params = typeof input === 'string' ? queryOf(input) : flatten(input);
-  if (params === null) return { ok: false, message: 'That QR code is not a Pocketgate sign-in code.' };
+  if (params === null) return { ok: false, message: notPairingMessage(typeof input === 'string' ? input : '') };
   const version = params.v ?? '1';
   if (version !== '1') return { ok: false, message: 'That code is from a newer Pocketgate. Update the app and scan it again.' };
   const url = params.url;
@@ -95,6 +95,16 @@ function queryOf(link: string): Record<string, string> | null {
     if (!(key in out)) out[key] = value;
   }
   return out;
+}
+
+/** Why a string is not a usable code, in the words that point to the fix. */
+function notPairingMessage(text: string): string {
+  const trimmed = text.trim();
+  if (PREFIX.test(trimmed)) {
+    return 'That Pocketgate code did not read cleanly.';
+  }
+  if (/^https?:\/\//i.test(trimmed)) return 'That QR code is a web address, not a Pocketgate sign-in code.';
+  return 'That QR code is not a Pocketgate sign-in code.';
 }
 
 function flatten(params: Record<string, string | string[] | undefined>): Record<string, string> {

@@ -18,6 +18,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 ### Changed
 - Chat rows say Needs you or Working instead of showing a dot.
 - The Jump to latest button is easier to tap.
+- Paste a code is a full button under Scan QR code on the Add gateway screen. A code that fails to scan now says what was read and suggests pasting it instead.
 - The app calls the computer your agent runs on "gateway" everywhere, including the Gateway screen (was Server).
 - Drag the model sheet on Android by its handle, and scroll the list inside it.
 

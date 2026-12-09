@@ -120,3 +120,23 @@ describe('pairing codes are not links (D52)', () => {
     expect(outsideLinkNotice({ edit: 'g1' })).toBeNull();
   });
 });
+
+describe('pairing error messages', () => {
+  it('names a web address for what it is', () => {
+    const r = parsePairing('https://example.com/menu');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.message).toMatch(/web address/);
+  });
+
+  it('says a Pocketgate code was damaged rather than foreign', () => {
+    const r = parsePairing('PGATE1:scan-inside-pocketgate?v=1&url=https%3A%2F%2Fx.example&a=%E0%A4%A');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.message).toMatch(/did not read cleanly/);
+  });
+
+  it('keeps the plain message for other text', () => {
+    const r = parsePairing('hello');
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.message).toMatch(/not a Pocketgate sign-in code/);
+  });
+});

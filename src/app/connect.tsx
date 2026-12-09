@@ -18,6 +18,7 @@ import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
 
 /** D63: Android ships without ML Kit, so it pairs by pasting the code instead of scanning it. */
 const CAN_SCAN = Platform.OS !== 'android';
+const SCAN_FALLBACK = 'Hold the phone closer, or run pocketgate-pair --text on your gateway, copy the code and tap Paste a code.';
 
 type StepIndex = 0 | 1 | 2;
 
@@ -165,7 +166,8 @@ export default function Connect() {
   function onScan(text: string) {
     setScanning(false);
     const parsed = parsePairing(text);
-    if (!parsed.ok) return setMessage(parsed.message);
+    // A dense code on a screen can misread: pasting the text always works.
+    if (!parsed.ok) return setMessage(`${parsed.message} ${SCAN_FALLBACK}`);
     setMessage(null);
     setPending({ pairing: parsed.pairing, source: 'scan' });
   }
@@ -241,7 +243,7 @@ export default function Connect() {
             {CAN_SCAN ? (
               <>
                 <Button label="Scan QR code" variant="amber" busy={busy && !manual} disabled={busy} onPress={() => setScanning(true)} />
-                <Button label="Paste a code" variant="quiet" compact disabled={busy} onPress={() => void onPaste()} />
+                <Button label="Paste a code" variant="secondary" disabled={busy} onPress={() => void onPaste()} />
               </>
             ) : (
               <Button label="Paste a code" variant="amber" busy={busy && !manual} disabled={busy} onPress={() => void onPaste()} />
@@ -255,7 +257,7 @@ export default function Connect() {
         ) : null}
         <Text style={styles.hint}>
           {CAN_SCAN
-            ? 'On your gateway, run pocketgate-pair (see “Setting up a new gateway?” below). Scan its code here, not with the Camera app: the code only works inside Pocketgate.'
+            ? 'On your gateway, run pocketgate-pair (see “Setting up a new gateway?” below). Scan its code here, not with the Camera app: the code only works inside Pocketgate. If it won’t scan, run pocketgate-pair --text, copy the code and tap Paste a code.'
             : 'On your gateway, run pocketgate-pair --text (see “Setting up a new gateway?” below), copy the code it prints, and tap Paste a code.'}
         </Text>
 
