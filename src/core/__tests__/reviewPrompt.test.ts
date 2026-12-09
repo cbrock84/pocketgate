@@ -4,6 +4,8 @@ import { chatReducer, initialChatState, type ChatAction, type ChatItem } from '.
 import {
   ASK_GAP_DAYS,
   endedRuns,
+  isAskMoment,
+  judgeEndedRun,
   GOOD_DAYS_NEEDED,
   MIN_DAYS_INSTALLED,
   judgeRun,
@@ -192,5 +194,53 @@ describe('writeReviewUrl before the Play listing', () => {
   it('offers no Android link until Pocketgate is on Google Play', () => {
     expect(writeReviewUrl('android', { onPlay: false })).toBeNull();
     expect(writeReviewUrl('android', { onPlay: true })).toBe('https://play.google.com/store/apps/details?id=com.chrisbrockllc.pocketgate');
+  });
+});
+
+describe('judgeEndedRun', () => {
+  const run = (...actions: ChatAction[]) => actions.reduce(chatReducer, initialChatState);
+  const start: ChatAction[] = [{ type: 'local.send', text: 'hi' }, { type: 'run.started', runId: 'r1' }, { type: 'assistant.delta', runId: 'r1', delta: 'Partial answer' }];
+
+  it('counts a run the server finished', () => {
+    expect(judgeEndedRun(run(...start, { type: 'run.terminal', runId: 'r1', status: 'completed' }))).toBe('good');
+    expect(judgeEndedRun(run(...start, { type: 'done' }))).toBe('good');
+  });
+
+  it('does not count partial text from a released or reloaded run', () => {
+    expect(judgeEndedRun(run(...start, { type: 'local.released' }))).toBe('none');
+    expect(judgeEndedRun(run(...start, { type: 'history.reload' }))).toBe('none');
+  });
+
+  it('still marks a failed run bad', () => {
+    expect(judgeEndedRun(run(...start, { type: 'run.terminal', runId: 'r1', status: 'failed' }))).toBe('bad');
+  });
+});
+
+describe('isAskMoment', () => {
+  const route = (from: string | undefined, path = '/sessions', platform = 'ios') => isAskMoment({ platform, trigger: 'route', path, from });
+
+  it('takes a return to the chats list from a chat or Settings', () => {
+    expect(route('/chat/abc')).toBe(true);
+    expect(route('/settings')).toBe(true);
+  });
+
+  it('ignores launch, connecting, staying put and other screens', () => {
+    expect(route('/')).toBe(false);
+    expect(route('/connect')).toBe(false);
+    expect(route('/sessions')).toBe(false);
+    expect(route(undefined)).toBe(false);
+    expect(route('/sessions', '/chat/abc')).toBe(false);
+  });
+
+  it('asks only on iOS until the Play listing', () => {
+    expect(route('/chat/abc', '/sessions', 'android')).toBe(false);
+    expect(route('/chat/abc', '/sessions', 'web')).toBe(false);
+  });
+
+  it('takes coming back from the background, not from a system sheet', () => {
+    const fg = (fromBackground: boolean, path = '/sessions') => isAskMoment({ platform: 'ios', trigger: 'foreground', path, fromBackground });
+    expect(fg(true)).toBe(true);
+    expect(fg(false)).toBe(false);
+    expect(fg(true, '/settings')).toBe(false);
   });
 });

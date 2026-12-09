@@ -169,3 +169,44 @@ describe('saved drafts', () => {
     expect(saved[saved.length - 1]).toEqual({ s2: 'typed before the load finished' });
   });
 });
+
+describe('what the rating prompt reads from the store', () => {
+  it('counts a run it reattached to as busy before its first event arrives', async () => {
+    const { gateway, state } = fakeGateway();
+    state.live = [{ sessionId: 's1', waiting: false }];
+    const store = new ChatStore(gateway);
+    expect(store.anyBusy()).toBe(false);
+    await store.resync();
+    expect(store.get('s1').busy).toBe(false);
+    expect(store.anyBusy()).toBe(true);
+  });
+
+  it('reports whether the server could be asked', async () => {
+    const ok = fakeGateway();
+    expect(await new ChatStore(ok.gateway).resync()).toBe(true);
+    const down = fakeGateway({ liveSessions: async () => Promise.reject(new Error('offline')) });
+    expect(await new ChatStore(down.gateway).resync()).toBe(false);
+  });
+
+  it('marks a run released after a failed stop as not finished', async () => {
+    const { gateway, streams, state } = fakeGateway();
+    state.stopFails = true;
+    const store = new ChatStore(gateway);
+    store.send('s1', 'hello');
+    streams[0]!.emit({ type: 'run.started', runId: 'r1' });
+    streams[0]!.emit({ type: 'assistant.delta', runId: 'r1', delta: 'Partial' });
+    await store.stop('s1');
+    await tick();
+    expect(store.get('s1').busy).toBe(false);
+    expect(store.get('s1').ended).toBe('other');
+  });
+
+  it('marks a run the server finished', async () => {
+    const { gateway, streams } = fakeGateway();
+    const store = new ChatStore(gateway);
+    store.send('s1', 'hello');
+    streams[0]!.emit({ type: 'done' });
+    await tick();
+    expect(store.get('s1').ended).toBe('finished');
+  });
+});

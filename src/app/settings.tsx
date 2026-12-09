@@ -280,8 +280,12 @@ export default function Settings() {
             accessibilityRole="link"
             // No browser, or a managed device that blocks the link: say so instead of doing nothing.
             onPress={() => {
-              if (link.url === RATE_URL) noteRateOpened();
-              void Linking.openURL(link.url).catch(() => Alert.alert('Couldn’t open the link', link.url));
+              void Linking.openURL(link.url).then(
+                () => {
+                  if (link.url === RATE_URL) noteRateOpened();
+                },
+                () => Alert.alert('Couldn’t open the link', link.url),
+              );
             }}
             style={({ pressed }) => [styles.row, i > 0 && styles.rowDivider, styles.linkRow, pressed && { opacity: 0.6 }]}
           >

@@ -7,8 +7,10 @@ import { AppState, Platform } from 'react-native';
 
 import type { ChatStore } from '../core/chatStore';
 import {
+  CHATS_LIST,
   endedRuns,
-  judgeRun,
+  isAskMoment,
+  judgeEndedRun,
   localDay,
   markAsked,
   parseReviewState,
@@ -26,23 +28,30 @@ import { useGatewayContext } from './GatewayProvider';
  * The rules live in core/reviewPrompt.ts; this file only reads the clock,
  * storage and the store.
  *
- * iOS only until Pocketgate is listed on Google Play: before that, Play has no
- * listing to rate.
+ * iOS only until Pocketgate is listed on Google Play (core isAskMoment):
+ * before that, Play has no listing to rate.
  */
 
 const KEY = 'pocketgate.review';
 const SETTLE_MS = 1200;
-const ASKS_ON_THIS_PLATFORM = Platform.OS === 'ios';
 
 let cached: ReviewState | null = null;
+let loading: Promise<ReviewState> | null = null;
 let asking = false;
 
-async function load(): Promise<ReviewState> {
-  if (cached) return cached;
-  const raw = await AsyncStorage.getItem(KEY).catch(() => null);
-  cached = parseReviewState(raw, localDay(new Date()));
-  if (!raw) save(cached);
-  return cached;
+/** One read from storage, shared by every caller, so two first callers can't overwrite each other's save. */
+function load(): Promise<ReviewState> {
+  if (cached) return Promise.resolve(cached);
+  loading ??= AsyncStorage.getItem(KEY)
+    .catch(() => null)
+    .then((raw) => {
+      if (cached) return cached;
+      const state = parseReviewState(raw, localDay(new Date()));
+      if (raw) cached = state;
+      else save(state);
+      return state;
+    });
+  return loading;
 }
 
 function save(state: ReviewState): void {
@@ -60,13 +69,14 @@ export function noteRateOpened(): void {
 }
 
 async function maybeAsk(chats: ChatStore, demo: boolean, stillOnList: () => boolean): Promise<void> {
-  if (!ASKS_ON_THIS_PLATFORM || asking) return;
+  if (asking) return;
   asking = true;
   try {
     // Coming back from the background, runs and approvals may have changed on the
-    // server; look before deciding the moment is calm.
-    await chats.resync().catch(() => undefined);
-    if (!stillOnList()) return;
+    // server; look before deciding the moment is calm. If the server can't be
+    // asked, the moment isn't known to be calm.
+    if (!(await chats.resync())) return;
+    if (!chats.alive || !stillOnList()) return;
     const state = await load();
     const ctx = { today: localDay(new Date()), version: version(), demo, busy: chats.anyBusy(), waiting: chats.waitingChats().size > 0 };
     if (!shouldAsk(state, ctx)) return;
@@ -104,7 +114,7 @@ export function useReviewPrompt(): void {
       const { ended, next } = endedRuns(seen, snapshots(chats));
       seen = next;
       for (const id of ended) {
-        const outcome = judgeRun(chats.get(id).items);
+        const outcome = judgeEndedRun(chats.get(id));
         void load().then((s) => {
           const after = recordRun(s, localDay(new Date()), outcome);
           if (after !== s) save(after);
@@ -113,16 +123,24 @@ export function useReviewPrompt(): void {
     });
   }, [chats, demo]);
 
-  // Ask on coming back to the app, if it opens on the chats list.
+  // Ask on coming back to the app, if it opens on the chats list. Control
+  // Center, a permission dialog or the store sheet itself only make the app
+  // inactive; only a real return from the background counts.
   useEffect(() => {
     if (!chats) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const onList = () => currentPath.current === '/sessions';
+    let wasBackground = false;
+    const onList = () => currentPath.current === CHATS_LIST;
     const sub = AppState.addEventListener('change', (next) => {
       clearTimeout(timer);
+      if (next === 'background') wasBackground = true;
       if (next !== 'active') return;
+      const fromBackground = wasBackground;
+      wasBackground = false;
       timer = setTimeout(() => {
-        if (onList()) void maybeAsk(chats, demo, onList);
+        if (isAskMoment({ platform: Platform.OS, trigger: 'foreground', path: currentPath.current, fromBackground })) {
+          void maybeAsk(chats, demo, onList);
+        }
       }, SETTLE_MS);
     });
     return () => {
@@ -132,12 +150,12 @@ export function useReviewPrompt(): void {
   }, [chats, demo]);
 
   // Ask on returning to the chats list from a chat or Settings. The launch
-  // redirect from "/" is not a return.
+  // redirect and connecting are not returns.
   useEffect(() => {
     const from = lastPath.current;
     lastPath.current = pathname;
-    if (!chats || pathname !== '/sessions' || from === pathname || from === '/') return;
-    const onList = () => currentPath.current === '/sessions';
+    if (!chats || !isAskMoment({ platform: Platform.OS, trigger: 'route', path: pathname, from })) return;
+    const onList = () => currentPath.current === CHATS_LIST;
     const timer = setTimeout(() => void maybeAsk(chats, demo, onList), SETTLE_MS);
     return () => clearTimeout(timer);
   }, [chats, demo, pathname]);

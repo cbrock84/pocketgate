@@ -8,7 +8,7 @@
  * kept on the phone; nothing is reported anywhere.
  */
 
-import { STOPPED_NOTICE, type ChatItem } from './transcript';
+import { STOPPED_NOTICE, type ChatItem, type ChatState } from './transcript';
 
 export const GOOD_DAYS_NEEDED = 3;
 export const MIN_DAYS_INSTALLED = 4;
@@ -66,6 +66,41 @@ export function judgeRun(items: readonly ChatItem[]): RunOutcome {
     }
   }
   return replied ? 'good' : 'none';
+}
+
+/**
+ * How a run that just ended counts. Only a run the server reported finished can
+ * count as good; one that was stopped, released or cut short by a reload counts
+ * only if it went wrong.
+ */
+export function judgeEndedRun(state: Pick<ChatState, 'items' | 'ended'>): RunOutcome {
+  const outcome = judgeRun(state.items);
+  if (outcome === 'good' && state.ended !== 'finished') return 'none';
+  return outcome;
+}
+
+export const CHATS_LIST = '/sessions';
+
+export interface AskMoment {
+  platform: string;
+  /** What prompted the look: the app came to the front, or the route changed. */
+  trigger: 'foreground' | 'route';
+  path: string;
+  /** The route before this one (route trigger). */
+  from?: string;
+  /** The app was really in the background, not just covered by a system sheet (foreground trigger). */
+  fromBackground?: boolean;
+}
+
+/**
+ * Whether this is a calm moment to consider asking: on the chats list, on iOS
+ * (Android waits for the Play listing), after a real return. Launch and
+ * connecting land on the list without the person coming back to it.
+ */
+export function isAskMoment(m: AskMoment): boolean {
+  if (m.platform !== 'ios' || m.path !== CHATS_LIST) return false;
+  if (m.trigger === 'foreground') return m.fromBackground === true;
+  return m.from !== undefined && m.from !== CHATS_LIST && m.from !== '/' && m.from !== '/connect';
 }
 
 export function recordRun(state: ReviewState, today: string, outcome: RunOutcome): ReviewState {
