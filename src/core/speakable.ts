@@ -28,6 +28,8 @@ function blockLines(block: Block): string[] {
       const lines = block.text.split('\n').filter((l, i, all) => l !== '' || i < all.length - 1).length;
       return [`Code block, ${plural(Math.max(1, lines), 'line')}, not read aloud.`];
     }
+    case 'math':
+      return ['A formula, not read aloud.'];
     case 'table':
       return [`A table with ${plural(block.header.length, 'column')} and ${plural(block.rows.length, 'row')}, not read aloud.`];
     case 'list':

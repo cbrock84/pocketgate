@@ -6,8 +6,11 @@ import { linkPrompt, plainText, reviewLink, type LinkReview } from '../core/link
 import { isSafeLink, parseMarkdown, tableToTsv, type Align, type Block, type Inline } from '../core/markdown';
 import { looksLikeDiff, parseDiff } from '../core/diffs';
 import { pageFromCode } from '../core/sealedPage';
+import { diagramPage, isDiagramLang } from '../core/diagrams';
+import { isMathLang } from '../core/mathRender';
 import { pathInReply } from '../core/chatFiles';
 import { DiffCard } from './DiffCard';
+import { MathView } from './MathView';
 import { useFileLinks } from './fileLinks';
 import { haptic } from './haptics';
 import { PageCard } from './PageCard';
@@ -71,6 +74,8 @@ function BlockView({ block, last, trailing }: { block: Block; last: boolean; tra
       );
     case 'code':
       return <CodeOrPage lang={block.lang} text={block.text} tail={tail} />;
+    case 'math':
+      return <MathView tex={block.tex} fallback={<CodeBlock text={block.tex} tail={tail} />} />;
     case 'list':
       return (
         <View style={styles.list}>
@@ -190,10 +195,15 @@ function TableView({ table }: { table: Table }) {
 /** A code block with its own Copy: the thing people most often take out of a reply. */
 /** An html or svg block is a page the agent drew: a card that opens it sealed. "Code" shows the source. */
 function CodeOrPage({ lang, text, tail }: { lang: string; text: string; tail: ReactNode }) {
-  const page = useMemo(() => pageFromCode(lang, text), [lang, text]);
+  const t = useTheme();
+  // A mermaid block is drawn once the reply has finished (a half-written diagram would flicker).
+  const page = useMemo(
+    () => pageFromCode(lang, text) ?? (!tail && isDiagramLang(lang) ? diagramPage(text, { bg: t.bg, text: t.text, accent: t.accent }) : null),
+    [lang, text, tail, t.bg, t.text, t.accent],
+  );
   const diff = useMemo(() => (!page && !tail && isDiffBlock(lang, text) ? parseDiff(text) : []), [page, tail, lang, text]);
   const [code, setCode] = useState(false);
-  const t = useTheme();
+  if (!tail && isMathLang(lang)) return <MathView tex={text} fallback={<CodeBlock text={text} tail={tail} />} />;
   if (diff.length > 0) return <DiffCard files={diff} source={text} />;
   if (!page) return <CodeBlock text={text} tail={tail} />;
   if (code) {

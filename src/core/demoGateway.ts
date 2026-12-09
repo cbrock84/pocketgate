@@ -95,6 +95,16 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
     ],
   },
   {
+    title: 'How does a deploy work?',
+    messages: [
+      ['user', 'Draw how a deploy goes, and how long the healthcheck waits in total.'],
+      [
+        'assistant',
+        'Each deploy builds, starts the new container, and waits for the healthcheck before it switches traffic:\n\n```mermaid\ngraph TD\n  A[Push to main] --> B[Build image]\n  B --> C[Start new container]\n  C --> D{Healthcheck passes?}\n  D -->|yes| E[Switch traffic]\n  D -->|no| F[Keep old container]\n```\n\nThe longest wait before a deploy gives up is the start period plus every retry:\n\n$$\nT = t_{start} + r \\cdot (t_{interval} + t_{timeout}) = 30 + 3 \\cdot (10 + 10) = 90\\,\\text{s}\n$$',
+      ],
+    ],
+  },
+  {
     title: 'Why is the site slow?',
     messages: [
       ['user', 'The site felt slow this morning. What happened?'],

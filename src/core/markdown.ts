@@ -24,6 +24,8 @@ export type Block =
   | { type: 'paragraph'; inline: Inline[] }
   | { type: 'heading'; level: number; inline: Inline[] }
   | { type: 'code'; lang: string; text: string }
+  /** A display formula on its own ($$ … $$ or \\[ … \\]), as TeX. */
+  | { type: 'math'; tex: string }
   /** `checks` is present only when at least one item is a task (`- [ ]` / `- [x]`); `null` marks a plain item. */
   | { type: 'list'; ordered: boolean; start: number; items: Inline[][]; checks?: (boolean | null)[] }
   | { type: 'table'; align: Align[]; header: Inline[][]; rows: Inline[][][] }
@@ -84,7 +86,11 @@ function parseBlocks(lines: string[]): Block[] {
   let i = 0;
   let paragraph: string[] = [];
   const flush = () => {
-    if (paragraph.length > 0) blocks.push({ type: 'paragraph', inline: parseInline(paragraph.join('\n')) });
+    if (paragraph.length > 0) {
+      const joined = paragraph.join('\n');
+      const tex = displayMath(joined);
+      blocks.push(tex !== null ? { type: 'math', tex } : { type: 'paragraph', inline: parseInline(joined) });
+    }
     paragraph = [];
   };
 
@@ -189,6 +195,14 @@ const DELIMS: Delim[] = [
   { marker: '*', type: 'em' },
   { marker: '_', type: 'em' },
 ];
+
+/** The formula of a paragraph that is display math on its own ($$ … $$ or \\[ … \\]), or null. */
+export function displayMath(text: string): string | null {
+  const t = text.trim();
+  const m = /^\$\$([\s\S]+)\$\$$/.exec(t) ?? /^\\\[([\s\S]+)\\\]$/.exec(t);
+  const tex = m?.[1]?.trim();
+  return tex && !tex.includes('$$') ? tex : null;
+}
 
 export function parseInline(text: string): Inline[] {
   const out: Inline[] = [];
