@@ -6,6 +6,7 @@
  * Screens only see this interface, so demo mode exercises the same UI paths.
  */
 
+import type { ContextUsage } from './contextUsage';
 import type { HostAlertsSource } from './hostAlerts';
 
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
@@ -87,6 +88,8 @@ export interface CheckStep {
   detail?: string;
 }
 
+export type CompressResult = { ok: true; usage?: ContextUsage } | { ok: false; message: string };
+
 export interface Gateway {
   readonly kind: 'hermes' | 'demo';
   testConnection(): Promise<ConnectionReport>;
@@ -118,6 +121,10 @@ export interface Gateway {
     choice: Pick<ModelChoice, 'model' | 'provider'>,
     confirmExpensive?: boolean,
   ): Promise<{ needsConfirm?: string; warning?: string }>;
+  /** How full this chat's context is. Null when the gateway has no figures for it. */
+  contextUsage?(sessionId: string): Promise<ContextUsage | null>;
+  /** Ask the gateway to summarize older turns so the chat has room again. */
+  compress?(sessionId: string): Promise<CompressResult>;
   /** True when messages can carry files. */
   readonly attachments?: boolean;
   /** Step-by-step connection check, each failure with its cause. */

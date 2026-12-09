@@ -8,7 +8,7 @@
  */
 
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
-import type { Attachment, Gateway, StreamHandle } from './gateway';
+import type { Attachment, CompressResult, Gateway, StreamHandle } from './gateway';
 import { chatReducer, historyToItems, initialChatState, type ChatAction, type ChatState } from './transcript';
 
 export interface PendingApproval {
@@ -21,6 +21,13 @@ export interface PendingPrompt {
   sessionId: string;
   itemId: string;
   prompt: PromptRequest;
+}
+
+export type ChatStatus = 'needs' | 'working';
+
+export interface ActiveChat {
+  sessionId: string;
+  status: ChatStatus;
 }
 
 /** Where unsent drafts are kept between launches. Text only; never a secret store. */
@@ -180,6 +187,47 @@ export class ChatStore {
     for (const p of this.pendingApprovals()) out.add(p.sessionId);
     for (const p of this.pendingPrompts()) out.add(p.sessionId);
     return out;
+  }
+
+  /** What a chat row shows: waiting on the person, running, or nothing. */
+  statusOf(sessionId: string): ChatStatus | null {
+    if (this.waitingChats().has(sessionId)) return 'needs';
+    if (this.streams.has(sessionId) || this.get(sessionId).busy) return 'working';
+    return null;
+  }
+
+  /** Every chat that needs the person or is running, those that need the person first. */
+  activeChats(): ActiveChat[] {
+    const ids = new Set([...this.waitingChats(), ...this.streams.keys()]);
+    for (const [id, state] of this.chats) if (state.busy) ids.add(id);
+    const out: ActiveChat[] = [];
+    for (const sessionId of ids) {
+      const status = this.statusOf(sessionId);
+      if (status) out.push({ sessionId, status });
+    }
+    return out.sort((x, y) => (x.status === y.status ? 0 : x.status === 'needs' ? -1 : 1));
+  }
+
+  /** Ask the gateway how full this chat's context is. Quietly does nothing on gateways without figures. */
+  async refreshUsage(sessionId: string): Promise<void> {
+    if (!this.gateway.contextUsage) return;
+    try {
+      const usage = await this.gateway.contextUsage(sessionId);
+      if (usage) this.dispatch(sessionId, { type: 'session.usage', usage });
+    } catch {
+      // A dropped connection is reported elsewhere; the ring just stays as it was.
+    }
+  }
+
+  async compress(sessionId: string): Promise<CompressResult> {
+    if (!this.gateway.compress) return { ok: false, message: 'This gateway cannot compress chats.' };
+    try {
+      const result = await this.gateway.compress(sessionId);
+      if (result.ok && result.usage) this.dispatch(sessionId, { type: 'session.usage', usage: result.usage });
+      return result;
+    } catch (e) {
+      return { ok: false, message: (e as Error).message };
+    }
   }
 
   /**

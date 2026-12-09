@@ -10,6 +10,7 @@
  * Hermes that adds events does not break an older app.
  */
 
+import type { ContextUsage } from './contextUsage';
 import type { SseFrame } from './sse';
 
 export type ApprovalChoice = 'once' | 'session' | 'always' | 'deny';
@@ -77,6 +78,8 @@ export type ChatEvent =
   /** The server withdrew open prompts or approvals (timeout, interrupt, answered elsewhere). */
   | { type: 'prompt.cancelled'; requestIds: string[] }
   | { type: 'session.title'; title: string }
+  /** How full the model's context is after the turn (D81). Only newer gateways send it. */
+  | { type: 'session.usage'; runId?: string; usage: ContextUsage }
   | { type: 'assistant.completed'; runId?: string; content: string }
   | { type: 'run.terminal'; runId?: string; status: TerminalStatus; error?: string; reason?: string }
   | { type: 'error'; message: string }

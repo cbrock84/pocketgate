@@ -7,9 +7,10 @@
  * here touches the network. Every reply is labeled as a demo in the UI.
  */
 
+import type { ContextUsage } from './contextUsage';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import { demoServer } from './demoServer';
-import type { Attachment, CheckStep, ConnectionReport, Gateway, HistoryMessage, ModelChoice, ModelList, SessionSummary, StreamHandle } from './gateway';
+import type { Attachment, CheckStep, CompressResult, ConnectionReport, Gateway, HistoryMessage, ModelChoice, ModelList, SessionSummary, StreamHandle } from './gateway';
 import type { ServerSource } from './serverStats';
 import { demoHostAlerts } from './demoHostAlerts';
 import type { HostAlertsSource } from './hostAlerts';
@@ -24,6 +25,8 @@ interface DemoSession {
   summary: SessionSummary;
   messages: HistoryMessage[];
   turns: number;
+  /** Message count at the last compression, so the demo ring empties. */
+  compressedAt?: number;
 }
 
 class Cancelled extends Error {}
@@ -283,6 +286,7 @@ export class DemoGateway implements Gateway {
         onEvent({ type: 'assistant.completed', runId, content: answer });
         session.messages.push({ id: `${sessionId}-${session.messages.length}`, role: 'assistant', content: answer });
         session.summary.messageCount = session.messages.length;
+        onEvent({ type: 'session.usage', runId, usage: this.usageOf(session) });
         onEvent({ type: 'run.terminal', runId, status: 'completed' });
       } catch (e) {
         if (!(e instanceof Cancelled)) throw e;
@@ -325,6 +329,25 @@ export class DemoGateway implements Gateway {
       price: model === 'demo-small' ? 'Free' : '$3 in · $15 out',
     }));
     return { model: this.model, provider: 'demo', choices };
+  }
+
+  /** Scripted context figures: a little fuller with every message, until compressed. */
+  private usageOf(session: DemoSession): ContextUsage {
+    const max = 128000;
+    const used = Math.min(max, 9000 + (session.messages.length - (session.compressedAt ?? 0)) * 4200);
+    return { used, max, percent: Math.round((used / max) * 1000) / 10, cacheHitPct: 71 };
+  }
+
+  async contextUsage(sessionId: string): Promise<ContextUsage | null> {
+    const session = this.sessions.find((s) => s.summary.id === sessionId);
+    return session ? this.usageOf(session) : null;
+  }
+
+  async compress(sessionId: string): Promise<CompressResult> {
+    const session = this.sessions.find((s) => s.summary.id === sessionId);
+    if (!session) return { ok: false, message: 'That chat is gone.' };
+    session.compressedAt = session.messages.length;
+    return { ok: true, usage: this.usageOf(session) };
   }
 
   async setModel(_sessionId: string, choice: Pick<ModelChoice, 'model' | 'provider'>): Promise<{ needsConfirm?: string; warning?: string }> {

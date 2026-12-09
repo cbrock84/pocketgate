@@ -14,6 +14,7 @@
  * stored transcript is reloaded when the turn ends (as D9 does).
  */
 
+import { parseContextUsage, type ContextUsage } from './contextUsage';
 import { checkDashboard } from './diagnostics';
 import { parseAlertsView, parseCapabilities, type HostAlertsSource } from './hostAlerts';
 import type {
@@ -29,6 +30,7 @@ import type {
 import type {
   Attachment,
   CheckStep,
+  CompressResult,
   ConnectionReport,
   Gateway,
   HistoryMessage,
@@ -576,6 +578,39 @@ export class DashboardClient implements Gateway {
     return warning ? { warning } : {};
   }
 
+  /**
+   * Context figures for a chat this app already ran or resumed. Never resumes a
+   * session just to ask, so opening an old chat leaves the gateway alone.
+   */
+  async contextUsage(sessionId: string): Promise<ContextUsage | null> {
+    const known = this.runtimeIds.get(sessionId);
+    if (!known) return null;
+    const socket = await this.connection();
+    try {
+      return parseContextUsage(await socket.call('session.usage', { session_id: known }));
+    } catch (e) {
+      if (e instanceof RpcError) return null; // An older gateway, or the server forgot the session.
+      throw e;
+    }
+  }
+
+  async compress(sessionId: string): Promise<CompressResult> {
+    const socket = await this.connection();
+    try {
+      const body = obj(await socket.call('session.compress', { session_id: await this.runtime(socket, sessionId) }));
+      if (body.compressed === false || body.status === 'aborted') {
+        return { ok: false, message: str(body.message) ?? 'The gateway did not compress this chat.' };
+      }
+      const usage = parseContextUsage(body.usage);
+      return usage ? { ok: true, usage } : { ok: true };
+    } catch (e) {
+      if (e instanceof RpcError) {
+        return { ok: false, message: 'The gateway could not compress this chat now. Try again when the agent is idle.' };
+      }
+      throw e;
+    }
+  }
+
   diagnose(): Promise<CheckStep[]> {
     return checkDashboard({
       baseUrl: this.baseUrl,
@@ -799,6 +834,8 @@ export class DashboardClient implements Gateway {
       const p = e.payload;
       const content = typeof p.text === 'string' ? p.text : '';
       if (content && p.response_reused !== true) onEvent({ type: 'assistant.completed', runId: e.sessionId, content });
+      const usage = parseContextUsage(p.usage);
+      if (usage) onEvent({ type: 'session.usage', runId: e.sessionId, usage });
       const status = terminalOf(p.status);
       const error = str(p.error) ?? str(p.failure_reason);
       onEvent({ type: 'run.terminal', runId: e.sessionId, status, ...(error ? { error } : {}) });

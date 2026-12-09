@@ -5,6 +5,7 @@
  * apps-v1 keeps its core testable without a simulator.
  */
 
+import type { ContextUsage } from './contextUsage';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptRequest } from './events';
 import type { HistoryMessage } from './gateway';
 
@@ -56,6 +57,8 @@ export interface ChatState {
    * transcript reload. Unset until a run ends.
    */
   ended?: 'finished' | 'other';
+  /** How full the model's context is, when the gateway reports it (D81). */
+  usage?: ContextUsage;
   nextId: number;
 }
 
@@ -134,7 +137,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       };
 
     case 'local.history':
-      return { ...initialChatState, title: state.title, items: action.items, nextId: action.items.length + 1 };
+      return { ...initialChatState, title: state.title, usage: state.usage, items: action.items, nextId: action.items.length + 1 };
 
     case 'run.started':
       return { ...state, runId: action.runId, busy: true };
@@ -239,6 +242,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       });
       return changed ? { ...state, items } : state;
     }
+
+    case 'session.usage':
+      return { ...state, usage: action.usage };
 
     case 'session.title':
       return action.title.trim() === '' || action.title === state.title ? state : { ...state, title: action.title };
