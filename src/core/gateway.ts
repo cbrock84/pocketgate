@@ -6,6 +6,7 @@
  * Screens only see this interface, so demo mode exercises the same UI paths.
  */
 
+import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
 import type { HostAlertsSource } from './hostAlerts';
 import type { GatewayVersions } from './updates';
@@ -112,6 +113,10 @@ export interface Gateway {
    * reached the agent and must not be sent again.
    */
   steer?(runId: string, text: string): Promise<SteerResult>;
+  /** The "/" commands this gateway runs for a phone, own first, approving ones left out. */
+  commands?(): Promise<SlashCommand[]>;
+  /** Run one; the result says what to show or send next. */
+  runCommand?(sessionId: string, name: string, arg: string): Promise<CommandResult>;
   resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void>;
   /** Close any open connection. Called when the person switches gateways or signs out. */
   dispose?(): void;

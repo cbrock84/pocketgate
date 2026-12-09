@@ -21,6 +21,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Works with Hermes 1.0's default dashboard setup (gateway sessions): approvals and questions show and can be answered, including when you open a waiting chat from an alert, and the connection check says when the dashboard cannot reach its Hermes gateway.
 - Mark a chat Done to move it out of the way until something new happens in it, or mute its alerts for 1 hour, 8 hours or until morning. A muted chat still shows under Needs you, and its alert arrives when the mute ends if it is still waiting. Mute needs Pocketgate plugin 1.1.1 on your gateway.
 - Type while your agent works: Queue sends your message when the turn ends, and Steer adds it to the running turn without stopping it (dashboard gateways). Take back a queued message with its ✕. Stop puts queued messages back in the message box.
+- Type / for your gateway's commands, your own first. Pocketgate shows only commands your gateway runs for a phone, and never one that approves: approving stays a press and hold. Dashboard gateways.
 - Report a reply that offends you: Pocketgate opens an email with the reply quoted, and nothing is sent until you press Send.
 
 ### Changed
