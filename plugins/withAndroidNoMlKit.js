@@ -5,6 +5,8 @@
 // Pocketgate says it talks only to the person's own server, so Android pairs by pasting
 // the code instead of scanning it. iOS scans with Apple's own framework and is unaffected,
 // which is why this touches only Android: Gradle properties and the merged manifest.
+// The Gradle keys work only because package.json builds expo-camera from source
+// (expo.autolinking.android.buildFromSource); the prebuilt AAR always links ML Kit.
 //
 // List this plugin before expo-camera in app.json: expo-camera's own plugin otherwise
 // removes the barcode key again.
