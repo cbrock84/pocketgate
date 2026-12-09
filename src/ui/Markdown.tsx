@@ -4,7 +4,9 @@ import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View
 
 import { linkPrompt, plainText, reviewLink, type LinkReview } from '../core/linkReview';
 import { isSafeLink, parseMarkdown, tableToTsv, type Align, type Block, type Inline } from '../core/markdown';
+import { pageFromCode } from '../core/sealedPage';
 import { haptic } from './haptics';
+import { PageCard } from './PageCard';
 import { font, radius, themed, useReadingMetrics, useTheme } from './theme';
 
 interface Props {
@@ -64,7 +66,7 @@ function BlockView({ block, last, trailing }: { block: Block; last: boolean; tra
         </Text>
       );
     case 'code':
-      return <CodeBlock text={block.text} tail={tail} />;
+      return <CodeOrPage lang={block.lang} text={block.text} tail={tail} />;
     case 'list':
       return (
         <View style={styles.list}>
@@ -182,6 +184,32 @@ function TableView({ table }: { table: Table }) {
 }
 
 /** A code block with its own Copy: the thing people most often take out of a reply. */
+/** An html or svg block is a page the agent drew: a card that opens it sealed. "Code" shows the source. */
+function CodeOrPage({ lang, text, tail }: { lang: string; text: string; tail: ReactNode }) {
+  const page = useMemo(() => pageFromCode(lang, text), [lang, text]);
+  const [code, setCode] = useState(false);
+  const t = useTheme();
+  if (!page) return <CodeBlock text={text} tail={tail} />;
+  if (code) {
+    return (
+      <View>
+        <CodeBlock text={text} tail={tail} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Show page" onPress={() => setCode(false)} style={pageBack}>
+          <Text style={{ fontFamily: font.semibold, fontSize: 14, color: t.link }}>Show page</Text>
+        </Pressable>
+      </View>
+    );
+  }
+  return (
+    <>
+      <PageCard page={page} drawing={!!tail} onShowCode={() => setCode(true)} />
+      {tail}
+    </>
+  );
+}
+
+const pageBack = { minHeight: 44, justifyContent: 'center' as const, alignSelf: 'flex-start' as const };
+
 function CodeBlock({ text, tail }: { text: string; tail: ReactNode }) {
   const styles = useStyles();
   const sized = useSized();
