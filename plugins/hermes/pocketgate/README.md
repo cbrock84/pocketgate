@@ -23,7 +23,8 @@ Restart the Hermes gateway and the dashboard. Then in Pocketgate open **Settings
 `<hermes home>/pocketgate/alerts.json` (mode 0600). The app writes it; you can edit it by hand. Keys the app does not show:
 
 - `delay_seconds` (default 8): how long a prompt waits before an alert.
-- `skip_platforms`: surfaces that draw their own prompt, so they never alert (CLI, ACP, Telegram and other messaging platforms by default). Not `tui`: Hermes runs dashboard chats, Pocketgate's included, as `tui`, so 1.1.x skipped every one. 1.2.0 drops `tui` from settings that 1.1.x saved; add it back by hand only if you never use the dashboard.
+- `skip_platforms`: surfaces that draw their own prompt, so they never alert (CLI, ACP, Telegram and other messaging platforms by default). Not `tui`: Hermes runs dashboard chats, Pocketgate's included, as `tui`, so 1.1.x skipped every one. 1.2.0 drops `tui` from settings that 1.1.x saved; add it back by hand only if you never use the dashboard, and set `"version": 2` in the file too, or 1.2.0 drops it again.
+- Long scheduled (cron) runs never send a done alert; job alerts are planned separately.
 - `finished_after_minutes` (0 to 240, default 0 = off): alert when a run that took at least this long ends.
 - `ntfy.topic`: the plugin makes a random one; you may set your own, at your own risk on ntfy.sh.
 

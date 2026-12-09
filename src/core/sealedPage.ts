@@ -2,11 +2,14 @@
  * Pages and charts the agent draws in a reply (1.2; D85 for named pages).
  *
  * A fenced ```html or ```svg block becomes a page the person can open. It runs
- * in a sealed view: a Content Security Policy that allows inline script and
- * style and data: images, and nothing that reaches the network; the view also
- * refuses every navigation away from the page and has no bridge back to the
- * app. A page is read-only: it cannot send a prompt, approve anything, or keep
- * data (D85 rejected page storage and publishing).
+ * in a sealed view with scripts off: a Content Security Policy that allows
+ * inline style and data: images and nothing else, links and meta/link/base tags
+ * taken out of the markup, and a view that refuses navigation and has no bridge
+ * back to the app. Scripts stay off because a policy does not govern navigation:
+ * a script could send the page anywhere with location=..., and on Android the
+ * navigation check gives up after 250 ms. Charts drawn in SVG or CSS still work.
+ * A page is read-only: it cannot send a prompt, approve anything, or keep data
+ * (D85 rejected page storage and publishing).
  *
  * A page is named by its <title> (or a `<!-- page: Name -->` comment). The name
  * is what the reply's card shows; the page reopens from that card.
@@ -28,7 +31,7 @@ const MAX_TITLE = 80;
 /** No network of any kind: no fetch, images, fonts, frames, forms or base URL from outside the page. */
 export const SEALED_CSP = [
   "default-src 'none'",
-  "script-src 'unsafe-inline'",
+  "script-src 'none'",
   "style-src 'unsafe-inline'",
   'img-src data: blob:',
   'font-src data:',
@@ -74,11 +77,10 @@ export function pageName(source: string): string | null {
 /**
  * The document the sealed view loads. Our policy comes first in <head>, before
  * any of the agent's markup, so nothing the page says can loosen it (a policy in
- * the body is ignored, and a second policy can only narrow). A meta refresh is
- * removed: it is a navigation the policy does not cover.
+ * the body is ignored, and a second policy can only narrow).
  */
 export function sealedDocument(page: SealedPage, colors: { bg: string; text: string }): string {
-  const body = page.source.replace(/<meta\b[^>]*http-equiv\s*=\s*["']?\s*refresh[^>]*>/gi, '');
+  const body = stripEscapes(page.source);
   const bg = safeColor(colors.bg, '#ffffff');
   const fg = safeColor(colors.text, '#000000');
   return [
@@ -98,6 +100,19 @@ export function sealedDocument(page: SealedPage, colors: { bg: string; text: str
 export function allowedPageUrl(url: string): boolean {
   // Not data: URLs: a data: document would load without our policy.
   return /^about:(blank|srcdoc)(#.*)?$/.test(url);
+}
+
+/**
+ * Take out what can leave the page without a script: every <meta> (refresh is a
+ * navigation; matched by tag name, so an entity-encoded "refresh" cannot slip
+ * past), <link> (prefetch, dns-prefetch), <base>, and every link target except
+ * an in-page "#" one (a tap is a navigation, and on Android the check that
+ * refuses it can time out and allow it).
+ */
+export function stripEscapes(markup: string): string {
+  return markup
+    .replace(/<\/?(meta|link|base)\b[^>]*>/gi, '')
+    .replace(/\b(xlink:)?(href|action|formaction|ping)(\s*=\s*)(?!["']?#)/gi, 'data-blocked-$2$3');
 }
 
 function safeColor(value: string, fallback: string): string {

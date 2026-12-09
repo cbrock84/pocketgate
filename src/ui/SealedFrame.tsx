@@ -4,9 +4,12 @@ import { WebView } from 'react-native-webview';
 import { allowedPageUrl } from '../core/sealedPage';
 
 /**
- * The sealed view on iPhone, iPad and Android: the page's own policy blocks the
- * network, this view refuses every navigation, opens no windows, reads no files
- * and has no message bridge (no onMessage), so a page cannot reach the app.
+ * The sealed view on iPhone, iPad and Android: scripts off, the page's policy
+ * blocks the network, links are taken out of the markup, and this view refuses
+ * every navigation, opens no windows, reads no files and has no message bridge
+ * (no onMessage), so a page cannot reach the app. originWhitelist is "*" on
+ * purpose: a URL outside it goes straight to Linking.openURL (the system
+ * browser or a deep link) before onShouldStartLoadWithRequest is asked.
  */
 export function SealedFrame({ html, title }: { html: string; title: string }) {
   return (
@@ -14,9 +17,9 @@ export function SealedFrame({ html, title }: { html: string; title: string }) {
       style={styles.frame}
       accessibilityLabel={title}
       source={{ html, baseUrl: 'about:blank' }}
-      originWhitelist={['about:*']}
+      originWhitelist={['*']}
       onShouldStartLoadWithRequest={(r) => allowedPageUrl(r.url)}
-      javaScriptEnabled
+      javaScriptEnabled={false}
       javaScriptCanOpenWindowsAutomatically={false}
       setSupportMultipleWindows={false}
       allowFileAccess={false}

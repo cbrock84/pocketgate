@@ -36,7 +36,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - See how your gateway handles risky commands (asks first, smart checks, or never asks) in Chat options. Pocketgate shows the setting and never changes it.
 - Edit a message and resend it: tap Edit under your newest message, or long-press any message. By default the edit goes to a new chat that keeps everything before it, and the original stays as it was. On Hermes 1.0 or later you can instead replace the chat from that message on, after a confirm.
 - See what changed after each update, once, and again any time from Settings > What's new.
-- Open pages and charts your agent draws (HTML or SVG in a reply) full screen, in a sealed view with no network access. A page your agent names shows that name and reopens from the reply. Tap Code to see the source.
+- Open pages and charts your agent draws (HTML or SVG in a reply) full screen, in a sealed view with no scripts, links or network access, so charts drawn in SVG or CSS show and nothing in a page can leave it. A page your agent names shows that name and reopens from the reply. Tap Code to see the source.
 - Get "Your agent is done" when a long run finishes, after 5, 15, 30 or 60 minutes, from Settings > Alerts. Off by default; runs you stop yourself never alert, and a muted chat stays quiet. Needs Pocketgate plugin 1.2.0 on your gateway.
 
 ### Changed

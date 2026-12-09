@@ -21,7 +21,7 @@ export function PageCard({ page, drawing, onShowCode }: { page: SealedPage; draw
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={drawing ? `${what} still drawing` : `Open ${page.named ? page.title : what.toLowerCase()}`}
-        accessibilityHint="Opens it full screen, with no network access"
+        accessibilityHint="Opens it full screen, read-only"
         accessibilityState={{ disabled: drawing }}
         disabled={drawing}
         onPress={() => {
@@ -37,7 +37,7 @@ export function PageCard({ page, drawing, onShowCode }: { page: SealedPage; draw
           <Text style={styles.title} numberOfLines={2}>
             {page.title}
           </Text>
-          <Text style={styles.sub}>{drawing ? 'Drawing…' : `${what} · Open · No network`}</Text>
+          <Text style={styles.sub}>{drawing ? 'Drawing…' : `${what} · Tap to open`}</Text>
         </View>
       </Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel="Show code" onPress={onShowCode} style={styles.codeButton}>
@@ -61,7 +61,7 @@ function PageSheet({ page, onClose }: { page: SealedPage; onClose(): void }) {
             <Text accessibilityRole="header" style={styles.barTitle} numberOfLines={1}>
               {page.title}
             </Text>
-            <Text style={styles.sub}>Drawn by your agent. Read-only, no network.</Text>
+            <Text style={styles.sub}>Drawn by your agent. Read-only: no scripts, links or network.</Text>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Close page" onPress={onClose} style={styles.close}>
             <Text style={styles.closeText}>Done</Text>

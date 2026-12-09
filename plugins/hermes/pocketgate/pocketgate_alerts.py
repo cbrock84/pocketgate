@@ -617,7 +617,7 @@ class Notifier:
                 return None
             with self._cond:
                 self._turns.pop(key, None)
-                self._turns[key] = self.clock()
+                self._turns[key] = (self.clock(), str(payload.get("session_id") or ""))
                 while len(self._turns) > MAX_TRACKED_TURNS:  # turns that never ended (a crash)
                     self._turns.pop(next(iter(self._turns)))
         except Exception:  # noqa: BLE001
@@ -634,6 +634,9 @@ class Notifier:
                 started = self._turns.pop(key, None) if key else None
             if started is None or payload.get("interrupted"):
                 return
+            started, start_sid = started
+            if str(payload.get("platform") or "").strip().lower() == "cron":
+                return  # scheduled jobs get their own alerts later (D70: 1.4)
             completed, failed = bool(payload.get("completed")), bool(payload.get("failed"))
             if not (completed or failed):
                 return
@@ -647,6 +650,9 @@ class Notifier:
                 "request_id": f"turn:{key}",
             }
             if not should_alert(item, s):
+                return
+            # A compress mid-turn gives the chat a new id: a mute on the id it started under still counts.
+            if start_sid and start_sid != item["session_id"] and self._muted_for({"session_id": start_sid}) > 0:
                 return
             with self._cond:
                 self._pending[item["request_id"]] = _Pending(item, self.clock())

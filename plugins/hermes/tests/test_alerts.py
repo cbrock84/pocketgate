@@ -379,6 +379,15 @@ class LongRunTests(unittest.TestCase):
         n.on_turn_end(**turn("never-started", completed=True))
         self.assertEqual(n.run_due(), 0)
 
+    def test_cron_runs_never_send_a_done_alert(self):
+        n, clock, post, _ = self.make()
+        self.assertEqual(self.run_turn(n, clock, 900, start={"platform": "cron"}, platform="cron"), 0)
+
+    def test_a_mute_on_the_id_the_turn_started_under_still_counts(self):
+        n, clock, post, store = self.make()
+        store.mutes = {"sess_1": 99999.0}
+        self.assertEqual(self.run_turn(n, clock, 900, session_id="sess_2"), 0)
+
     def test_the_turn_survives_a_session_id_change(self):
         n, clock, post, _ = self.make()
         self.assertEqual(self.run_turn(n, clock, 900, session_id="sess_2"), 1)
