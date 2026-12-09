@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { ChatStore } from '../core/chatStore';
 import { DashboardLogin, revokeSession, type DashboardTokens, type PkceTools } from '../core/dashboardAuth';
 import { DashboardClient } from '../core/dashboardClient';
+import { startBackgroundResync } from '../core/resyncTimer';
 import { DemoGateway } from '../core/demoGateway';
 import type { Gateway } from '../core/gateway';
 import {
@@ -153,7 +154,16 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       chats.wakeAll();
       void chats.resync();
     });
-    return () => sub.remove();
+    // A chat that starts waiting elsewhere shows without a pull to refresh (D81).
+    const stopTimer = startBackgroundResync({
+      resync: () => void chats.resync(),
+      isActive: () => AppState.currentState === 'active',
+      timers: { setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (h) => clearInterval(h as ReturnType<typeof setInterval>) },
+    });
+    return () => {
+      sub.remove();
+      stopTimer();
+    };
   }, [chats]);
 
   // A run waiting on an approval alerts the person once they leave the app (D12).

@@ -23,6 +23,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { statusSlot } from '../core/contextUsage';
 import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
 import { sizeLabel } from '../core/attachmentRules';
 import { finalReplyIds, toRows } from '../core/rows';
@@ -35,6 +36,7 @@ import { useChats, useGateway, useGatewayLabel } from '../platform/GatewayProvid
 import { ApprovalSheet } from './ApprovalSheet';
 import { Button } from './Button';
 import { ChatItemView } from './ChatItemView';
+import { ActiveChatsSheet, ContextSheet, StatusSlotBar } from './ChatStatus';
 import { haptic } from './haptics';
 import { MicIcon, PlusIcon, StopIcon } from './Icons';
 import { useScreenReader } from './motion';
@@ -45,6 +47,8 @@ interface Props {
   title: string;
   /** Two-pane mode draws its own title bar; the stack header does it otherwise. */
   showTitleBar?: boolean;
+  /** Open another chat from the active-chats sheet. */
+  onOpenChat?(id: string, title: string | null): void;
 }
 
 /** SF Symbols exist on iOS only; Android menus go without icons. */
@@ -57,7 +61,7 @@ const STARTERS = ['What can you do on this computer?', 'How much disk space is f
  * on phones and as the right-hand pane on wide windows (D15), so everything it
  * keeps across a fold or resize lives in the ChatStore, not here.
  */
-export function ChatPane({ id, title, showTitleBar }: Props) {
+export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -77,6 +81,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
   const readerScrolling = useRef(Platform.OS === 'web');
   const [refreshing, setRefreshing] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<'active' | 'context' | null>(null);
   const dictation = useDictation();
   const canDictate = useMemo(dictationAvailable, []);
   const canAttach = gateway.attachments === true;
@@ -116,6 +121,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
   // shows under "Needs you" on the Chats list instead of being interrupted.
   useEffect(() => {
     void chats.load(id);
+    void chats.refreshUsage(id);
   }, [chats, id]);
 
   const state = chats.get(id);
@@ -128,6 +134,8 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
   );
   const pendingApproval = pending?.kind === 'approval' ? pending : null;
   const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) ? pendingApproval : null;
+  const othersNeeding = [...chats.waitingChats()].filter((other) => other !== id).length;
+  const slot = statusSlot({ othersNeeding, usage: state.usage });
 
   // Tell a screen reader when a reply finishes, once, not on every token.
   const wasBusy = useRef(state.busy);
@@ -197,6 +205,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
         ]
       : []),
     ...(canPickModel ? [{ id: 'model', title: 'Change model', image: symbol('cpu') }] : []),
+    ...(state.usage || gateway.compress ? [{ id: 'context', title: 'Context', image: symbol('gauge.with.needle') }] : []),
     { id: 'share', title: 'Share chat', image: symbol('square.and.arrow.up') },
   ];
   const onMenu = (action: string) => {
@@ -204,6 +213,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
     else if (action === 'file') void attach(pickFile);
     else if (action === 'model') router.push({ pathname: '/model', params: { id } });
     else if (action === 'share') shareChat();
+    else if (action === 'context') setSheet('context');
   };
 
   useKeyCommands([
@@ -269,6 +279,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
           </Pressable>
         </View>
       ) : null}
+      {slot ? <StatusSlotBar slot={slot} onPress={() => setSheet(slot.kind === 'needs' ? 'active' : 'context')} /> : null}
       {/* The list's own box, so "Latest" sits just above the composer whatever its height and with the keyboard up. */}
       <View style={styles.body}>
       {empty ? (
@@ -397,7 +408,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
         ) : null}
         <View style={styles.composer}>
           <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
-            <View accessible accessibilityRole="button" accessibilityLabel="Attach, model and share" style={styles.more}>
+            <View accessible accessibilityRole="button" accessibilityLabel="Attach, model, context and share" style={styles.more}>
               <PlusIcon color={t.text} />
             </View>
           </MenuView>
@@ -459,6 +470,13 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
         }}
         onDismiss={() => sheetItem && setDismissed((d) => new Set(d).add(sheetItem.id))}
       />
+      <ActiveChatsSheet
+        visible={sheet === 'active'}
+        currentId={id}
+        onClose={() => setSheet(null)}
+        onOpen={(other, otherTitle) => onOpenChat?.(other, otherTitle)}
+      />
+      <ContextSheet id={id} visible={sheet === 'context'} onClose={() => setSheet(null)} />
     </KeyboardAvoidingView>
   );
 }

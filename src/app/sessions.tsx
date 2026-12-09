@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { shortWhen, withDayHeaders, type Grouped } from '../core/dayGroups';
 import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
+import type { ChatStatus } from '../core/chatStore';
 import type { SessionSummary } from '../core/gateway';
 import { revealHidden } from '../core/hiddenText';
 import { SIDEBAR_WIDTH } from '../core/layout';
@@ -296,7 +297,7 @@ export default function Sessions() {
               <SessionRow
                 item={row.item}
                 title={titleOf(row.item.id)}
-                live={chats.isLive(row.item.id)}
+                status={chats.statusOf(row.item.id)}
                 draft={chats.hasDraft(row.item.id)}
                 selected={twoPane && selected?.id === row.item.id}
                 onOpen={() => openChat(row.item.id, titleOf(row.item.id))}
@@ -357,7 +358,7 @@ export default function Sessions() {
           {listPane}
           <View style={styles.detail}>
             {selected ? (
-              <ChatPane id={selected.id} title={titleOf(selected.id) || selected.title || 'Chat'} showTitleBar />
+              <ChatPane id={selected.id} title={titleOf(selected.id) || selected.title || 'Chat'} showTitleBar onOpenChat={openChat} />
             ) : (
               <View style={styles.detailEmpty}>
                 <GateGlyph size={64} />
@@ -386,7 +387,7 @@ interface Need {
 function SessionRow({
   item,
   title,
-  live,
+  status,
   draft,
   selected,
   onOpen,
@@ -395,7 +396,7 @@ function SessionRow({
 }: {
   item: SessionSummary;
   title: string | null;
-  live: boolean;
+  status: ChatStatus | null;
   draft: boolean;
   selected: boolean;
   onOpen(): void;
@@ -427,7 +428,7 @@ function SessionRow({
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={sessionRowLabel({ title, live, draft, when, preview: item.preview })}
+        accessibilityLabel={sessionRowLabel({ title, status, draft, when, preview: item.preview })}
         accessibilityState={{ selected }}
         accessibilityActions={[
           ...(onRename ? [{ name: 'rename', label: 'Rename chat' }] : []),
@@ -446,7 +447,11 @@ function SessionRow({
           <Text numberOfLines={1} style={styles.rowTitle}>
             {title || 'Untitled chat'}
           </Text>
-          {live ? <View style={styles.liveDot} /> : null}
+          {status === 'needs' ? (
+            <Text style={[styles.statusChip, styles.statusNeeds]}>Needs you</Text>
+          ) : status === 'working' ? (
+            <Text style={[styles.statusChip, styles.statusWorking]}>Working</Text>
+          ) : null}
           {draft ? <Text style={styles.draft}>Draft</Text> : null}
           <Text style={styles.meta}>{when}</Text>
         </View>
@@ -547,7 +552,9 @@ const useStyles = themed((t) =>
   row: { paddingHorizontal: 20, paddingVertical: 14, gap: 4 },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   rowTitle: { flex: 1, fontFamily: font.semibold, fontSize: 16, color: t.text },
-  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.accent },
+  statusChip: { fontFamily: font.bold, fontSize: 12, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
+  statusNeeds: { color: t.amberText, backgroundColor: t.amberBg },
+  statusWorking: { color: t.accent, borderWidth: 1, borderColor: t.accent, paddingVertical: 1 },
   meta: { fontSize: 13, color: t.muted },
   draft: { fontFamily: font.bold, fontSize: 12, color: t.accent },
   dayHeader: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 4 },
