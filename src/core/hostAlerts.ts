@@ -138,8 +138,8 @@ export function hostReadiness(caps: HostAlertsCapabilities | null): string | nul
 }
 
 /** The install command, pinned to the release that carries this plugin version. */
-export function installCommand(tag: string): string {
-  return `hermes plugins install cbrock84/pocketgate/plugins/hermes/pocketgate --ref ${tag} --enable`;
+export function installCommand(commit: string): string {
+  return `hermes plugins install cbrock84/pocketgate/plugins/hermes/pocketgate --ref ${commit} --enable`;
 }
 
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;

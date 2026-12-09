@@ -19,7 +19,8 @@ import { HoldButton } from '../ui/HoldButton';
 import { font, mono, radius, themed, useTheme } from '../ui/theme';
 
 /** The release tag whose plugin this build was written against (D59). */
-const PLUGIN_TAG = 'v1.1.0';
+// Hermes's installer pins by full commit SHA only (`--ref` refuses tags). This commit holds the 1.1 plugin.
+const PLUGIN_REF = 'e54ae536f57329c845156aa8f20b11a09664bed5';
 
 const SERVICES: { id: Exclude<AlertService, ''>; label: string }[] = [
   { id: 'ntfy', label: 'ntfy' },
@@ -165,9 +166,9 @@ export default function Alerts() {
             <>
               <Text style={styles.small}>Run this on your host, then restart the Hermes gateway and dashboard:</Text>
               <Text selectable style={[styles.code, mono]}>
-                {installCommand(PLUGIN_TAG)}
+                {installCommand(PLUGIN_REF)}
               </Text>
-              <Button label="Copy command" variant="secondary" compact onPress={() => copy(installCommand(PLUGIN_TAG), 'Command')} />
+              <Button label="Copy command" variant="secondary" compact onPress={() => copy(installCommand(PLUGIN_REF), 'Command')} />
             </>
           ) : null}
           <Button label="Check again" variant="quiet" compact onPress={() => setAttempt((n) => n + 1)} />
