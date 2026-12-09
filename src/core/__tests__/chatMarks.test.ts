@@ -1,0 +1,120 @@
+import { describe, expect, it } from 'vitest';
+
+import { ApprovalAlerts, type ApprovalAlert } from '../approvalAlerts';
+import { ChatMarks, muteSeconds, mutedLabel } from '../chatMarks';
+import type { PendingApproval } from '../chatStore';
+import type { SessionSummary } from '../gateway';
+import { demoHostAlerts } from '../demoHostAlerts';
+import type { HostAlertsSource } from '../hostAlerts';
+
+const chat = (id: string, lastActive: number, messageCount = 4): SessionSummary => ({ id, title: id, preview: null, lastActive, messageCount });
+
+describe('Done (D87)', () => {
+  it('hides a chat until something new happens in it', () => {
+    const marks = new ChatMarks(() => undefined);
+    marks.markDone(chat('a', 100));
+    expect(marks.isDone(chat('a', 100), false)).toBe(true);
+    expect(marks.isDone(chat('a', 160, 5), false)).toBe(false);
+  });
+
+  it('never hides a chat that waits on the person', () => {
+    const marks = new ChatMarks(() => undefined);
+    marks.markDone(chat('a', 100));
+    expect(marks.isDone(chat('a', 100), true)).toBe(false);
+  });
+
+  it('forgets marks for chats that moved on or are gone, and saves the rest', async () => {
+    const saved: Record<string, string>[] = [];
+    const marks = new ChatMarks(() => undefined, { load: async () => ({}), save: (d) => saved.push(d) });
+    marks.markDone(chat('a', 100));
+    marks.markDone(chat('b', 100));
+    marks.markDone(chat('c', 100));
+    marks.prune([chat('a', 100), chat('b', 200)]);
+    expect(saved.at(-1)).toEqual({ a: '100:4' });
+  });
+
+  it('restores saved marks', async () => {
+    let changed = 0;
+    const marks = new ChatMarks(() => changed++, { load: async () => ({ a: '100:4' }), save: () => undefined });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(marks.isDone(chat('a', 100), false)).toBe(true);
+    expect(changed).toBe(1);
+  });
+});
+
+describe('mute (D87)', () => {
+  it('mutes through the gateway and reads the end back', async () => {
+    let now = 1_000_000;
+    const source = demoHostAlerts(() => now);
+    const marks = new ChatMarks(() => undefined);
+    await marks.refreshMutes(source);
+    expect(marks.canMute).toBe(true);
+    await marks.mute(source, 'a', 3600);
+    expect(marks.mutedUntil('a', new Date(now * 1000))?.getTime()).toBe((now + 3600) * 1000);
+    expect(marks.mutedUntil('a', new Date((now + 3601) * 1000))).toBeNull();
+    await marks.unmute(source, 'a');
+    expect(marks.mutedUntil('a', new Date(now * 1000))).toBeNull();
+    now += 1;
+  });
+
+  it('never mutes for more than a day', async () => {
+    const calls: unknown[] = [];
+    const source = { ...demoHostAlerts(), update: async (c: unknown) => (calls.push(c), { mutes: [] }) } as unknown as HostAlertsSource;
+    await new ChatMarks(() => undefined).mute(source, 'a', 10 ** 9);
+    expect(calls).toEqual([{ mute: { session_id: 'a', seconds: 86400 } }]);
+  });
+
+  it('fails visibly when the gateway cannot be reached: no phone-only mute', async () => {
+    const source = { ...demoHostAlerts(), update: async () => Promise.reject(new Error('net')) } as HostAlertsSource;
+    const marks = new ChatMarks(() => undefined);
+    await expect(marks.mute(source, 'a', 3600)).rejects.toThrow(/Not muted/);
+    expect(marks.mutedUntil('a')).toBeNull();
+  });
+
+  it('a plugin older than mute has none', async () => {
+    const source = { ...demoHostAlerts(), capabilities: async () => ({ version: '1.1.0', hermesVersion: '1', inputHooks: true, features: ['alerts'] }) };
+    const marks = new ChatMarks(() => undefined);
+    await marks.refreshMutes(source);
+    expect(marks.canMute).toBe(false);
+  });
+
+  it('tomorrow morning is the next 8 AM at least an hour away', () => {
+    expect(muteSeconds('morning', new Date(2026, 11, 9, 22, 0))).toBe(10 * 3600);
+    expect(muteSeconds('morning', new Date(2026, 11, 10, 6, 0))).toBe(2 * 3600);
+    expect(muteSeconds('morning', new Date(2026, 11, 10, 7, 30))).toBe(24 * 3600);
+    expect(muteSeconds('1h', new Date())).toBe(3600);
+  });
+
+  it('labels the end', () => {
+    const now = new Date(2026, 11, 9, 17, 0);
+    expect(mutedLabel(new Date(2026, 11, 9, 18, 0), now)).toMatch(/^Muted until 6:00/);
+    expect(mutedLabel(new Date(2026, 11, 10, 8, 0), now)).toMatch(/^Muted until tomorrow, 8:00/);
+  });
+
+  it('a muted chat raises no local alert but still counts in the badge', () => {
+    let pending: PendingApproval[] = [];
+    const listeners = new Set<() => void>();
+    const muted = new Set(['s1']);
+    const source = {
+      pendingApprovals: () => pending,
+      subscribe: (l: () => void) => (listeners.add(l), () => listeners.delete(l)),
+      isMuted: (id: string) => muted.has(id),
+    };
+    const shown: ApprovalAlert[] = [];
+    const badges: number[] = [];
+    const alerts = new ApprovalAlerts(source, { show: (a) => shown.push(a), clear: () => undefined, badge: (n) => badges.push(n) });
+    alerts.start();
+    alerts.setForeground(false);
+    pending = [
+      { sessionId: 's1', itemId: 'a1', approval: { runId: 'r', command: 'x', choices: ['once', 'deny'] } },
+      { sessionId: 's2', itemId: 'a2', approval: { runId: 'r', command: 'y', choices: ['once', 'deny'] } },
+    ];
+    for (const l of listeners) l();
+    expect(shown.map((a) => a.sessionId)).toEqual(['s2']);
+    expect(badges.at(-1)).toBe(2);
+    muted.clear();
+    for (const l of listeners) l();
+    expect(shown.map((a) => a.sessionId)).toEqual(['s2', 's1']);
+  });
+});

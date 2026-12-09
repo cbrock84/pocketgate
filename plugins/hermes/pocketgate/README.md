@@ -26,6 +26,8 @@ Restart the Hermes gateway and the dashboard. Then in Pocketgate open **Settings
 
 The result of the last send is in `status.json` next to it.
 
+Muted chats are in `mutes.json` (plugin 1.1.1 and later): chat ids with the time their mute ends, never more than 24 hours ahead. A muted chat's alert is held, not dropped: if the agent is still waiting when the mute ends, the alert goes out then.
+
 ## Remove
 
 `hermes plugins remove pocketgate`, then delete `<hermes home>/pocketgate/`.

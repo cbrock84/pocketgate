@@ -22,6 +22,7 @@ export function demoHostAlerts(now: () => number = () => Date.now() / 1000): Hos
     nameChat: false,
     delaySeconds: 8,
     last: null,
+    mutes: [],
   };
   const configured = () =>
     view.service === 'ntfy' ? !!view.ntfyTopic : view.service === 'pushover' ? view.pushoverAppTokenSet && view.pushoverUserKeySet : false;
@@ -29,12 +30,19 @@ export function demoHostAlerts(now: () => number = () => Date.now() / 1000): Hos
     view.configured = configured();
     view.ready = view.enabled && view.configured;
     view.subscribeUrl = view.ntfyTopic ? `${view.ntfyServer}/${view.ntfyTopic}` : null;
-    return { ...view, last: view.last ? { ...view.last } : null };
+    view.mutes = view.mutes.filter((m) => m.until.getTime() > now() * 1000);
+    return { ...view, last: view.last ? { ...view.last } : null, mutes: [...view.mutes] };
   };
   return {
-    capabilities: async () => ({ version: 'demo', hermesVersion: 'demo', inputHooks: true }),
+    capabilities: async () => ({ version: 'demo', hermesVersion: 'demo', inputHooks: true, features: ['alerts', 'mute'] }),
     get: async () => snapshot(),
     async update(change: HostAlertsChange) {
+      if (change.unmute !== undefined) view.mutes = view.mutes.filter((m) => m.sessionId !== change.unmute);
+      if (change.mute) {
+        const { session_id, seconds } = change.mute;
+        view.mutes = [...view.mutes.filter((m) => m.sessionId !== session_id), { sessionId: session_id, until: new Date((now() + Math.min(seconds, 86400)) * 1000) }];
+      }
+      if (change.mute || change.unmute !== undefined) return snapshot();
       if (change.service !== undefined) view.service = change.service;
       if (change.ntfy_server !== undefined) {
         if (!/^https:\/\/[^\s/]+$/.test(change.ntfy_server)) throw new Error('The ntfy server must be an https:// address.');

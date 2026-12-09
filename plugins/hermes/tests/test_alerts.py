@@ -54,6 +54,12 @@ class MemStore:
     def record(self, entry):
         self.status = entry
 
+    mutes = {}
+
+    def muted_until(self, session_id, now):
+        until = self.mutes.get(session_id, 0.0)
+        return until if until > now else 0.0
+
 
 def approval(rid="r1", **over):
     p = {"kind": "approval", "request_id": rid, "session_id": "sess_1", "session_key": "k", "platform": "api_server",
@@ -241,6 +247,67 @@ class NotifierTests(unittest.TestCase):
         self.assertIsNotNone(n._thread)
 
 
+class MuteTests(unittest.TestCase):
+    def make(self):
+        clock = FakeClock()
+        wall = {"t": 5000.0}
+        post = Recorder()
+        store = MemStore(ntfy_settings())
+        store.mutes = {}
+        n = A.Notifier(store, post=post, clock=clock, now=lambda: wall["t"])
+        n._ensure_worker = lambda: None
+
+        def advance(seconds):
+            clock.t += seconds
+            wall["t"] += seconds
+
+        return n, advance, post, store
+
+    def test_a_muted_chat_alerts_when_the_mute_ends_if_still_waiting(self):
+        n, advance, post, store = self.make()
+        store.mutes = {"sess_1": 5000.0 + 3600}
+        n.on_request(**approval())
+        advance(9)
+        self.assertEqual(n.run_due(), 0)
+        advance(1800)
+        self.assertEqual(n.run_due(), 0)
+        advance(1800)
+        self.assertEqual(n.run_due(), 1)
+
+    def test_answered_during_the_mute_never_alerts(self):
+        n, advance, post, store = self.make()
+        store.mutes = {"sess_1": 5000.0 + 600}
+        n.on_request(**approval())
+        advance(9)
+        n.run_due()
+        n.on_resolved(**approval(), outcome="once")
+        advance(700)
+        self.assertEqual(n.run_due(), 0)
+        self.assertEqual(post.calls, [])
+
+    def test_another_chat_is_not_muted(self):
+        n, advance, post, store = self.make()
+        store.mutes = {"sess_other": 5000.0 + 600}
+        n.on_request(**approval())
+        advance(9)
+        self.assertEqual(n.run_due(), 1)
+
+    def test_mute_is_capped_at_a_day_and_expired_ones_drop(self):
+        now = 1000.0
+        m = A.apply_mute_change({}, {"mute": {"session_id": "sess_1", "seconds": 10 ** 9}}, now)
+        self.assertEqual(m["sess_1"], now + 24 * 3600)
+        self.assertEqual(A.parse_mutes({"mutes": {"a": now - 1, "b": now + 5}}, now), {"b": now + 5})
+        self.assertEqual(A.parse_mutes({"mutes": {"a": now + 10 ** 9}}, now), {"a": now + 24 * 3600})
+        self.assertEqual(A.apply_mute_change(m, {"unmute": "sess_1"}, now), {})
+        self.assertIsNone(A.apply_mute_change(m, {"enabled": True}, now))
+
+    def test_bad_mutes_are_refused(self):
+        for change in ({"mute": {"session_id": "../x", "seconds": 60}}, {"mute": {"session_id": "s", "seconds": 0}},
+                       {"mute": {"session_id": "s", "seconds": True}}, {"unmute": 5}):
+            with self.assertRaises(A.SettingsError):
+                A.apply_mute_change({}, change, 1000.0)
+
+
 class SettingsTests(unittest.TestCase):
     def test_change_rules(self):
         s = A.apply_change(A.Settings(), {"service": "ntfy"})
@@ -344,6 +411,15 @@ class RouteTests(unittest.TestCase):
     def test_bad_change_is_422(self):
         r = self.client.put("/api/plugins/pocketgate/alerts", json={"ntfy_server": "http://x.example"})
         self.assertEqual(r.status_code, 422)
+
+    def test_mute_and_unmute_through_the_alerts_route(self):
+        r = self.client.put("/api/plugins/pocketgate/alerts", json={"mute": {"session_id": "sess_1", "seconds": 3600}})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual([m["session_id"] for m in r.json()["mutes"]], ["sess_1"])
+        self.assertFalse((Path(self.home.name) / "pocketgate" / "alerts.json").exists())  # settings untouched
+        r = self.client.put("/api/plugins/pocketgate/alerts", json={"unmute": "sess_1"})
+        self.assertEqual(r.json()["mutes"], [])
+        self.assertIn("mute", self.client.get("/api/plugins/pocketgate/capabilities").json()["features"])
 
     def test_test_alert_needs_a_service(self):
         self.assertEqual(self.client.post("/api/plugins/pocketgate/alerts/test").status_code, 409)

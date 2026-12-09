@@ -35,6 +35,8 @@ export interface ApprovalSource {
   /** Questions and input requests alert the same way: the run is just as stuck. */
   pendingPrompts?(): PendingPrompt[];
   subscribe(listener: () => void): () => void;
+  /** Muted chats raise no alert, though they still count in the badge (D87). */
+  isMuted?(sessionId: string): boolean;
 }
 
 export function alertKey(p: { sessionId: string; itemId: string }): string {
@@ -97,6 +99,8 @@ export class ApprovalAlerts {
     for (const p of pending) {
       const key = alertKey(p);
       if (this.alerted.has(key)) continue;
+      // Not marked as alerted: when the mute ends while it still waits, it alerts then.
+      if (this.source.isMuted?.(p.sessionId)) continue;
       this.alerted.add(key);
       this.sink.show(alertFor(p));
     }

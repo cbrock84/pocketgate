@@ -7,6 +7,7 @@
  * The store owns the streams and folds their events through `chatReducer`.
  */
 
+import { ChatMarks, type MarksStore } from './chatMarks';
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
 import type { Attachment, CompressResult, Gateway, StreamHandle } from './gateway';
 import { chatReducer, historyToItems, initialChatState, type ChatAction, type ChatState } from './transcript';
@@ -50,10 +51,15 @@ export class ChatStore {
   private version = 0;
   private disposed = false;
 
+  /** Done and muted chats (D87). Changes to them notify this store's listeners. */
+  readonly marks: ChatMarks;
+
   constructor(
     private readonly gateway: Gateway,
     private readonly draftStore?: DraftStore,
+    marksStore?: MarksStore,
   ) {
+    this.marks = new ChatMarks(() => this.emit(), marksStore);
     // A draft typed before the saved ones arrive wins over the saved copy.
     draftStore?.load().then(
       (saved) => {
@@ -70,6 +76,9 @@ export class ChatStore {
       () => undefined,
     );
   }
+
+  /** A muted chat still counts in the badge and Needs you; it just raises no alert (D87). */
+  isMuted = (sessionId: string): boolean => this.marks.isMuted(sessionId);
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
