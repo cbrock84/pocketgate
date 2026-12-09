@@ -13,7 +13,7 @@ From 1.2.0 it can also say "Your agent is done" when a run that took at least a 
 ## Install
 
 ```sh
-hermes plugins install cbrock84/pocketgate/plugins/hermes/pocketgate --ref 208e179c2c1e5e059152b0d97a87d8770cb8d547 --enable
+hermes plugins install cbrock84/pocketgate/plugins/hermes/pocketgate --ref a352e9b491c4fbdc413e4a09022bd182dcea4514 --enable
 ```
 
 Restart the Hermes gateway and the dashboard. Then in Pocketgate open **Settings → Alerts → When Pocketgate is closed**.
