@@ -15,6 +15,7 @@ quietly: an alert is a convenience, the prompt itself must never be held up.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -58,7 +59,7 @@ KIND_BODY = {
 }
 
 _TOPIC_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_SESSION_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
+_SESSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _ALERT_ID_RE = re.compile(r"^[a-f0-9]{16}$")
 
 
@@ -122,7 +123,15 @@ def is_https(url: str) -> bool:
         parts = urllib.parse.urlsplit(url)
     except ValueError:
         return False
-    return parts.scheme == "https" and bool(parts.hostname) and not parts.username and not parts.password
+    if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
+        return False
+    if parts.query or parts.fragment or "?" in url or "#" in url or re.search(r"[\x00-\x20\x7f]", url):
+        return False
+    try:
+        ip = ipaddress.ip_address(parts.hostname)
+    except ValueError:
+        return parts.hostname != "localhost" and not parts.hostname.endswith(".localhost")
+    return not (ip.is_loopback or ip.is_link_local or ip.is_private or ip.is_unspecified or ip.is_multicast)
 
 
 def _clean_text(value: Any, limit: int) -> str:
@@ -226,7 +235,10 @@ def apply_change(current: Settings, change: Any) -> Settings:
         server = change["ntfy_server"]
         if not isinstance(server, str) or not is_https(server.strip()):
             raise SettingsError("The ntfy server must be an https:// address.")
-        s.ntfy_server = server.strip().rstrip("/")
+        new_server = server.strip().rstrip("/")
+        if new_server != s.ntfy_server and "ntfy_token" not in change:
+            s.ntfy_token = ""  # a saved token never follows the topic to another server
+        s.ntfy_server = new_server
     for key, attr in (("ntfy_token", "ntfy_token"), ("pushover_app_token", "pushover_app_token"),
                       ("pushover_user_key", "pushover_user_key")):
         if key in change:
@@ -292,9 +304,14 @@ class SettingsStore:
 def write_private_json(path: Path, data: dict) -> None:
     """Write atomically (temp file, then rename) with owner-only permissions."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))
     try:
-        os.fchmod(fd, 0o600)
+        os.chmod(path.parent, 0o700)  # a folder made earlier keeps its old mode otherwise
+    except OSError:
+        pass
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", dir=str(path.parent))  # mkstemp creates 0600
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(data, f, indent=2)
         os.replace(tmp, path)
@@ -466,8 +483,8 @@ class Notifier:
             if not should_alert(payload, s):
                 return
             with self._cond:
-                if request_id in self._pending:
-                    return
+                if request_id in self._pending or request_id in self._done:
+                    return  # answered while the settings were read
                 self._pending[request_id] = _Pending(dict(payload), self.clock() + s.delay_seconds)
                 self._cond.notify()
             self._ensure_worker()
@@ -507,11 +524,12 @@ class Notifier:
 
     def _allowed_by_rate(self) -> bool:
         now = self.clock()
-        self._sent_at[:] = [t for t in self._sent_at if now - t < 60.0]
-        if len(self._sent_at) >= MAX_SENDS_PER_MINUTE:
-            return False
-        self._sent_at.append(now)
-        return True
+        with self._cond:
+            self._sent_at[:] = [t for t in self._sent_at if now - t < 60.0]
+            if len(self._sent_at) >= MAX_SENDS_PER_MINUTE:
+                return False
+            self._sent_at.append(now)
+            return True
 
     def _deliver(self, payload: dict) -> bool:
         s = self.store.load()
@@ -535,22 +553,26 @@ class Notifier:
             return False
 
     def _ensure_worker(self) -> None:
-        if self._thread and self._thread.is_alive():
-            return
-        self._thread = threading.Thread(target=self._loop, name="pocketgate-alerts", daemon=True)
-        self._thread.start()
+        with self._cond:
+            if self._thread is not None:
+                return
+            self._thread = threading.Thread(target=self._loop, name="pocketgate-alerts", daemon=True)
+            self._thread.start()
 
     def _loop(self) -> None:
         while True:
             with self._cond:
                 while not self._pending:
-                    if not self._cond.wait(timeout=300):
-                        if not self._pending:
-                            return  # idle; the next request starts a new worker
+                    if not self._cond.wait(timeout=300) and not self._pending:
+                        self._thread = None  # idle; cleared under the lock so the next request starts a worker
+                        return
                 wait = min(p.due for p in self._pending.values()) - self.clock()
                 if wait > 0:
                     self._cond.wait(timeout=wait)
-            self.run_due()
+            try:
+                self.run_due()
+            except Exception:  # noqa: BLE001 - one bad send must not stop later alerts
+                pass
 
 
 def _reason(e: Exception) -> str:

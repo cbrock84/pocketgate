@@ -142,7 +142,7 @@ export function installCommand(tag: string): string {
   return `hermes plugins install cbrock84/pocketgate/plugins/hermes/pocketgate --ref ${tag} --enable`;
 }
 
-const SESSION_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 export type AlertLinkTarget = { gatewayId: string; sessionId: string | null } | { error: string };
 

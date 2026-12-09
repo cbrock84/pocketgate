@@ -16,3 +16,4 @@ artifacts/
 expo-env.d.ts
 .DS_Store
 __pycache__/
+!plugins/hermes/pocketgate/dashboard/dist/

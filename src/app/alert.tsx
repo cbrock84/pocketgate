@@ -17,6 +17,13 @@ export default function AlertLink() {
   const params = useLocalSearchParams<{ g?: string; s?: string }>();
   const { book, state, switchTo } = useGatewayContext();
   const [problem, setProblem] = useState<string | null>(null);
+  const [ask, setAsk] = useState<string | null>(null);
+  const open = (gatewayId: string) => {
+    setAsk(null);
+    // Re-renders with the new gateway ready, and the effect runs again.
+    switchTo(gatewayId).catch(() => setProblem('Couldn’t open that gateway. Unlock this device and try again.'));
+  };
+  const askName = ask ? (book.gateways.find((g) => g.id === ask)?.name ?? 'another gateway') : '';
   const target = alertLinkTarget(params, book);
   const activeId = state.status === 'ready' && state.profile.mode === 'hermes' ? state.profile.gateway.id : null;
 
@@ -26,9 +33,16 @@ export default function AlertLink() {
       return;
     }
     if (activeId !== target.gatewayId) {
-      void switchTo(target.gatewayId); // re-renders with the new gateway ready; this effect runs again
+      // The alert id is not secret (the alert service sees it), so a link never swaps away from
+      // a connected gateway without asking.
+      if (activeId) {
+        setAsk(target.gatewayId);
+        return;
+      }
+      open(target.gatewayId);
       return;
     }
+    if (router.canDismiss()) router.dismissAll();
     router.replace('/sessions');
     if (target.sessionId) router.push(`/chat/${encodeURIComponent(target.sessionId)}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -36,6 +50,13 @@ export default function AlertLink() {
 
   return (
     <View style={styles.screen}>
+      {ask && !problem ? (
+        <>
+          <Text style={styles.text}>{`This alert is from ${askName}. Switch to it?`}</Text>
+          <Button label={`Switch to ${askName}`} onPress={() => open(ask)} />
+          <Button label="Stay here" variant="secondary" onPress={() => router.replace('/')} />
+        </>
+      ) : null}
       {problem ? (
         <>
           <Text style={styles.text}>{problem}</Text>

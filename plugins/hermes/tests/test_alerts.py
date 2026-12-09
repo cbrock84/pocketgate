@@ -214,6 +214,33 @@ class NotifierTests(unittest.TestCase):
         self.assertEqual(post.calls[0][2]["Title"], A.GENERIC_TITLE)
 
 
+    def test_answer_landing_while_settings_load_sends_nothing(self):
+        n, clock, post, store = self.make()
+        real_load = store.load
+
+        def load_then_answer():
+            n.on_resolved(**approval(), outcome="once")  # the answer arrives mid-request
+            return real_load()
+
+        store.load = load_then_answer
+        n.on_request(**approval())
+        clock.t += 9
+        self.assertEqual(n.run_due(), 0)
+        self.assertEqual(post.calls, [])
+
+    def test_worker_survives_a_failing_round_and_restarts_after_idle(self):
+        n = A.Notifier(MemStore(ntfy_settings()), post=Recorder(), clock=FakeClock(), now=lambda: 5.0)
+        n._ensure_worker()
+        first = n._thread
+        self.assertIsNotNone(first)
+        n._ensure_worker()
+        self.assertIs(n._thread, first)  # one worker at a time
+        with n._cond:
+            n._thread = None  # what an idle exit leaves behind
+        n._ensure_worker()
+        self.assertIsNotNone(n._thread)
+
+
 class SettingsTests(unittest.TestCase):
     def test_change_rules(self):
         s = A.apply_change(A.Settings(), {"service": "ntfy"})
@@ -226,6 +253,26 @@ class SettingsTests(unittest.TestCase):
             A.apply_change(s, {"ntfy_server": "http://ntfy.example"})
         with self.assertRaises(A.SettingsError):
             A.apply_change(A.Settings(), {"service": "pushover", "enabled": True})
+
+    def test_saved_token_does_not_follow_a_new_server(self):
+        s = A.apply_change(A.Settings(), {"service": "ntfy", "ntfy_token": "tk_secret"})
+        moved = A.apply_change(s, {"ntfy_server": "https://other.example"})
+        self.assertEqual(moved.ntfy_token, "")
+        both = A.apply_change(s, {"ntfy_server": "https://other.example", "ntfy_token": "tk_new"})
+        self.assertEqual(both.ntfy_token, "tk_new")
+        same = A.apply_change(s, {"ntfy_server": s.ntfy_server})
+        self.assertEqual(same.ntfy_token, "tk_secret")
+
+    def test_server_address_rules(self):
+        for bad in ("https://ntfy.sh/?x=", "https://ntfy.sh/#a", "https://ntfy.sh/a\tb", "https://127.0.0.1",
+                    "https://localhost", "https://10.0.0.5", "https://169.254.169.254", "https://[::1]"):
+            self.assertFalse(A.is_https(bad), bad)
+        for good in ("https://ntfy.sh", "https://push.example.com/ntfy", "https://93.184.215.14"):
+            self.assertTrue(A.is_https(good), good)
+
+    def test_chat_id_must_start_with_a_letter_or_digit(self):
+        self.assertNotIn("..", A.alert_link(ntfy_settings(), ".."))
+        self.assertIn("s=sess_1", A.alert_link(ntfy_settings(), "sess_1"))
 
     def test_secrets_are_write_only(self):
         s = A.apply_change(A.Settings(), {"service": "pushover", "pushover_app_token": "app", "pushover_user_key": "usr",

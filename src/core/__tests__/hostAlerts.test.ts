@@ -26,6 +26,7 @@ describe('alertLinkTarget', () => {
   it('drops a chat id of the wrong shape but still opens the gateway', () => {
     const book = bookWithAlerts();
     expect(alertLinkTarget({ g: ID, s: '../x y' }, book)).toEqual({ gatewayId: book.gateways[1]!.id, sessionId: null });
+    expect(alertLinkTarget({ g: ID, s: '..' }, book)).toEqual({ gatewayId: book.gateways[1]!.id, sessionId: null });
   });
   it('refuses an unknown or malformed alert id', () => {
     const book = bookWithAlerts();

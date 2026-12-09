@@ -103,7 +103,8 @@ export default function Alerts() {
   const form = { service, ntfyServer, ntfyToken, pushoverAppToken: appToken, pushoverUserKey: userKey, label, nameChat };
   const change = view ? changeFrom(view, form) : {};
   const dirty = Object.keys(change).length > 0;
-  const typedKeys = !!(ntfyToken.trim() || appToken.trim() || userKey.trim());
+  // Keys, and the server a saved token is sent to, need the hold and device auth (D35).
+  const typedKeys = !!(ntfyToken.trim() || appToken.trim() || userKey.trim()) || 'ntfy_server' in change;
 
   async function run(kind: NonNullable<typeof busy>, work: () => Promise<HostAlertsView>, done?: string) {
     setBusy(kind);
@@ -126,7 +127,8 @@ export default function Alerts() {
     await run('save', () => source!.update(change));
   }
 
-  const toggle = (on: boolean) => void run('toggle', () => source.update({ ...(dirty ? change : {}), enabled: on }));
+  // The switch saves only itself; typed keys go through Save and its hold.
+  const toggle = (on: boolean) => void run('toggle', () => source.update({ enabled: on }));
 
   const rotate = () =>
     Alert.alert('Make a new topic?', 'Alerts go to the new topic at once. Subscribe to it in ntfy, and remove the old one.', [
@@ -141,7 +143,7 @@ export default function Alerts() {
   };
 
   return (
-    <ScrollView style={styles.flex} contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled">
+    <ScrollView style={styles.flex} contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive">
       <Text style={styles.body}>
         Get an alert when your agent waits for you, even with Pocketgate closed. Your Hermes host sends it through your own
         ntfy topic or Pushover account. Nothing passes through us. Alerts never show the command.
@@ -178,12 +180,12 @@ export default function Alerts() {
             <View style={styles.row}>
               <View style={styles.rowText}>
                 <Text style={styles.value}>Alerts on this host</Text>
-                <Text style={styles.small}>{view.configured ? statusLine(view) : 'Choose ntfy or Pushover below first.'}</Text>
+                <Text style={styles.small}>{dirty ? 'Save your changes below first.' : view.configured ? statusLine(view) : 'Choose ntfy or Pushover below first.'}</Text>
               </View>
               <Switch
                 accessibilityLabel="Alerts on this host"
                 value={view.enabled}
-                disabled={!!busy || (!view.configured && !view.enabled)}
+                disabled={!!busy || dirty || (!view.configured && !view.enabled)}
                 onValueChange={toggle}
                 trackColor={{ true: t.accent, false: t.border }}
               />
