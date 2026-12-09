@@ -68,3 +68,17 @@ export const ALLOW_LOCK_HINT =
   Platform.OS === 'ios'
     ? 'Asks for Face ID, Touch ID or your passcode each time you allow a command. Deny never asks.'
     : 'Asks for your fingerprint, face or screen lock each time you allow a command. Deny never asks.';
+
+/**
+ * Before the app writes keys to the host (D35, D59): the device's own check when
+ * it has a lock. A device with no lock cannot be asked, so the hold alone stands.
+ */
+export async function confirmKeyChange(): Promise<boolean> {
+  if (Platform.OS === 'web') return true;
+  try {
+    if ((await LocalAuthentication.getEnrolledLevelAsync()) === LocalAuthentication.SecurityLevel.NONE) return true;
+  } catch {
+    return false;
+  }
+  return mayAllow(true, authenticate('Save keys to your host'));
+}

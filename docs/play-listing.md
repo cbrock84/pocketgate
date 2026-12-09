@@ -42,7 +42,7 @@ Pocketgate is an independent project. It is not affiliated with or endorsed by N
 ## Graphics
 - Icon 512x512: store/play/icon-512.png (from assets/icon.png)
 - Feature graphic 1024x500: store/play/feature-graphic-1024x500.png (from store/social launch card)
-- Phone screenshots 1080x2400: store/play/phone-dark-*.png (web build renders in demo mode, not device captures)
+- Phone screenshots 1080x2400: store/play/phone-dark-1..4 (web build renders in demo mode, not device captures; the connect shot is left out because it shows the iOS scanner, D63)
 
 ## App content answers
 - Privacy policy: URL above

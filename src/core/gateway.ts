@@ -6,6 +6,8 @@
  * Screens only see this interface, so demo mode exercises the same UI paths.
  */
 
+import type { HostAlertsSource } from './hostAlerts';
+
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import type { ServerSource } from './serverStats';
 
@@ -120,6 +122,8 @@ export interface Gateway {
   readonly attachments?: boolean;
   /** Step-by-step connection check, each failure with its cause. */
   diagnose?(): Promise<CheckStep[]>;
+  /** The Pocketgate plugin's alert settings on the host (D59). Dashboard and demo only. */
+  readonly hostAlerts?: HostAlertsSource;
 }
 
 /** Features the chat flow depends on. Missing ones are reported, not fatal. */

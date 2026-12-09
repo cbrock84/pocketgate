@@ -22,6 +22,8 @@ export interface SavedGateway {
    * token; the refresh token renews it. The password is never stored.
    */
   login?: { refreshToken: string; provider: string; username: string };
+  /** The random id this host's Pocketgate plugin puts in its alert links (D59). Not a secret. */
+  alertId?: string;
 }
 
 export interface GatewayBook {
@@ -50,7 +52,8 @@ export function activeGateway(book: GatewayBook): SavedGateway | null {
 export function saveGateway(book: GatewayBook, input: Omit<SavedGateway, 'id'> & { id?: string }): GatewayBook {
   const existing = book.gateways.find((g) => g.id === input.id || g.baseUrl === input.baseUrl);
   const name = input.name.trim() || existing?.name || hostOf(input.baseUrl);
-  const entry: SavedGateway = { ...input, id: existing?.id ?? input.id ?? newGatewayId(), name };
+  const alertId = input.alertId ?? existing?.alertId;
+  const entry: SavedGateway = { ...input, id: existing?.id ?? input.id ?? newGatewayId(), name, ...(alertId ? { alertId } : {}) };
   const gateways = existing
     ? book.gateways.map((g) => (g.id === existing.id ? entry : g))
     : [...book.gateways, entry];
@@ -60,6 +63,14 @@ export function saveGateway(book: GatewayBook, input: Omit<SavedGateway, 'id'> &
 export function switchGateway(book: GatewayBook, id: string): GatewayBook {
   if (!book.gateways.some((g) => g.id === id)) return book;
   return { ...book, activeId: id, demo: false };
+}
+
+const ALERT_ID = /^[a-f0-9]{16}$/;
+
+/** Remember which alert id a host's plugin uses, so a tapped alert finds its gateway (D59). */
+export function setAlertId(book: GatewayBook, id: string, alertId: string): GatewayBook {
+  if (!ALERT_ID.test(alertId)) return book;
+  return { ...book, gateways: book.gateways.map((g) => (g.id === id ? { ...g, alertId } : g)) };
 }
 
 export function renameGateway(book: GatewayBook, id: string, name: string): GatewayBook {
@@ -120,6 +131,7 @@ export function parseBook(raw: string | null): GatewayBook {
         secret: g.secret,
         transport: g.transport,
         ...loginOf(g.login),
+        ...(typeof g.alertId === 'string' && ALERT_ID.test(g.alertId) ? { alertId: g.alertId } : {}),
       });
     }
   }

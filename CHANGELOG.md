@@ -9,6 +9,15 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 ## [Unreleased]
 
 ### Added
+- Get an alert when your agent waits for you, even with Pocketgate closed, sent by your own Hermes host through your ntfy topic or Pushover account. Needs the Pocketgate host plugin and the dashboard.
+- Rename chats and gateways on Android.
+
+### Changed
+- Drag the model sheet on Android by its handle, and scroll the list inside it.
+
+## [1.0.0] - 2026-12-08
+
+### Added
 - Chat with the Hermes Agent gateway you run, with replies that stream in as they are written.
 - See each turn's tool calls in one steps row, with every command and its output.
 - Approve commands with a press and hold; deny with one tap. A single activation allows under VoiceOver or TalkBack.
@@ -23,6 +32,20 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Turn on "Confirm it's you before allowing" to require Face ID, Touch ID, fingerprint or your passcode before a command is allowed.
 - Paste a pairing code when you cannot scan it.
 - Start clean after a reinstall on iPhone and iPad: sign-ins from a deleted copy are forgotten.
+- Pick the model for each chat when you connect through the Hermes dashboard.
+- Attach photos and files to a message when you connect through the Hermes dashboard.
+- Dictate a message with on-device speech recognition, where your device supports it.
+- Keep an unsent draft in each chat.
+- Answer the agent's questions, and its requests for a secret or the sudo password, inside the chat when you connect through the Hermes dashboard.
+- Rename a chat on iPhone and iPad.
+- Browse chats by day.
+- Open a tool call's full output.
+- Copy or share a reply.
+- Run a connection check that names the step that failed when you connect through the Hermes dashboard.
+- Watch your server's load and token usage on the Server tab when you connect through the Hermes dashboard, with a notice when figures are stale or could not be read.
+- Choose light, dark or system appearance.
+- Use two-pane layouts on iPad.
+- Approve with Full Keyboard Access or Switch Control by activating Allow twice.
 
 ### Security
 - Pair only inside the app: the server's code is no longer a link another app could receive.

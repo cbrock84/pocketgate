@@ -17,6 +17,7 @@ import {
   hostOf,
   leave,
   renameGateway,
+  setAlertId,
   saveGateway,
   switchGateway,
   updateTokens,
@@ -73,6 +74,8 @@ interface GatewayContextValue {
   connect(input: Omit<SavedGateway, 'id'> & { id?: string }): Promise<void>;
   switchTo(id: string): Promise<void>;
   rename(id: string, name: string): Promise<void>;
+  /** Remember the alert id a host's Pocketgate plugin uses (D59). */
+  rememberAlertId(id: string, alertId: string): Promise<void>;
   forget(id: string): Promise<void>;
   enterDemo(): Promise<void>;
   /** Leave the gateway in use (or demo mode); saved gateways stay saved. */
@@ -196,6 +199,11 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       connect: (input) => commit(saveGateway(bookRef.current, input)),
       switchTo: (id) => commit(switchGateway(bookRef.current, id)),
       rename: (id, name) => commit(renameGateway(bookRef.current, id, name)),
+      rememberAlertId: (id, alertId) => {
+        const g = bookRef.current.gateways.find((x) => x.id === id);
+        if (!g || g.alertId === alertId) return Promise.resolve();
+        return commit(setAlertId(bookRef.current, id, alertId));
+      },
       forget: (id) => {
         // A signed-in dashboard also ends this device's session on the server, best effort.
         const g = bookRef.current.gateways.find((x) => x.id === id);
