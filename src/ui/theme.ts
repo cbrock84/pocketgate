@@ -9,14 +9,24 @@
 import { useMemo } from 'react';
 import { useColorScheme } from 'react-native';
 
-import { dark, light, type Theme } from '../core/palette';
+import { dark, light, trueDark, type Theme } from '../core/palette';
+import { readingMetrics, type ReadingMetrics } from '../core/readingComfort';
+import { useReading } from '../platform/readingComfort';
 
 export type { Theme };
 
 export const themes = { dark, light } as const;
 
 export function useTheme(): Theme {
-  return useColorScheme() === 'light' ? light : dark;
+  const reading = useReading();
+  if (useColorScheme() === 'light') return light;
+  return reading.trueDark ? trueDark : dark;
+}
+
+/** Reply text size and spacing from Settings > Reading. */
+export function useReadingMetrics(): ReadingMetrics {
+  const reading = useReading();
+  return useMemo(() => readingMetrics(reading), [reading]);
 }
 
 /** Styles that depend on the palette, rebuilt only when the appearance changes. */

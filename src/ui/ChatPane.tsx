@@ -8,6 +8,7 @@ import {
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
+  Alert,
   Platform,
   Pressable,
   RefreshControl,
@@ -28,6 +29,8 @@ import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
 import { sizeLabel } from '../core/attachmentRules';
 import { finalReplyIds, toRows } from '../core/rows';
 import { transcriptMarkdown } from '../core/transcriptText';
+import { EXPORT_RECORD_WARNING } from '../core/chatExport';
+import { shareExport } from '../platform/exportChat';
 import { confirmAllow } from '../platform/allowLock';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { dictationAvailable, useDictation } from '../platform/dictation';
@@ -197,6 +200,27 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const shareChat = () =>
     void Share.share({ message: transcriptMarkdown(state.title || title || 'Chat', state.items) }).catch(() => undefined);
 
+  const chatName = state.title || title || 'Chat';
+  const exportText = () =>
+    void shareExport(chatName, 'md', transcriptMarkdown(chatName, state.items)).catch((e: Error) =>
+      Alert.alert('Couldn’t export the chat', e.message),
+    );
+  const exportRecord = () => {
+    if (!gateway.exportSession) return;
+    const run = () =>
+      void gateway.exportSession!(id)
+        .then((json) => shareExport(chatName, 'json', json))
+        .catch((e: Error) => Alert.alert('Couldn’t export the full record', e.message));
+    if (Platform.OS === 'web') {
+      if (window.confirm(EXPORT_RECORD_WARNING)) run();
+      return;
+    }
+    Alert.alert('Export the full record?', EXPORT_RECORD_WARNING, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Export', onPress: run },
+    ]);
+  };
+
   const menuActions = [
     ...(canAttach
       ? [
@@ -207,12 +231,16 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     ...(canPickModel ? [{ id: 'model', title: 'Change model', image: symbol('cpu') }] : []),
     ...(state.usage || gateway.compress ? [{ id: 'context', title: 'Context', image: symbol('gauge.with.needle') }] : []),
     { id: 'share', title: 'Share chat', image: symbol('square.and.arrow.up') },
+    { id: 'export', title: 'Export as file', image: symbol('doc.text') },
+    ...(gateway.exportSession ? [{ id: 'record', title: 'Export full record', image: symbol('archivebox') }] : []),
   ];
   const onMenu = (action: string) => {
     if (action === 'photo') void attach(pickPhoto);
     else if (action === 'file') void attach(pickFile);
     else if (action === 'model') router.push({ pathname: '/model', params: { id } });
     else if (action === 'share') shareChat();
+    else if (action === 'export') exportText();
+    else if (action === 'record') exportRecord();
     else if (action === 'context') setSheet('context');
   };
 

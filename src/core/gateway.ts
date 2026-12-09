@@ -103,6 +103,8 @@ export interface Gateway {
   resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void>;
   /** Close any open connection. Called when the person switches gateways or signs out. */
   dispose?(): void;
+  /** The full stored record of one chat as JSON text (1.2 export). Dashboard and demo only. */
+  exportSession?(sessionId: string): Promise<string>;
   /** Full-text search of stored sessions. Only the dashboard offers it (D11). */
   searchSessions?(query: string): Promise<SessionSummary[]>;
   /** Host stats, usage, scheduled jobs and status for the Server tab (D43). Dashboard and demo only. */

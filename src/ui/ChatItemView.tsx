@@ -9,11 +9,12 @@ import { reportMailto } from '../core/reportReply';
 import type { Row } from '../core/rows';
 import { haptic } from './haptics';
 import { ClipIcon } from './Icons';
+import { speakReply, stopSpeaking, useSpeaking } from '../platform/speech';
 import { Markdown } from './Markdown';
 import { useReduceMotion } from './motion';
 import { PromptCard } from './PromptCard';
 import { StepsChip } from './StepsChip';
-import { themed, useTheme, font, radius } from './theme';
+import { themed, useReadingMetrics, useTheme, font, radius } from './theme';
 
 interface Props {
   row: Row;
@@ -27,12 +28,13 @@ interface Props {
 export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props) {
   const styles = useStyles();
   const t = useTheme();
+  const reading = useReadingMetrics();
   switch (row.kind) {
     case 'user':
       return (
         <View style={[styles.bubble, styles.user]}>
           {row.text ? (
-            <Text selectable style={[styles.text, { color: t.userText }]}>
+            <Text selectable style={[styles.text, { color: t.userText, fontSize: reading.body, lineHeight: reading.lineHeight }]}>
               {row.text}
             </Text>
           ) : null}
@@ -52,7 +54,7 @@ export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props
           <View style={[styles.bubble, styles.agent]}>
             <Markdown text={row.text} trailing={row.streaming ? <Text style={{ color: t.accent }}> ▍</Text> : null} />
           </View>
-          {actions && !row.streaming ? <ReplyActions text={row.text} /> : null}
+          {actions && !row.streaming ? <ReplyActions text={row.text} speakKey={row.id} /> : null}
         </View>
       );
     case 'steps':
@@ -158,8 +160,9 @@ function reportReply(text: string) {
 }
 
 /** Copy, Share and Report under a finished reply: visible, so nobody has to discover a long press. */
-function ReplyActions({ text }: { text: string }) {
+function ReplyActions({ text, speakKey }: { text: string; speakKey: string }) {
   const styles = useStyles();
+  const speaking = useSpeaking(speakKey);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -185,6 +188,21 @@ function ReplyActions({ text }: { text: string }) {
       >
         <Text style={styles.actionText}>{copied ? 'Copied' : 'Copy'}</Text>
       </Pressable>
+      {Platform.OS === 'web' ? null : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={speaking ? 'Stop reading' : 'Read reply aloud'}
+          hitSlop={10}
+          onPress={() => {
+            haptic.tap();
+            if (speaking) stopSpeaking();
+            else speakReply(speakKey, text);
+          }}
+          style={({ pressed }) => [styles.action, pressed && { opacity: 0.6 }]}
+        >
+          <Text style={styles.actionText}>{speaking ? 'Stop' : 'Read'}</Text>
+        </Pressable>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Share reply"

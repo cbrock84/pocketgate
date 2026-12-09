@@ -1,0 +1,71 @@
+/**
+ * What's new (1.2): a short sheet after an update, once per version, and a
+ * Settings row that reopens it. Notes are the few changes worth a person's
+ * attention, not the changelog (CHANGELOG.md keeps every line).
+ */
+
+export interface ReleaseNotes {
+  version: string;
+  items: string[];
+}
+
+/** Newest first. Keep each version to six short items at most. */
+export const RELEASE_NOTES: ReleaseNotes[] = [
+  {
+    version: '1.2.0',
+    items: [
+      'Tables in replies are real grids. Scroll sideways, or copy one into a spreadsheet.',
+      'Checklists in replies show as checkboxes.',
+      'Choose reply text size, line spacing and a true-black dark mode in Settings.',
+      'Tap Read under a reply to hear it in your device’s voice.',
+      'Export a chat as a file from the + menu.',
+    ],
+  },
+  {
+    version: '1.1.0',
+    items: [
+      'Get an alert when your agent waits for you, even with Pocketgate closed.',
+      'See when another chat needs you from inside any chat.',
+      'See how full a chat’s context is.',
+      'Rename chats and gateways on Android.',
+    ],
+  },
+];
+
+const MAX_VERSIONS = 3;
+
+export function compareVersions(a: string, b: string): number {
+  const pa = a.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const pb = b.split('.').map((n) => Number.parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+export interface WhatsNewFacts {
+  current: string;
+  /** The version whose notes were last shown, or null if never. */
+  lastSeen: string | null;
+  /** The app was in use before this launch (saved gateways or other state). */
+  hadAppBefore: boolean;
+}
+
+/**
+ * The notes to show at launch, newest first. A new install sees nothing, and
+ * an update from before this sheet existed sees only the current version.
+ */
+export function whatsNewToShow(facts: WhatsNewFacts, notes: ReleaseNotes[] = RELEASE_NOTES): ReleaseNotes[] {
+  if (facts.lastSeen === null && !facts.hadAppBefore) return [];
+  const newer = notes.filter(
+    (n) => compareVersions(n.version, facts.current) <= 0 && (facts.lastSeen === null || compareVersions(n.version, facts.lastSeen) > 0),
+  );
+  const shown = facts.lastSeen === null ? newer.slice(0, 1) : newer;
+  return shown.slice(0, MAX_VERSIONS);
+}
+
+/** The notes for the installed version, or the nearest older version that has some. */
+export function notesFor(version: string, notes: ReleaseNotes[] = RELEASE_NOTES): ReleaseNotes | null {
+  return notes.find((n) => compareVersions(n.version, version) <= 0) ?? null;
+}

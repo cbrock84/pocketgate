@@ -12,6 +12,9 @@ import { writeReviewUrl } from '../core/reviewPrompt';
 import { noteRateOpened } from '../platform/reviewPrompt';
 import { ALLOW_LOCK_HINT, setAllowLock, useAllowLock } from '../platform/allowLock';
 import { setAppearance, useAppearance } from '../platform/appearance';
+import { setReading, useReading } from '../platform/readingComfort';
+import { SIZE_CHOICES, SPACING_CHOICES } from '../core/readingComfort';
+import { Markdown } from '../ui/Markdown';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
@@ -36,6 +39,7 @@ export default function Settings() {
   const t = useTheme();
   const { state, book, switchTo, forget, signOut, rename } = useGatewayContext();
   const appearance = useAppearance();
+  const reading = useReading();
   const allowLock = useAllowLock();
   const [lockBusy, setLockBusy] = useState(false);
   // D53: either direction asks the device to confirm who is changing it.
@@ -180,6 +184,43 @@ export default function Settings() {
         })}
       </View>
 
+      <Text accessibilityRole="header" style={styles.label}>
+        Reading
+      </Text>
+      <View style={[styles.card, styles.preview]}>
+        <Markdown text={'Replies look like this. The backup finished at **3:00 AM** and is 1.2 GiB.'} />
+      </View>
+      <Segments
+        label="Text size"
+        choices={SIZE_CHOICES}
+        value={reading.size}
+        onChange={(size) => setReading({ size })}
+      />
+      <Segments
+        label="Line spacing"
+        choices={SPACING_CHOICES}
+        value={reading.spacing}
+        onChange={(spacing) => setReading({ spacing })}
+      />
+      <View style={styles.card}>
+        <View style={styles.row}>
+          <View style={styles.rowText}>
+            <Text style={styles.value}>True dark</Text>
+            <Text style={styles.small}>A black background in dark mode, easier on OLED screens at night.</Text>
+          </View>
+          <Switch
+            accessibilityLabel="True dark"
+            accessibilityHint="Uses a black background in dark mode"
+            value={reading.trueDark}
+            onValueChange={(trueDark) => {
+              haptic.tap();
+              setReading({ trueDark });
+            }}
+            trackColor={{ true: t.accent, false: t.border }}
+          />
+        </View>
+      </View>
+
       {gateway && state.status === 'ready' ? (
         <>
           <Text accessibilityRole="header" style={styles.label}>
@@ -274,6 +315,15 @@ export default function Settings() {
         About
       </Text>
       <View style={styles.card}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityHint="Shows what changed in this version"
+          onPress={() => router.push('/whats-new')}
+          style={({ pressed }) => [styles.row, styles.linkRow, pressed && { opacity: 0.6 }]}
+        >
+          <Text style={styles.value}>What’s new</Text>
+          <Text style={styles.small}>›</Text>
+        </Pressable>
         {ABOUT_LINKS.map((link, i) => (
           <Pressable
             key={link.url}
@@ -287,7 +337,7 @@ export default function Settings() {
                 () => Alert.alert('Couldn’t open the link', link.url),
               );
             }}
-            style={({ pressed }) => [styles.row, i > 0 && styles.rowDivider, styles.linkRow, pressed && { opacity: 0.6 }]}
+            style={({ pressed }) => [styles.row, styles.rowDivider, styles.linkRow, pressed && { opacity: 0.6 }]}
           >
             <Text style={styles.value}>{link.label}</Text>
             <Text style={styles.small}>↗</Text>
@@ -307,6 +357,49 @@ export default function Settings() {
   );
 }
 
+/** A labeled row of choices, one of them on. */
+function Segments<T extends string>({
+  label,
+  choices,
+  value,
+  onChange,
+}: {
+  label: string;
+  choices: { id: T; label: string }[];
+  value: T;
+  onChange: (id: T) => void;
+}) {
+  const styles = useStyles();
+  return (
+    <View style={styles.segmentGroup}>
+    <Text style={styles.small}>{label}</Text>
+    <View accessibilityRole="radiogroup" accessibilityLabel={label} style={styles.segments}>
+      {choices.map((c) => {
+        const on = c.id === value;
+        return (
+          <Pressable
+            key={c.id}
+            accessibilityRole="radio"
+            accessibilityLabel={`${label}: ${c.label}`}
+            accessibilityState={{ checked: on }}
+            onPress={() => {
+              if (on) return;
+              haptic.tap();
+              onChange(c.id);
+            }}
+            style={[styles.segment, on && styles.segmentOn]}
+          >
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.segmentText, on && styles.segmentTextOn]}>
+              {c.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
+    </View>
+  );
+}
+
 const useStyles = themed((t) =>
   StyleSheet.create({
     flex: { flex: 1, backgroundColor: t.bg },
@@ -322,6 +415,8 @@ const useStyles = themed((t) =>
     linkRow: { justifyContent: 'space-between', minHeight: 48 },
     more: { minWidth: 44, minHeight: 44, alignItems: 'flex-end', justifyContent: 'center' },
     moreDots: { fontFamily: font.bold, fontSize: 16, letterSpacing: 1, color: t.muted },
+    preview: { paddingVertical: 14 },
+    segmentGroup: { gap: 6 },
     segments: { flexDirection: 'row', backgroundColor: t.surface, borderRadius: radius.card, padding: 4, gap: 4 },
     segment: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.card - 4 },
     segmentOn: { backgroundColor: t.bg },

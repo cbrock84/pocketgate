@@ -37,7 +37,10 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
     messages: [
       ['user', 'Did last night’s backup finish?'],
       ['tool', 'restic snapshots --latest 1\n2026-11-28 03:00  host=homelab  1.2 GiB', 'terminal'],
-      ['assistant', 'Yes. The latest snapshot finished at 3:00 AM and is 1.2 GiB.'],
+      [
+        'assistant',
+        'Yes. The latest snapshot finished at 3:00 AM and is 1.2 GiB.\n\n| Night | Finished | Size | Status |\n|:--|:--|--:|:--|\n| Nov 28 | 3:00 AM | 1.2 GiB | OK |\n| Nov 27 | 3:01 AM | 1.2 GiB | OK |\n| Nov 26 | 3:04 AM | 1.1 GiB | OK |',
+      ],
     ],
   },
   {
@@ -46,7 +49,7 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
       ['user', 'Summarize my open pull requests.'],
       [
         'assistant',
-        'You have **two** open pull requests, and neither has failing checks:\n\n1. **Bump `expo` to 58.1**: dependency update, ready to merge.\n2. **Fix README typos**: waiting on review.',
+        'You have **two** open pull requests, and neither has failing checks:\n\n1. **Bump `expo` to 58.1**: dependency update, ready to merge.\n2. **Fix README typos**: waiting on review.\n\nBefore the Expo bump merges:\n\n- [x] Checks pass\n- [x] Changelog entry added\n- [ ] Tested on a device',
       ],
     ],
   },
@@ -144,6 +147,11 @@ export class DemoGateway implements Gateway {
 
   async deleteSession(id: string): Promise<void> {
     this.sessions = this.sessions.filter((s) => s.summary.id !== id);
+  }
+
+  async exportSession(sessionId: string): Promise<string> {
+    const s = this.find(sessionId);
+    return JSON.stringify({ id: s.summary.id, title: s.summary.title, source: 'demo', messages: s.messages }, null, 2);
   }
 
   async getMessages(sessionId: string): Promise<HistoryMessage[]> {

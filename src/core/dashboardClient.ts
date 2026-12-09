@@ -397,6 +397,19 @@ export class DashboardClient implements Gateway {
     await this.request('DELETE', `/api/sessions/${encodeURIComponent(id)}`);
   }
 
+  async exportSession(sessionId: string): Promise<string> {
+    try {
+      const body = await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}/export`);
+      return JSON.stringify(body, null, 2);
+    } catch (e) {
+      // FastAPI's own answer for a route it does not have is exactly "Not Found"; a missing chat says "Session not found".
+      if (e instanceof HermesError && ((e.status === 404 && e.message === 'Not Found') || e.status === 405)) {
+        throw new HermesError('This gateway’s Hermes is too old to export a full record. Export as text instead, or update Hermes.', e.status);
+      }
+      throw e;
+    }
+  }
+
   async getMessages(sessionId: string): Promise<HistoryMessage[]> {
     let body: Record<string, unknown>;
     try {

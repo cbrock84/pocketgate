@@ -14,6 +14,12 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Rate Pocketgate from Settings on iPhone and iPad. After a few good days of use, Pocketgate may ask once for a store rating, never during a run or while something waits on you.
 - See when another chat needs you from inside any chat, and open it with one tap from a sheet of active chats. Pocketgate checks what is running every 25 seconds while it is open.
 - See how full a chat's context is and the gateway's cache hit rate, from Context in the + menu. A line appears under the chat's header when context runs low. Needs a gateway that reports these figures.
+- See tables in replies as grids that scroll sideways, and copy a table into a spreadsheet with Copy table.
+- See checklists in replies as checkboxes.
+- Choose reply text size, line spacing and a true-black dark mode under Settings > Reading.
+- Hear a reply read aloud with your device's own voice: tap Read under it. Code and tables are named, not read out.
+- Export a chat as a Markdown file from the + menu. On a dashboard gateway, export the full record Hermes keeps as JSON, after a warning that it holds every command's output.
+- See what changed after each update, once, and again any time from Settings > What's new.
 
 ### Changed
 - Chat rows say Needs you or Working instead of showing a dot.
