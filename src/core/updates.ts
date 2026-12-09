@@ -10,7 +10,7 @@ import { installCommand, MIN_HERMES, versionAtLeast } from './hostAlerts';
 /** The plugin version in plugins/hermes/pocketgate/plugin.yaml. `pnpm check:ui` keeps them equal. */
 export const PLUGIN_VERSION = '1.1.1';
 /** The commit the install command pins (Hermes accepts only a full SHA for --ref). */
-export const PLUGIN_REF = '39e8da86dbe1e1ec38009c4743aad7735fc2b544';
+export const PLUGIN_REF = '85e28e0ee0c38eec6ac8b440ca66f9307a8b7003';
 
 export interface GatewayVersions {
   /** From /api/health; null when the gateway did not say. "0.0.0" is a source checkout. */
