@@ -44,6 +44,9 @@ export const dark = {
   codeBorder: '#3A3466',
   codeText: '#F3F0FF',
   codeMuted: '#ABA5CC',
+  /** Added and removed lines in a diff, on the dark code ink of every appearance. */
+  codeAdd: '#6BE0A0',
+  codeDel: '#FF9B9B',
   codePrompt: '#FFB547',
   scrim: 'rgba(8, 6, 20, 0.62)',
 };
@@ -87,6 +90,9 @@ export const light: Theme = {
   codeBorder: '#17132E',
   codeText: '#FFE2B0',
   codeMuted: '#CFC9EA',
+  /** Added and removed lines in a diff, on the dark code ink of every appearance. */
+  codeAdd: '#6BE0A0',
+  codeDel: '#FF9B9B',
   codePrompt: '#FFB547',
   scrim: 'rgba(23, 19, 46, 0.38)',
 };

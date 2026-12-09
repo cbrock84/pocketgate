@@ -1,8 +1,10 @@
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, LayoutAnimation, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { looksLikeDiff, parseDiff } from '../core/diffs';
 import type { StepsRow, ToolItem } from '../core/rows';
+import { DiffCard } from './DiffCard';
 import { haptic } from './haptics';
 import { useReduceMotion } from './motion';
 import { themed, useTheme, font, mono } from './theme';
@@ -65,7 +67,9 @@ function Step({ step }: { step: ToolItem }) {
   }, [copied]);
   const input = step.input ?? step.args;
   const output = step.output ?? step.result;
-  const long = !!output && (output.length > 700 || output.split('\n').length > 14);
+  // A patch step's output that is a unified diff shows as a diff card.
+  const diff = useMemo(() => (output && step.status !== 'running' && looksLikeDiff(output) ? parseDiff(output) : []), [output, step.status]);
+  const long = diff.length === 0 && !!output && (output.length > 700 || output.split('\n').length > 14);
   return (
     <View style={styles.step}>
       <View style={styles.stepHead}>
@@ -98,7 +102,9 @@ function Step({ step }: { step: ToolItem }) {
           {step.input ? input : `$ ${input}`}
         </Text>
       ) : null}
-      {output ? (
+      {diff.length > 0 ? (
+        <DiffCard files={diff} source={output!} />
+      ) : output ? (
         <Text selectable numberOfLines={all ? undefined : 14} style={[styles.code, mono, { color: t.codeMuted }]}>
           {output}
         </Text>

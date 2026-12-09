@@ -4,7 +4,9 @@ import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View
 
 import { linkPrompt, plainText, reviewLink, type LinkReview } from '../core/linkReview';
 import { isSafeLink, parseMarkdown, tableToTsv, type Align, type Block, type Inline } from '../core/markdown';
+import { looksLikeDiff, parseDiff } from '../core/diffs';
 import { pageFromCode } from '../core/sealedPage';
+import { DiffCard } from './DiffCard';
 import { haptic } from './haptics';
 import { PageCard } from './PageCard';
 import { font, radius, themed, useReadingMetrics, useTheme } from './theme';
@@ -187,8 +189,10 @@ function TableView({ table }: { table: Table }) {
 /** An html or svg block is a page the agent drew: a card that opens it sealed. "Code" shows the source. */
 function CodeOrPage({ lang, text, tail }: { lang: string; text: string; tail: ReactNode }) {
   const page = useMemo(() => pageFromCode(lang, text), [lang, text]);
+  const diff = useMemo(() => (!page && !tail && isDiffBlock(lang, text) ? parseDiff(text) : []), [page, tail, lang, text]);
   const [code, setCode] = useState(false);
   const t = useTheme();
+  if (diff.length > 0) return <DiffCard files={diff} source={text} />;
   if (!page) return <CodeBlock text={text} tail={tail} />;
   if (code) {
     return (
@@ -206,6 +210,12 @@ function CodeOrPage({ lang, text, tail }: { lang: string; text: string; tail: Re
       {tail}
     </>
   );
+}
+
+/** ```diff and ```patch blocks, and an unlabeled block that is clearly a unified diff. */
+function isDiffBlock(lang: string, text: string): boolean {
+  const l = lang.trim().toLowerCase();
+  return l === 'diff' || l === 'patch' || (l === '' && looksLikeDiff(text));
 }
 
 const pageBack = { minHeight: 44, justifyContent: 'center' as const, alignSelf: 'flex-start' as const };

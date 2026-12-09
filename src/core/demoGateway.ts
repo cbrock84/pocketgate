@@ -62,6 +62,16 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
     ],
   },
   {
+    title: 'Fix the healthcheck timeout',
+    messages: [
+      ['user', 'The healthcheck keeps timing out during deploys. Can you fix it?'],
+      [
+        'assistant',
+        'The check gives the app 2 seconds, but a cold start takes about 5. Here is the change I suggest. I have not applied it:\n\n```diff\ndiff --git a/deploy/compose.yml b/deploy/compose.yml\n--- a/deploy/compose.yml\n+++ b/deploy/compose.yml\n@@ -12,6 +12,7 @@ services:\n     healthcheck:\n       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]\n-      timeout: 2s\n+      timeout: 10s\n+      start_period: 30s\n       retries: 3\n```\n\nShould I go ahead?',
+      ],
+    ],
+  },
+  {
     title: 'Why is the site slow?',
     messages: [
       ['user', 'The site felt slow this morning. What happened?'],
