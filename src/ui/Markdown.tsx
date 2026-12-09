@@ -85,8 +85,9 @@ function CodeBlock({ text, tail }: { text: string; tail: ReactNode }) {
   }, [copied]);
   return (
     <View style={styles.codeBlock}>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-        <Text selectable style={styles.codeText}>
+      {/* Android: a selectable Text inside a horizontal ScrollView measured far too tall and froze the transcript (cloud emulator, vc21). Copy covers selection there. */}
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.codeScroll}>
+        <Text selectable={Platform.OS !== 'android'} style={styles.codeText}>
           {text}
           {tail}
         </Text>
@@ -190,6 +191,7 @@ const useStyles = themed((t) =>
     inlineCode: { fontFamily: font.mono, fontSize: 14, color: t.text, backgroundColor: t.raised },
     codeBlock: { backgroundColor: t.codeBg, borderRadius: radius.input, paddingHorizontal: 14, paddingVertical: 12 },
     codeText: { fontFamily: font.mono, fontSize: 13, lineHeight: 20, color: t.codeText },
+    codeScroll: { flexGrow: 0 },
     codeCopy: { alignSelf: 'flex-end', minHeight: 28, justifyContent: 'center', marginTop: 6 },
     codeCopyText: { fontFamily: font.semibold, fontSize: 13, color: t.codeMuted },
     list: { gap: 4 },
