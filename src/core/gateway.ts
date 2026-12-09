@@ -9,7 +9,7 @@
 import type { Effort, EffortReading } from './modelPicker';
 import type { PathItem } from './atPaths';
 import type { ApprovalPolicy } from './approvalPolicy';
-import type { TurnAddress } from './editResend';
+import type { EditTarget, TurnAddress } from './editResend';
 import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
 import type { HostAlertsSource } from './hostAlerts';
@@ -146,11 +146,11 @@ export interface Gateway {
    */
   completePath?(sessionId: string, query: string): Promise<PathItem[] | null>;
   /** Where an edited user message sits in the stored chat (1.2 edit and resend), or null when it reads differently there. */
-  locateTurn?(sessionId: string, ordinal: number, text: string): Promise<TurnAddress | null>;
+  locateTurn?(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null>;
   /** A new chat holding the first `count` visible messages of this one; the original is untouched (D75). */
   forkChat?(sessionId: string, count: number): Promise<{ sessionId: string; title: string }>;
-  /** Whether this gateway can replace a chat from a message on (Hermes 1.0 or later, D75). */
-  canReplace?(): Promise<boolean>;
+  /** Whether this chat can be replaced from a message on (Hermes 1.0 or later, not a gateway-mode session; D75). */
+  canReplace?(sessionId: string): Promise<boolean>;
   /** How the gateway handles risky commands; read only, never set from the app (D69). */
   getApprovalPolicy?(): Promise<ApprovalPolicy>;
   /** The full stored record of one chat as JSON text (1.2 export). Dashboard and demo only. */

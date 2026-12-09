@@ -7,12 +7,16 @@
  * The store owns the streams and folds their events through `chatReducer`.
  */
 
-import { userOrdinal, type TurnAddress } from './editResend';
+import { editTarget, type TurnAddress } from './editResend';
 import { BLOCKED_COMMANDS, splitCommand, type SlashCommand } from './slashCommands';
 import { ChatMarks, type MarksStore } from './chatMarks';
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
 import type { Attachment, CompressResult, Gateway, StreamHandle } from './gateway';
 import { chatReducer, historyToItems, initialChatState, type ChatAction, type ChatState } from './transcript';
+
+
+/** Events that show the gateway took a submitted message and is answering it. */
+const ANSWERING: ReadonlySet<string> = new Set(['assistant.delta', 'assistant.reasoning', 'assistant.completed', 'tool.started', 'approval.request', 'prompt.request']);
 
 export interface PendingApproval {
   sessionId: string;
@@ -526,12 +530,12 @@ export class ChatStore {
   private async locateEdit(sessionId: string, itemId: string): Promise<TurnAddress> {
     const state = this.get(sessionId);
     const item = state.items.find((i) => i.id === itemId);
-    const ordinal = userOrdinal(state.items, itemId);
-    if (!item || item.kind !== 'user' || ordinal === null || !this.gateway.locateTurn) {
-      throw new Error('This message can’t be edited.');
+    const target = editTarget(state.items, itemId);
+    if (!item || item.kind !== 'user' || target === null || !this.gateway.locateTurn) {
+      throw new Error('This message can’t be edited. Messages with files and notes sent during a turn stay as they are.');
     }
     if (state.busy) throw new Error('Wait for the reply to finish, or stop it, then edit.');
-    const address = await this.gateway.locateTurn(sessionId, ordinal, item.text);
+    const address = await this.gateway.locateTurn(sessionId, target, item.text);
     if (!address) throw new Error('This chat changed on the gateway. Pull down to reload it, then edit again.');
     return address;
   }
@@ -552,21 +556,44 @@ export class ChatStore {
     return fork;
   }
 
-  /** Replace from here: cut this chat at the edited message on the gateway, then send the edit. Confirmed by the person first. */
+  /**
+   * Replace from here: cut this chat at the edited message on the gateway, then
+   * send the edit. Confirmed by the person first. Resolves once the gateway
+   * starts answering; rejects with its refusal, so the sheet can keep the edit.
+   */
   async replaceFrom(sessionId: string, itemId: string, text: string): Promise<void> {
     const trimmed = text.trim();
     if (trimmed === '') throw new Error('Type the edited message first.');
-    if (!(await this.gateway.canReplace?.())) throw new Error('Replace from here needs Hermes 1.0 or later on your gateway.');
+    if (!(await this.gateway.canReplace?.(sessionId))) {
+      throw new Error('Replace from here needs Hermes 1.0 or later on your gateway. Send the edit as a new chat instead.');
+    }
     const address = await this.locateEdit(sessionId, itemId);
-    if (address.rowId === null) throw new Error('This gateway didn’t say where the message is stored, so it can’t be replaced. Edit as a new chat instead.');
+    if (address.rowId === null) {
+      throw new Error('This gateway didn’t say where the message is stored, so it can’t be replaced. Send the edit as a new chat instead.');
+    }
     this.dispatch(sessionId, { type: 'local.truncate', itemId });
     this.loaded.add(sessionId);
     this.dispatch(sessionId, { type: 'local.send', text: trimmed });
-    const handle = this.gateway.sendMessage(sessionId, trimmed, (event) => this.dispatch(sessionId, event), [], {
-      truncateBeforeRowId: address.rowId,
-    });
+    let settle: { ok: () => void; fail: (e: Error) => void } | null = null;
+    const accepted = new Promise<void>((ok, fail) => (settle = { ok, fail }));
+    const handle = this.gateway.sendMessage(
+      sessionId,
+      trimmed,
+      (event) => {
+        if (event.type === 'error') settle?.fail(new Error(event.message));
+        else if (ANSWERING.has(event.type)) settle?.ok();
+        this.dispatch(sessionId, event);
+      },
+      [],
+      { truncateBeforeRowId: address.rowId },
+    );
     // Whatever happens, read the chat back from the gateway after: the cut happened there, not only here.
     this.own(sessionId, handle, () => true);
+    handle.done.then(
+      () => settle?.ok(),
+      (e: Error) => settle?.fail(e),
+    );
+    return accepted;
   }
 
   async stop(sessionId: string): Promise<void> {

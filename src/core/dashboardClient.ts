@@ -20,7 +20,7 @@
  * Read from hermes-agent main c8187f24 (canonical_sessions.py), not run live.
  */
 
-import { locateTurn, parseTranscriptRows, type TranscriptRow, type TurnAddress } from './editResend';
+import { locateTurn, parseTranscriptRows, type EditTarget, type TranscriptRow, type TurnAddress } from './editResend';
 import { parseApprovalPolicy, type ApprovalPolicy } from './approvalPolicy';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import { parseTodos } from './todos';
@@ -533,7 +533,7 @@ export class DashboardClient implements Gateway {
     else this.sessionCwds.delete(storedId);
   }
 
-  async locateTurn(sessionId: string, ordinal: number, text: string): Promise<TurnAddress | null> {
+  async locateTurn(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null> {
     // The display transcript with compacted turns, oldest first: what session.branch counts over.
     const rows: TranscriptRow[] = [];
     const page = 500;
@@ -546,11 +546,12 @@ export class DashboardClient implements Gateway {
       rows.push(...got);
       if (got.length < page) break;
     }
-    return locateTurn(rows, ordinal, text);
+    return locateTurn(rows, target, text);
   }
 
   async forkChat(sessionId: string, count: number): Promise<{ sessionId: string; title: string }> {
     const socket = await this.connection();
+    // Resuming here is what the next send would do anyway: the person has asked to act on this chat.
     const runtimeId = await this.runtime(socket, sessionId);
     if (this.generations.has(runtimeId)) {
       // Gateway sessions (Hermes 1.0's default) branch through session.mutate, which needs the
@@ -566,7 +567,10 @@ export class DashboardClient implements Gateway {
     return { sessionId: stored, title: str(body.title) ?? 'Edited chat' };
   }
 
-  async canReplace(): Promise<boolean> {
+  async canReplace(sessionId: string): Promise<boolean> {
+    // A gateway session refuses submit parameters it does not know (gateway/session_controls.py).
+    const known = this.runtimeIds.get(sessionId);
+    if (known && this.generations.has(known)) return false;
     const v = await this.versions().catch(() => null);
     return !!v?.hermes && v.hermes !== '0.0.0' && versionAtLeast(v.hermes, '1.0.0') === true;
   }
@@ -1053,6 +1057,9 @@ export class DashboardClient implements Gateway {
       if (submit) {
         const refs = await this.upload(socket, runtimeId, submit.attachments);
         const text = refs.length > 0 ? [submit.text, ...refs].filter((part) => part !== '').join('\n') : submit.text;
+        if (submit.truncateBeforeRowId !== undefined && this.generations.has(runtimeId)) {
+          throw new HermesError('Replace from here isn’t available on this gateway’s session setup. Send the edit as a new chat instead.');
+        }
         const cut =
           submit.truncateBeforeRowId !== undefined ? { truncate_before_row_id: submit.truncateBeforeRowId, confirm_truncate: true } : {};
         await socket.call('prompt.submit', { session_id: runtimeId, text, ...cut });

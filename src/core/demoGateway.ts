@@ -8,7 +8,7 @@
  */
 
 import type { ApprovalPolicy } from './approvalPolicy';
-import { locateTurn, type TurnAddress } from './editResend';
+import { locateTurn, type EditTarget, type TurnAddress } from './editResend';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import type { Effort, EffortReading } from './modelPicker';
 import type { CommandResult, SlashCommand } from './slashCommands';
@@ -159,9 +159,9 @@ export class DemoGateway implements Gateway {
     this.sessions = this.sessions.filter((s) => s.summary.id !== id);
   }
 
-  async locateTurn(sessionId: string, ordinal: number, text: string): Promise<TurnAddress | null> {
+  async locateTurn(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null> {
     const rows = this.find(sessionId).messages.map((m, i) => ({ rowId: i + 1, role: m.role, text: m.content }));
-    return locateTurn(rows, ordinal, text);
+    return locateTurn(rows, target, text);
   }
 
   async forkChat(sessionId: string, count: number): Promise<{ sessionId: string; title: string }> {
@@ -183,7 +183,7 @@ export class DemoGateway implements Gateway {
     return { sessionId: created.id, title };
   }
 
-  async canReplace(): Promise<boolean> {
+  async canReplace(_sessionId: string): Promise<boolean> {
     return true;
   }
 

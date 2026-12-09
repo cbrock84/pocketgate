@@ -18,7 +18,7 @@ describe('dashboard edit and resend (1.2, D75)', () => {
       seen,
     );
     const c = client(new FakeServer(), fetch);
-    expect(await c.locateTurn('s', 1, 'two')).toEqual({ count: 2, rowId: 12 });
+    expect(await c.locateTurn('s', { rowId: 12 }, 'two')).toEqual({ count: 2, rowId: 12 });
     expect(seen[0]!.url).toContain('include_compacted=true');
     expect(seen[0]!.url).toContain('order=oldest');
   });
@@ -58,8 +58,19 @@ describe('dashboard edit and resend (1.2, D75)', () => {
     expect(seen[1]).toEqual({ session_id: 'rt-1', text: 'plain' });
   });
 
+  it('refuses Replace on a gateway-mode session, before sending anything', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', execution_generation: 2 });
+    server.handlers['prompt.submit'] = () => {
+      throw new Error('must not submit');
+    };
+    const { events, on } = collect();
+    await client(server).sendMessage('s', 'edited', on, [], { truncateBeforeRowId: 12 }).done;
+    expect(events.some((e) => e.type === 'error' && /isn’t available/.test(e.message))).toBe(true);
+  });
+
   it('offers Replace only on Hermes 1.0 or later', async () => {
-    const at = (version: string) => client(new FakeServer(), okFetch({ '/api/health': { version } })).canReplace();
+    const at = (version: string) => client(new FakeServer(), okFetch({ '/api/health': { version } })).canReplace('s');
     expect(await at('1.0.0')).toBe(true);
     expect(await at('0.23.6')).toBe(false);
     expect(await at('0.0.0')).toBe(false);

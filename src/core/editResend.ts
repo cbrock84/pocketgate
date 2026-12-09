@@ -19,7 +19,16 @@ export interface TranscriptRow {
   rowId: number | null;
   role: string;
   text: string;
+  /** A timeline marker Hermes stores as a user row (`display_kind`): copied by a branch, never a message the person typed. */
+  marker?: boolean;
 }
+
+/**
+ * Which stored row the person is editing. A message read from the gateway
+ * carries its row id; one sent in this app since the chat loaded does not, so
+ * it is found by its place counted from the newest message.
+ */
+export type EditTarget = { rowId: number } | { fromEnd: number };
 
 export interface TurnAddress {
   /** Rows a branch copies: every visible row before the edited message. */
@@ -46,52 +55,59 @@ export function parseTranscriptRows(body: unknown): TranscriptRow[] {
   const rows = obj(body).messages;
   return (Array.isArray(rows) ? rows : []).map((r) => {
     const o = obj(r);
-    return {
+    const row: TranscriptRow = {
       rowId: typeof o.id === 'number' && Number.isInteger(o.id) && o.id > 0 ? o.id : null,
       role: typeof o.role === 'string' ? o.role : '',
       text: textOf(o.content ?? o.text),
     };
+    if (typeof o.display_kind === 'string' && o.display_kind !== '') row.marker = true;
+    return row;
   });
 }
 
 const visible = (r: TranscriptRow) => (r.role === 'user' || r.role === 'assistant') && r.text.trim() !== '';
 const same = (a: string, b: string) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
 
-/**
- * Which user message the person is editing: its place among the chat's own
- * messages (steers and app notes are not messages Hermes stores as turns).
- */
-export function userOrdinal(items: readonly ChatItem[], itemId: string): number | null {
-  let n = 0;
-  for (const item of items) {
-    if (item.kind !== 'user' || item.steer) continue;
-    if (item.id === itemId) return n;
-    n += 1;
-  }
-  return null;
+/** The edited message's stored row, or its place from the newest message for one sent here and not yet read back. */
+export function editTarget(items: readonly ChatItem[], itemId: string): EditTarget | null {
+  const at = items.findIndex((i) => i.id === itemId);
+  const item = items[at];
+  if (!item || item.kind !== 'user' || item.steer || item.attachments?.length) return null;
+  // History items are keyed `h<row id>` (historyToItems).
+  const stored = /^h(\d+)$/.exec(item.id);
+  if (stored) return { rowId: Number(stored[1]) };
+  let fromEnd = 0;
+  for (const later of items.slice(at + 1)) if (later.kind === 'user' && !later.steer) fromEnd += 1;
+  return { fromEnd };
 }
 
 /**
- * Find the edited message in the stored transcript. Null when the stored
- * message at that place does not read the same: the chat changed on the
- * gateway, and a branch cut at the wrong place would lose or keep the wrong turns.
+ * Find the edited message in the stored transcript, oldest first. Null when
+ * the stored row does not read the same: the chat changed on the gateway, and
+ * a branch or cut at the wrong place would lose or keep the wrong turns.
+ * `count` includes markers, as Hermes' branch does; matching skips them.
  */
-export function locateTurn(rows: readonly TranscriptRow[], ordinal: number, text: string): TurnAddress | null {
-  let users = 0;
-  let count = 0;
-  for (const row of rows) {
-    if (!visible(row)) continue;
-    if (row.role === 'user') {
-      if (users === ordinal) return same(row.text, text) ? { count, rowId: row.rowId } : null;
-      users += 1;
+export function locateTurn(rows: readonly TranscriptRow[], target: EditTarget, text: string): TurnAddress | null {
+  let index = -1;
+  if ('rowId' in target) {
+    index = rows.findIndex((r) => r.rowId === target.rowId);
+  } else {
+    let seen = 0;
+    for (let i = rows.length - 1; i >= 0; i--) {
+      const r = rows[i]!;
+      if (r.role !== 'user' || r.marker || !visible(r)) continue;
+      if (seen === target.fromEnd) {
+        index = i;
+        break;
+      }
+      seen += 1;
     }
-    count += 1;
   }
-  return null;
+  const row = rows[index];
+  if (!row || row.role !== 'user' || row.marker || !same(row.text, text)) return null;
+  const count = rows.slice(0, index).filter(visible).length;
+  return { count, rowId: row.rowId };
 }
-
-/** The first message in a chat has nothing before it to keep: a fork is just a new chat. */
-export const canFork = (address: TurnAddress) => address.count > 0;
 
 export const REPLACE_WARNING =
-  'Replace from here deletes this message and everything after it in this chat, on the gateway too, then sends your edit. It can’t be undone. Edit as a new chat keeps the original.';
+  'Replace from here deletes this message and everything after it in this chat, on the gateway too, then sends your edit. It can’t be undone. Send as a new chat keeps the original.';

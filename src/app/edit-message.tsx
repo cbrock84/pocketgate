@@ -29,14 +29,14 @@ export default function EditMessage() {
 
   useEffect(() => {
     let live = true;
-    gateway.canReplace?.().then(
+    gateway.canReplace?.(id).then(
       (yes) => live && setCanReplace(yes),
       () => undefined,
     );
     return () => {
       live = false;
     };
-  }, [gateway]);
+  }, [gateway, id]);
 
   const changed = original?.kind === 'user' && text.trim() !== '' && text.trim() !== original.text.trim();
 
