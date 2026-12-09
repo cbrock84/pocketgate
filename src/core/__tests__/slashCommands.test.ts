@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ChatStore } from '../chatStore';
 import { DemoGateway } from '../demoGateway';
-import { parseCatalog, parseDirective, splitCommand, suggestions } from '../slashCommands';
+import { parseCatalog, parseDirective, parseRoutes, resolveRoute, splitCommand, suggestions } from '../slashCommands';
 import { client, FakeServer, tick } from './fakeDashboard';
 
 // The shape of hermes-agent commands.catalog (tui_gateway/command_discovery.py, main c8187f24).
@@ -100,6 +100,71 @@ describe('"/" commands', () => {
     expect(sent).toEqual(['Clear caches older than a week.']);
     expect(store.get(id).items.filter((i) => i.kind === 'user').at(-1)).toMatchObject({ text: '/tidy' });
     store.send(id, '/notacommand hi');
+    await store.stop(id);
+  });
+
+  it('follows aliases to where they lead, as Hermes does in gateway mode', () => {
+    const routes = parseRoutes({
+      canon: { '/ok': '/approve', '/h': '/help' },
+      categories: [
+        {
+          name: 'User commands',
+          pairs: [
+            ['/lgtm', 'alias → /approve always'],
+            ['/hop', 'alias → /lgtm'],
+            ['/deploy', 'exec: ./deploy.sh'],
+            ['/mine', 'My own words'],
+            ['/hh', 'alias -> h'],
+          ],
+        },
+      ],
+    });
+    expect(resolveRoute(routes, 'lgtm')).toEqual({ blocked: 'approve' });
+    expect(resolveRoute(routes, 'hop')).toEqual({ blocked: 'approve' });
+    expect(resolveRoute(routes, 'ok')).toEqual({ blocked: 'approve' });
+    expect(resolveRoute(routes, 'deploy')).toEqual({ name: 'deploy' });
+    expect(resolveRoute(routes, 'hh')).toEqual({ name: 'help' });
+    expect(resolveRoute(routes, 'mine')).toEqual({ unknown: true });
+    expect(resolveRoute(routes, 'compress')).toEqual({ name: 'compress' });
+  });
+
+  it('refuses an alias to an approval, and an unreadable quick command on a gateway-mode session', async () => {
+    const run = async (generation: number | undefined, name: string) => {
+      const server = new FakeServer();
+      const ran: string[] = [];
+      server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, ...(generation === undefined ? {} : { execution_generation: generation }) });
+      server.handlers['commands.catalog'] = () => ({
+        categories: [{ name: 'User commands', pairs: [['/lgtm', 'alias → /approve'], ['/mine', 'My own words']] }],
+      });
+      server.handlers['slash.exec'] = (p) => (ran.push(p.command as string), { output: 'ran' });
+      const result = await client(server).runCommand!('s', name, '').then((r) => r, (e: Error) => e.message);
+      return { result, ran };
+    };
+    expect(await run(4, 'lgtm')).toEqual({ result: expect.stringMatching(/leads to \/approve/), ran: [] });
+    expect(await run(undefined, 'lgtm')).toEqual({ result: expect.stringMatching(/leads to \/approve/), ran: [] });
+    expect(await run(4, 'mine')).toEqual({ result: expect.stringMatching(/can’t see where/), ran: [] });
+    // A legacy session answers an alias with a directive, which the app checks hop by hop.
+    expect(await run(undefined, 'mine')).toEqual({ result: { kind: 'output', text: 'ran' }, ran: ['/mine'] });
+  });
+
+  it('refuses a blocked command sent with a file or as a note to the running turn', async () => {
+    const demo = new DemoGateway({ stepMs: 5 });
+    const sent: string[] = [];
+    const real = demo.sendMessage.bind(demo);
+    demo.sendMessage = (id, text, on, files) => (sent.push(text), real(id, text, on, files));
+    const steered: string[] = [];
+    (demo as unknown as { steer: (r: string, t: string) => Promise<'accepted'> }).steer = async (_r, t) => (steered.push(t), 'accepted');
+    const store = new ChatStore(demo);
+    const { id } = await demo.createSession();
+    store.addFile(id, { kind: 'file', name: 'a.txt', mime: 'text/plain', base64: 'aGk=', bytes: 2 });
+    store.send(id, '/approve always');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(sent).toEqual([]);
+    expect(store.get(id).items.at(-1)).toMatchObject({ kind: 'notice', tone: 'error' });
+    store.send(id, 'hello');
+    for (let i = 0; i < 200 && !store.get(id).runId; i++) await new Promise((r) => setTimeout(r, 1));
+    await expect(store.steer(id, '/yolo')).rejects.toThrow(/press and hold/);
+    expect(steered).toEqual([]);
     await store.stop(id);
   });
 });

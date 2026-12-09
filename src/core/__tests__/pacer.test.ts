@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { nextReveal, safeCut } from '../pacer';
+import { FRAME_MS, nextReveal, RevealClock, safeCut } from '../pacer';
 
 describe('nextReveal', () => {
   it('reveals a burst over several frames instead of at once', () => {
@@ -40,5 +40,28 @@ describe('safeCut', () => {
     expect(safeCut(text, 4)).toBe(3);
     expect(safeCut(text, 5)).toBe(5);
     expect(safeCut(text, 99)).toBe(text.length);
+  });
+});
+
+describe('RevealClock', () => {
+  it('keeps revealing while deltas land faster than a frame', () => {
+    const clock = new RevealClock();
+    let shown = 0;
+    let arrived = 0;
+    // A delta every 10 ms; each one restarts the view's loop, which calls step once.
+    for (let t = 1000; t <= 1300; t += 10) {
+      arrived += 4;
+      const next = clock.step(t, shown, arrived, true);
+      if (next !== null) shown = next;
+    }
+    expect(shown).toBeGreaterThan(20);
+  });
+
+  it('waits a frame before the first step and after a reset', () => {
+    const clock = new RevealClock();
+    expect(clock.step(1000, 0, 100, true)).toBeNull();
+    expect(clock.step(1000 + FRAME_MS, 0, 100, true)).toBeGreaterThan(0);
+    clock.reset();
+    expect(clock.step(5000, 0, 100, true)).toBeNull();
   });
 });

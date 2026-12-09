@@ -82,6 +82,55 @@ export function parseCatalog(raw: unknown): SlashCommand[] {
   return [...seen.values()].sort((a, b) => Number(b.own) - Number(a.own) || a.name.localeCompare(b.name));
 }
 
+/**
+ * Where a typed name leads, as far as the catalog tells: Hermes resolves registry
+ * aliases (`canon`) and quick-command aliases itself in gateway mode, so the app
+ * must check the end of the chain, not the name typed. A quick command's type is
+ * only visible through its default description ("alias → /x", "exec: ...");
+ * one with its own description is unknown.
+ */
+export interface CommandRoutes {
+  canon: Record<string, string>;
+  /** Quick command → its alias target, '' for a shell (exec) command, null when unknown. */
+  quick: Record<string, string | null>;
+}
+
+export function parseRoutes(raw: unknown): CommandRoutes {
+  const o = obj(raw);
+  const canon: Record<string, string> = {};
+  for (const [k, v] of Object.entries(obj(o.canon))) if (typeof v === 'string') canon[bare(k)] = bare(v);
+  const quick: Record<string, string | null> = {};
+  for (const c of Array.isArray(o.categories) ? o.categories : []) {
+    const cat = obj(c);
+    if (typeof cat.name !== 'string' || !/^user commands$/i.test(cat.name)) continue;
+    for (const pair of Array.isArray(cat.pairs) ? cat.pairs : []) {
+      if (!Array.isArray(pair) || typeof pair[0] !== 'string') continue;
+      const desc = typeof pair[1] === 'string' ? pair[1].trim() : '';
+      const alias = /^alias\s*(?:→|->)\s*(\S+)/.exec(desc);
+      quick[bare(pair[0])] = alias ? (splitCommand(alias[1]!.startsWith('/') ? alias[1]! : `/${alias[1]}`)?.name ?? null) : desc.startsWith('exec:') ? '' : null;
+    }
+  }
+  return { canon, quick };
+}
+
+/**
+ * The command a typed name ends up running: `blocked` when any step is a
+ * blocked command, `unknown` when a quick command's target can't be seen.
+ */
+export function resolveRoute(routes: CommandRoutes, name: string): { name: string } | { blocked: string } | { unknown: true } {
+  let n = bare(name);
+  for (let hop = 0; hop < 8; hop++) {
+    n = routes.canon[n] ?? n;
+    if (BLOCKED_COMMANDS.has(n)) return { blocked: n };
+    if (!(n in routes.quick)) return { name: n };
+    const target = routes.quick[n];
+    if (target === null || target === undefined) return { unknown: true };
+    if (target === '') return { name: n };
+    n = target;
+  }
+  return { unknown: true };
+}
+
 /** "/name rest" split, or null when the text is not a command. */
 export function splitCommand(text: string): { name: string; arg: string } | null {
   const m = /^\/([^\s/]+)(?:\s+([\s\S]*))?$/.exec(text.trim());

@@ -33,6 +33,10 @@ export class FakeSocket implements SocketLike {
       queueMicrotask(() => {
         if (!this.open) return;
         if (!handler) return this.push({ jsonrpc: '2.0', id, error: { code: -32601, message: 'unknown' } });
+        // Gateway-mode params models forbid unknown keys (Hermes answers 4001 before any handler).
+        const allowed = this.server.strictKeys[frame.method as string];
+        const extra = allowed && Object.keys((frame.params ?? {}) as object).filter((k) => !allowed.has(k));
+        if (extra && extra.length) return this.push({ jsonrpc: '2.0', id, error: { code: 4001, message: `unknown keys: ${extra.join(', ')}` } });
         try {
           const result = handler((frame.params ?? {}) as Record<string, unknown>, this);
           this.push({ jsonrpc: '2.0', id, result });
@@ -67,6 +71,10 @@ export class FakeServer {
     'session.interrupt': () => ({ status: 'interrupted' }),
   };
   refuseWith: number | null = null;
+  /** Keys each method accepts, from tui_gateway/contracts/canonical_sessions.py (extra="forbid"). */
+  strictKeys: Record<string, Set<string>> = {
+    'session.resume': new Set(['profile', 'session_id', 'title', 'latest', 'workspace', 'source', 'editor', 'api_key', 'defer_history', 'omit_messages', 'cols', 'display_projection']),
+  };
   open = (url: string) => {
     const s = new FakeSocket(url, this);
     this.sockets.push(s);

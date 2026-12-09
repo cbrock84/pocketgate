@@ -57,7 +57,7 @@ import {
   parseUsage,
   type ServerSource,
 } from './serverStats';
-import { BLOCKED_COMMANDS, parseCatalog, parseDirective, splitCommand, type CommandResult, type SlashCommand } from './slashCommands';
+import { BLOCKED_COMMANDS, parseCatalog, parseDirective, parseRoutes, resolveRoute, splitCommand, type CommandResult, type CommandRoutes, type SlashCommand } from './slashCommands';
 import { RpcError, RpcRefused, RpcSocket, type OpenSocket, type RpcEvent, type ServerRequest } from './rpcSocket';
 
 export interface DashboardClientOptions {
@@ -270,6 +270,10 @@ export class DashboardClient implements Gateway {
   private readonly gatewayPrompts = new Map<string, { sessionId: string; generation: number; kind: 'approval' | 'clarify' }>();
   /** Runtime id to its current execution generation. Only gateway sessions report one. */
   private readonly generations = new Map<string, number>();
+  /** Where catalog names lead (aliases), read with the catalog. */
+  private routes: CommandRoutes | null = null;
+  /** Gateway sessions whose owner accepts `hold_queue` (owners that predate it refuse the key). */
+  private readonly holdsQueue = new Set<string>();
   readonly attachments = true;
 
   constructor(private readonly options: DashboardClientOptions) {
@@ -522,11 +526,11 @@ export class DashboardClient implements Gateway {
   async stopRun(runId: string): Promise<void> {
     const socket = await this.connection();
     const generation = this.generations.get(runId);
-    // A gateway session names the run it stops; `hold_queue` keeps queued messages queued, as a person's Stop should.
-    await socket.call(
-      'session.interrupt',
-      generation === undefined ? { session_id: runId } : { session_id: runId, execution_generation: generation, hold_queue: true },
-    );
+    // A gateway session names the run it stops; `hold_queue` keeps queued messages queued, as a person's
+    // Stop should, but only an owner that reported `queue_held` accepts it.
+    const params: Json = generation === undefined ? { session_id: runId } : { session_id: runId, execution_generation: generation };
+    if (generation !== undefined && this.holdsQueue.has(runId)) params.hold_queue = true;
+    await socket.call('session.interrupt', params);
   }
 
   async steer(runId: string, text: string): Promise<SteerResult> {
@@ -555,13 +559,23 @@ export class DashboardClient implements Gateway {
 
   async commands(): Promise<SlashCommand[]> {
     const socket = await this.connection();
-    return parseCatalog(await socket.call('commands.catalog', {}));
+    const raw = await socket.call('commands.catalog', {});
+    this.routes = parseRoutes(raw);
+    return parseCatalog(raw);
   }
 
   async runCommand(storedId: string, name: string, arg: string): Promise<CommandResult> {
     const socket = await this.connection();
     const sessionId = await this.runtime(socket, storedId);
     const typed = arg ? `/${name} ${arg}` : `/${name}`;
+    // A gateway-mode session resolves aliases itself before running (gateway/session_commands.py
+    // _resolve_alias), so the end of the chain is checked here, from the catalog, first.
+    if (!this.routes) await this.commands().catch(() => undefined);
+    const route = resolveRoute(this.routes ?? { canon: {}, quick: {} }, name);
+    if ('blocked' in route) throw new HermesError(`/${name} leads to /${route.blocked}. Pocketgate doesn’t run it: approvals stay a press and hold.`);
+    if ('unknown' in route && this.generations.has(sessionId)) {
+      throw new HermesError(`Pocketgate can’t see where /${name} leads, so it doesn’t run it. Give it the default description in Hermes, or run it there.`);
+    }
     let target = name;
     let rest = arg;
     // One alias hop at most: a quick-command alias names another command.
@@ -675,9 +689,10 @@ export class DashboardClient implements Gateway {
   private async runtime(socket: RpcSocket, storedId: string, fresh = false): Promise<string> {
     const known = this.runtimeIds.get(storedId);
     if (known && !fresh) return known;
-    const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true, inline_images: false }));
+    const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true }));
     const id = str(resumed.session_id) ?? storedId;
     this.runtimeIds.set(storedId, id);
+    this.noteSnapshot(id, resumed);
     return id;
   }
 
@@ -846,10 +861,10 @@ export class DashboardClient implements Gateway {
 
     try {
       let socket = await this.connection();
-      const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true, inline_images: false }));
+      const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true }));
       runtimeId = str(resumed.session_id) ?? storedId;
       this.runtimeIds.set(storedId, runtimeId);
-      this.noteGeneration(runtimeId, resumed.execution_generation);
+      this.noteSnapshot(runtimeId, resumed);
       if (!submit) {
         // Attaching: anything to watch? An idle session with nothing open ends here.
         const status = str(resumed.status);
@@ -974,6 +989,12 @@ export class DashboardClient implements Gateway {
   }
 
   /** Gateway sessions report the run's execution generation; legacy dashboards never do. */
+  /** A resume snapshot: its generation, and whether the owner knows `hold_queue` (it reports `queue_held`). */
+  private noteSnapshot(runtimeId: string, resumed: Json): void {
+    this.noteGeneration(runtimeId, resumed.execution_generation);
+    if ('queue_held' in resumed) this.holdsQueue.add(runtimeId);
+  }
+
   private noteGeneration(runtimeId: string, value: unknown): void {
     if (typeof value === 'number' && Number.isFinite(value)) this.generations.set(runtimeId, value);
   }
@@ -1106,9 +1127,9 @@ export class DashboardClient implements Gateway {
     } catch {
       // Unknown runtime id after a server restart: fall through to re-attach.
     }
-    const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true, inline_images: false }));
+    const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true }));
     const nextId = str(resumed.session_id) ?? storedId;
-    this.noteGeneration(nextId, resumed.execution_generation);
+    this.noteSnapshot(nextId, resumed);
     reopen(resumed.open_requests, nextId);
     this.reopenGatewayPrompts(resumed.prompts, nextId, onEvent, surfaced);
     const running =

@@ -535,7 +535,9 @@ function SessionRow({
         accessibilityState={{ selected }}
         accessibilityActions={[
           { name: 'done', label: done ? 'Not done' : 'Mark chat done' },
-          mutedUntil ? { name: 'unmute', label: 'Unmute alerts' } : { name: 'mute.1h', label: 'Mute alerts for 1 hour' },
+          ...(mutedUntil
+            ? [{ name: 'unmute', label: 'Unmute alerts' }]
+            : MUTE_CHOICES.map((c) => ({ name: `mute.${c.id}`, label: `Mute alerts ${c.label.toLowerCase()}` }))),
           ...(onRename ? [{ name: 'rename', label: 'Rename chat' }] : []),
           { name: 'delete', label: 'Delete chat' },
         ]}
