@@ -437,3 +437,19 @@ Options put to Chris: A, keep the plugin alerts-only, pages read-only (recommend
 Rejected by the council: user-made chat categories (a third grouping beside Pinned and Projects, against D82's cut); a custom accent color (Chris locked the palette, and amber means "needs you"); calls placed by the agent, Pulse, phone-data writes and Conduit's desktop-plugin runtime (earlier refusals, D34, D59).
 
 Engineering finding behind the first 1.1 line, read from Hermes source and not run against a live host: with `dashboard.sessions: gateway`, the REST routes and sending still work, but opening a waiting chat without sending first (the alert-to-approval path) misses the approval. The gateway's `approval.request` carries `prompt_id`, not `request_id`. Its resume returns `prompts`, not `pending_approval`/`inflight`. Replay reports `snapshot_required`, and close codes 4513/4514 go unhandled. The gateway refuses `session.branch` (-32601) but offers `session.mutate` with `operation: 'branch'`, so D75's fork can still be built there. Chris's server runs `legacy` (D68), so it is unaffected until it switches. Chris chose "Approve all" on 2026-12-09 (decision card, then the same written message as D85). Rejected: reviewing each line, since the council had already argued each one to consensus.
+
+## D79. A temporary SSH key on the VPS for the D68 upgrade, removed afterward
+
+2026-12-09, decision card, then Chris wrote "Add the key". The Hostinger API cannot run commands on the VPS, so the D68 upgrade needed a shell. A key was made on Chris's Mac, added through the Hostinger API for the upgrade, then removed from the VPS and deleted from the Mac. Rejected: the hPanel web console, which needs Chris at a signed-in browser. Recorded late (2026-12-09 audit); the card and his words were in project chat.
+
+## D80. Send Play 1.1.0 to production review
+
+2026-12-09 14:41 UTC, decision card, then Chris wrote "Send Pocketgate to Play review". Production release of versionCode 24 (1.1.0, from 9d3e6cc), 177 countries and regions (all but China, matching iOS), full rollout, managed publishing off, so it goes live on approval. Sent 15:22 UTC. Rejected: holding at internal testing first (nothing an internal track would test that the cloud emulator had not; D62). Recorded late (2026-12-09 audit).
+
+## D83. A temporary SSH key to make a new sign-in QR, removed afterward
+
+2026-12-09 18:37 UTC, decision card, then Chris wrote "add the key". Same route as D79: a key added for one session, `tools/pocketgate-pair.py --text` run on the VPS, then the key removed from the VPS and deleted from the Mac. Rejected: hPanel in a browser (neither browser on the Mac was signed in). Recorded late (2026-12-09 audit).
+
+## D84. Deliver the sign-in QR in the project thread
+
+2026-12-09 18:50 UTC, decision card. The QR carries a live sign-in, so it went into Chris's thread only and every copy was deleted once he had signed in (20:24 UTC). Rejected: a file in the Mac's Downloads folder (a live credential left on disk with nothing to remind anyone to delete it). Recorded late (2026-12-09 audit).

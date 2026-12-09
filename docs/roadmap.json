@@ -118,6 +118,7 @@
         { "title": "Alerts when a job fails or finishes, if you turn them on, with failed jobs and server status shown in Needs you", "status": "planned" },
         { "title": "Gateway section in Settings (no new tab): stats, token usage and plan limits, providers, models, skills, connectors and logs; the context ring shows a dot when a limit is near", "status": "planned" },
         { "title": "Manage your host from the app: connect providers and keys, pick helper, image and video models, install skills, add connectors, install and update plugins from a pinned release (never automatically), change settings", "status": "planned" },
+        { "title": "See and edit your host's own command allowlist: the exact rule is shown before saving, saving needs the hold and Face ID, and a rule is never offered from an approval or an alert", "status": "planned" },
         { "title": "Edit a profile's personality, settings and default working folder", "status": "planned" },
         { "title": "Every host change shows what will change and on which host before you confirm; keys, installs, restarts and deletions also ask for Face ID, Touch ID or fingerprint", "status": "planned" },
         { "title": "Inbox: scheduled-job results as a filter in Chats; reply to one to keep going", "status": "planned" }
