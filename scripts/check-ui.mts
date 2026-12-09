@@ -5,7 +5,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
-import { findBannedWords, findSmallTargets } from '../src/core/sourceRules';
+import { findBannedWords, findSmallTargets } from '../src/core/sourceRules.ts';
 
 const ROOT = process.cwd();
 

@@ -14,7 +14,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "check:boundaries": "node tools/check-core-boundaries.mjs",
-    "check:ui": "tsx scripts/check-ui.ts",
+    "check:ui": "tsx scripts/check-ui.mts",
     "check": "pnpm typecheck && pnpm check:boundaries && pnpm check:ui && pnpm test",
     "bundle:check": "expo export --platform android --output-dir artifacts/bundle-check",
     "smoke": "tsx scripts/smoke.ts"

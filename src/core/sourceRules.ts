@@ -1,6 +1,6 @@
 /**
  * Rules checked against the app's own source text, so they hold for every
- * screen without a renderer (D81). `scripts/check-ui.ts` reads the files and
+ * screen without a renderer (D81). `scripts/check-ui.mts` reads the files and
  * runs these; they are pure so they can be tested here with small fixtures.
  *
  * Limits, said plainly: these read source, not a rendered screen. A tap area
