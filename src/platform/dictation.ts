@@ -11,6 +11,9 @@ import { Platform } from 'react-native';
  */
 export function dictationAvailable(): boolean {
   if (Platform.OS === 'web') return false;
+  // D65: before Android 13 the library falls back to the default recognizer with only a *preference*
+  // for offline, which may send audio to Google. Require 13+ so on-device is guaranteed.
+  if (Platform.OS === 'android' && Number(Platform.Version) < 33) return false;
   try {
     return ExpoSpeechRecognitionModule.isRecognitionAvailable() && ExpoSpeechRecognitionModule.supportsOnDeviceRecognition();
   } catch {

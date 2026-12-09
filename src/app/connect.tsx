@@ -2,7 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { signIn, type DashboardTokens } from '../core/dashboardAuth';
 import { detectTransport } from '../core/detect';
@@ -16,10 +16,13 @@ import { useReduceMotion } from '../ui/motion';
 import { QrScanner } from '../ui/QrScanner';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
 
+/** D63: Android ships without ML Kit, so it pairs by pasting the code instead of scanning it. */
+const CAN_SCAN = Platform.OS !== 'android';
+
 type StepIndex = 0 | 1 | 2;
 
 const PAIR_COMMAND =
-  'curl -fsSLO https://raw.githubusercontent.com/cbrock84/pocketgate/main/tools/pocketgate-pair.py\npython3 pocketgate-pair.py --url https://<your dashboard address>';
+  'curl -fsSLO https://raw.githubusercontent.com/cbrock84/pocketgate/main/tools/pocketgate-pair.py\npython3 pocketgate-pair.py --url https://<your dashboard address>' + (CAN_SCAN ? '' : ' --text');
 
 export default function Connect() {
   const styles = useStyles();
@@ -219,7 +222,9 @@ export default function Connect() {
         <Text accessibilityRole="header" style={styles.title}>
           {editing ? `Update ${editing.name}` : 'Connect your gateway'}
         </Text>
-        <Text style={styles.lede}>Scan the code your server shows. Nothing to type.</Text>
+        <Text style={styles.lede}>
+          {CAN_SCAN ? 'Scan the code your server shows. Nothing to type.' : 'Copy the code your server shows, then paste it here.'}
+        </Text>
 
         {pending ? (
           <PairingConfirm
@@ -233,8 +238,14 @@ export default function Connect() {
           />
         ) : (
           <>
-            <Button label="Scan QR code" variant="amber" busy={busy && !manual} disabled={busy} onPress={() => setScanning(true)} />
-            <Button label="Paste a code" variant="quiet" compact disabled={busy} onPress={() => void onPaste()} />
+            {CAN_SCAN ? (
+              <>
+                <Button label="Scan QR code" variant="amber" busy={busy && !manual} disabled={busy} onPress={() => setScanning(true)} />
+                <Button label="Paste a code" variant="quiet" compact disabled={busy} onPress={() => void onPaste()} />
+              </>
+            ) : (
+              <Button label="Paste a code" variant="amber" busy={busy && !manual} disabled={busy} onPress={() => void onPaste()} />
+            )}
           </>
         )}
         {message && !manual ? (
@@ -243,8 +254,9 @@ export default function Connect() {
           </Text>
         ) : null}
         <Text style={styles.hint}>
-          On the server, run pocketgate-pair (see “Setting up a new server?” below). Scan its code here, not with the
-          Camera app: the code only works inside Pocketgate.
+          {CAN_SCAN
+            ? 'On the server, run pocketgate-pair (see “Setting up a new server?” below). Scan its code here, not with the Camera app: the code only works inside Pocketgate.'
+            : 'On the server, run pocketgate-pair --text (see “Setting up a new server?” below), copy the code it prints, and tap Paste a code.'}
         </Text>
 
         <Disclosure
@@ -382,9 +394,9 @@ export default function Connect() {
           </Step>
           <Step index={2} current={step} title="Show the code" onOpen={() => go(2)}>
             <Text style={styles.body}>
-              On the server, download the pairing command and run it. It signs in there and shows a QR code that holds
-              this device’s own sign-in, never your password. Run it once for each device, and scan it with Scan QR
-              code above.
+              {CAN_SCAN
+                ? 'On the server, download the pairing command and run it. It signs in there and shows a QR code that holds this device’s own sign-in, never your password. Run it once for each device, and scan it with Scan QR code above.'
+                : 'On the server, download the pairing command and run it. It signs in there and prints a code that holds this device’s own sign-in, never your password. Run it once for each device, copy the code, and tap Paste a code above.'}
             </Text>
             <Code>{PAIR_COMMAND}</Code>
             <Text style={styles.body}>
@@ -399,7 +411,7 @@ export default function Connect() {
           not collect or relay them.
         </Text>
       </ScrollView>
-      <QrScanner visible={scanning} onScan={onScan} onClose={() => setScanning(false)} />
+      {CAN_SCAN ? <QrScanner visible={scanning} onScan={onScan} onClose={() => setScanning(false)} /> : null}
     </KeyboardAvoidingView>
   );
 }
