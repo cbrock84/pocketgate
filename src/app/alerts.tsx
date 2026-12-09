@@ -4,6 +4,7 @@ import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, S
 
 import {
   changeFrom,
+  FINISHED_CHOICES,
   hostReadiness,
   installCommand,
   type AlertService,
@@ -53,6 +54,7 @@ export default function Alerts() {
   const [userKey, setUserKey] = useState('');
   const [label, setLabel] = useState('');
   const [nameChat, setNameChat] = useState(false);
+  const [finished, setFinished] = useState(0);
   const [advanced, setAdvanced] = useState(false);
 
   const show = useCallback(
@@ -62,6 +64,7 @@ export default function Alerts() {
       setNtfyServer(v.ntfyServer);
       setLabel(v.label);
       setNameChat(v.nameChat);
+      setFinished(v.finishedAfterMinutes);
       setNtfyToken('');
       setAppToken('');
       setUserKey('');
@@ -101,7 +104,17 @@ export default function Alerts() {
   }
 
   const readiness = caps === undefined ? null : hostReadiness(caps);
-  const form = { service, ntfyServer, ntfyToken, pushoverAppToken: appToken, pushoverUserKey: userKey, label, nameChat };
+  const canFinish = !!caps?.features.includes('finished');
+  const form = {
+    service,
+    ntfyServer,
+    ntfyToken,
+    pushoverAppToken: appToken,
+    pushoverUserKey: userKey,
+    label,
+    nameChat,
+    finishedAfterMinutes: canFinish ? finished : undefined,
+  };
   const change = view ? changeFrom(view, form) : {};
   const dirty = Object.keys(change).length > 0;
   // Keys, and the server a saved token is sent to, need the hold and device auth (D35).
@@ -293,6 +306,44 @@ export default function Alerts() {
                   <Switch accessibilityLabel="Name the chat" value={nameChat} onValueChange={setNameChat} trackColor={{ true: t.accent, false: t.border }} />
                 </View>
                 <Field label="Gateway label (optional)" value={label} onChangeText={setLabel} placeholder="Home" maxLength={40} />
+              </View>
+
+              <Text accessibilityRole="header" style={styles.label}>
+                When a long run finishes
+              </Text>
+              <View style={styles.card}>
+                {canFinish ? (
+                  <>
+                    <Text style={styles.small}>
+                      Get “Your agent is done” when a reply took at least this long. Runs you stop yourself never alert.
+                    </Text>
+                    <View accessibilityRole="radiogroup" accessibilityLabel="When a long run finishes" style={styles.segments}>
+                      {FINISHED_CHOICES.map((m) => {
+                        const on = finished === m;
+                        return (
+                          <Pressable
+                            key={m}
+                            accessibilityRole="radio"
+                            accessibilityState={{ checked: on }}
+                            accessibilityLabel={m === 0 ? 'Off' : `After ${m} minutes`}
+                            onPress={() => {
+                              haptic.tap();
+                              setFinished(m);
+                            }}
+                            style={[styles.segment, on && styles.segmentOn]}
+                          >
+                            <Text style={[styles.segmentText, on && styles.segmentTextOn]}>{m === 0 ? 'Off' : `${m} min`}</Text>
+                          </Pressable>
+                        );
+                      })}
+                    </View>
+                    {FINISHED_CHOICES.some((c) => c === finished) ? null : (
+                      <Text style={styles.small}>Set to {finished} minutes on the gateway.</Text>
+                    )}
+                  </>
+                ) : (
+                  <Text style={styles.small}>Update the Pocketgate plugin on your gateway to 1.2.0 to get an alert when a long run finishes.</Text>
+                )}
               </View>
 
               {typedKeys ? (

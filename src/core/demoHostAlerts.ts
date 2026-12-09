@@ -21,6 +21,7 @@ export function demoHostAlerts(now: () => number = () => Date.now() / 1000): Hos
     label: '',
     nameChat: false,
     delaySeconds: 8,
+    finishedAfterMinutes: 0,
     last: null,
     mutes: [],
   };
@@ -34,7 +35,7 @@ export function demoHostAlerts(now: () => number = () => Date.now() / 1000): Hos
     return { ...view, last: view.last ? { ...view.last } : null, mutes: [...view.mutes] };
   };
   return {
-    capabilities: async () => ({ version: 'demo', hermesVersion: 'demo', inputHooks: true, features: ['alerts', 'mute'] }),
+    capabilities: async () => ({ version: 'demo', hermesVersion: 'demo', inputHooks: true, features: ['alerts', 'mute', 'finished'] }),
     get: async () => snapshot(),
     async update(change: HostAlertsChange) {
       if (change.unmute !== undefined) view.mutes = view.mutes.filter((m) => m.sessionId !== change.unmute);
@@ -53,6 +54,7 @@ export function demoHostAlerts(now: () => number = () => Date.now() / 1000): Hos
       if (change.pushover_user_key !== undefined) view.pushoverUserKeySet = change.pushover_user_key !== '';
       if (change.label !== undefined) view.label = change.label.slice(0, 40);
       if (change.name_chat !== undefined) view.nameChat = change.name_chat;
+      if (change.finished_after_minutes !== undefined) view.finishedAfterMinutes = change.finished_after_minutes;
       if (change.rotate_topic || (view.service === 'ntfy' && !view.ntfyTopic)) {
         view.ntfyTopic = `pg-demo${Math.random().toString(16).slice(2, 10)}`;
       }

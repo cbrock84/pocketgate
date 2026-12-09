@@ -113,4 +113,19 @@ describe('changeFrom', () => {
   it('sends only what changed', () => {
     expect(changeFrom(before, { ...form, pushoverUserKey: ' ukey ', nameChat: true })).toEqual({ pushover_user_key: 'ukey', name_chat: true });
   });
+  it('sends the long-run minutes only when this plugin has them and they changed (D70)', () => {
+    expect(changeFrom(before, { ...form, finishedAfterMinutes: 0 })).toEqual({});
+    expect(changeFrom(before, { ...form, finishedAfterMinutes: 15 })).toEqual({ finished_after_minutes: 15 });
+    expect(changeFrom(before, { ...form, finishedAfterMinutes: undefined })).toEqual({});
+  });
+});
+
+describe('long-run minutes in the view', () => {
+  it('reads whole minutes and treats anything else as off', () => {
+    expect(parseAlertsView({ finished_after_minutes: 30 }).finishedAfterMinutes).toBe(30);
+    expect(parseAlertsView({}).finishedAfterMinutes).toBe(0);
+    expect(parseAlertsView({ finished_after_minutes: 2.5 }).finishedAfterMinutes).toBe(0);
+    expect(parseAlertsView({ finished_after_minutes: '30' }).finishedAfterMinutes).toBe(0);
+    expect(parseAlertsView({ finished_after_minutes: 9999 }).finishedAfterMinutes).toBe(240);
+  });
 });

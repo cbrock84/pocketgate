@@ -68,7 +68,7 @@ def capabilities():
         "version": alerts.PLUGIN_VERSION,
         "hermes_version": _hermes_version(),
         "input_hooks": _has_input_hooks(),
-        "features": ["alerts", "mute"],
+        "features": ["alerts", "mute", "finished"],
     }
 
 

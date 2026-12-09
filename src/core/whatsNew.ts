@@ -14,12 +14,12 @@ export const RELEASE_NOTES: ReleaseNotes[] = [
   {
     version: '1.2.0',
     items: [
-      'Tables in replies are real grids. Scroll sideways, or copy one into a spreadsheet.',
-      'Checklists in replies show as checkboxes.',
-      'Choose reply text size, line spacing and a true-black dark mode in Settings.',
-      'Tap Read under a reply to hear it in your device’s voice.',
+      'Tables and checklists in replies show as grids and checkboxes.',
       'Pick a model with search and favorites, and choose how hard it thinks for each chat.',
-      'Chat options in one sheet, from the + menu. A notice appears if your model goes away.',
+      'Tap Read under a reply to hear it. Set text size and spacing in Settings > Reading.',
+      'Your agent’s task list stays pinned above the chat while it works.',
+      'Edit a message and resend it. By default the edit starts a new chat.',
+      'Get “Your agent is done” when a long run finishes. Turn it on in Settings > Alerts.',
     ],
   },
   {

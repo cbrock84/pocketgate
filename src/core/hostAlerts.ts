@@ -17,7 +17,7 @@ export interface HostAlertsCapabilities {
   hermesVersion: string | null;
   /** Whether this Hermes has the hooks the plugin needs; null when the host could not say. */
   inputHooks: boolean | null;
-  /** What this plugin version can do: "alerts", and "mute" from 1.1.1 (D87). */
+  /** What this plugin version can do: "alerts", "mute" from 1.1.1 (D87), "finished" from 1.2.0 (D70). */
   features: string[];
 }
 
@@ -49,6 +49,8 @@ export interface HostAlertsView {
   label: string;
   nameChat: boolean;
   delaySeconds: number;
+  /** Alert when a run that took at least this many minutes ends; 0 = off (D70, plugin 1.2.0). */
+  finishedAfterMinutes: number;
   last: HostAlertsLast | null;
   mutes: HostMute[];
 }
@@ -63,6 +65,7 @@ export interface HostAlertsChange {
   pushover_user_key?: string;
   label?: string;
   name_chat?: boolean;
+  finished_after_minutes?: number;
   rotate_topic?: boolean;
   /** Hold this chat's alerts for this many seconds; the host caps it at a day. */
   mute?: { session_id: string; seconds: number };
@@ -76,6 +79,10 @@ export interface HostAlertsSource {
   update(change: HostAlertsChange): Promise<HostAlertsView>;
   sendTest(): Promise<HostAlertsView>;
 }
+
+/** Choices for "done" alerts, in minutes; 0 is off. The plugin takes 0 to 240. */
+export const FINISHED_CHOICES = [0, 5, 15, 30, 60] as const;
+const MAX_FINISHED_MINUTES = 240;
 
 /** The oldest Hermes whose hooks the plugin was read against (D59). */
 export const MIN_HERMES = '0.21.6';
@@ -121,6 +128,10 @@ export function parseAlertsView(raw: unknown): HostAlertsView {
     label: str(o.label) ?? '',
     nameChat: o.name_chat === true,
     delaySeconds: typeof o.delay_seconds === 'number' && Number.isFinite(o.delay_seconds) ? o.delay_seconds : 8,
+    finishedAfterMinutes:
+      typeof o.finished_after_minutes === 'number' && Number.isInteger(o.finished_after_minutes) && o.finished_after_minutes > 0
+        ? Math.min(o.finished_after_minutes, MAX_FINISHED_MINUTES)
+        : 0,
     last: last ? { at, ok: last.ok === true, error: str(last.error), test: last.test === true } : null,
     mutes: parseMutes(o.mutes),
   };
@@ -198,6 +209,8 @@ export function changeFrom(before: HostAlertsView, form: {
   pushoverUserKey: string;
   label: string;
   nameChat: boolean;
+  /** Left out when this plugin has no "finished" feature. */
+  finishedAfterMinutes?: number;
 }): HostAlertsChange {
   const change: HostAlertsChange = {};
   if (form.service !== before.service) change.service = form.service;
@@ -208,5 +221,8 @@ export function changeFrom(before: HostAlertsView, form: {
   if (form.pushoverUserKey.trim()) change.pushover_user_key = form.pushoverUserKey.trim();
   if (form.label.trim() !== before.label) change.label = form.label.trim();
   if (form.nameChat !== before.nameChat) change.name_chat = form.nameChat;
+  if (form.finishedAfterMinutes !== undefined && form.finishedAfterMinutes !== before.finishedAfterMinutes) {
+    change.finished_after_minutes = form.finishedAfterMinutes;
+  }
   return change;
 }
