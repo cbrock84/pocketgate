@@ -11,7 +11,7 @@ When your agent waits for you (an approval, a question, a sudo password) and nob
 ## Install
 
 ```sh
-hermes plugins install cbrock84/pocketgate/plugins/hermes/pocketgate --ref e54ae536f57329c845156aa8f20b11a09664bed5 --enable
+hermes plugins install cbrock84/pocketgate/plugins/hermes/pocketgate --ref 39e8da86dbe1e1ec38009c4743aad7735fc2b544 --enable
 ```
 
 Restart the Hermes gateway and the dashboard. Then in Pocketgate open **Settings → Alerts → When Pocketgate is closed**.
