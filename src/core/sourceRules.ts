@@ -118,11 +118,11 @@ function readableText(source: string, jsxFile: boolean): { text: string; index: 
     const before = code.slice(Math.max(0, m.index - 30), m.index);
     if (/\b(?:from|import|require\()\s*$/.test(before)) continue;
     // What a template fills in is code, not words.
-    out.push({ text: m[2].replace(/\$\{[^}]*\}/g, ' '), index: m.index });
+    out.push({ text: (m[2] ?? '').replace(/\$\{[^}]*\}/g, ' '), index: m.index });
   }
   if (!jsxFile) return out;
   const jsx = />([^<>{}]*[A-Za-z][^<>{}]*)</g;
-  while ((m = jsx.exec(code))) if (!/[;=]/.test(m[1])) out.push({ text: m[1], index: m.index });
+  while ((m = jsx.exec(code))) if (m[1] && !/[;=]/.test(m[1])) out.push({ text: m[1], index: m.index });
   return out;
 }
 
