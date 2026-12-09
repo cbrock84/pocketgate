@@ -12,6 +12,12 @@
  * drops, the client reconnects and asks `session.events.since` for what it
  * missed; when the server no longer has those events, it re-attaches and the
  * stored transcript is reloaded when the turn ends (as D9 does).
+ *
+ * Hermes 1.0's default `dashboard.sessions: gateway` relays the socket to the
+ * gateway (D86). There prompts carry `prompt_id` and are answered with
+ * `approval.respond` / `clarify.respond` naming the run's `execution_generation`,
+ * a resume lists what waits as `prompts`, and a replay may say `snapshot_required`.
+ * Read from hermes-agent main c8187f24 (canonical_sessions.py), not run live.
  */
 
 import { parseTodos } from './todos';
@@ -39,9 +45,12 @@ import type {
   ModelChoice,
   ModelList,
   SessionSummary,
+  SteerResult,
   StreamHandle,
 } from './gateway';
 import { SignInExpired, type DashboardLogin } from './dashboardAuth';
+import { waitLineFor } from './waitLine';
+import type { GatewayVersions } from './updates';
 import { HermesError, Waker, toHistoryMessage, toSessionSummary, type FetchLike } from './hermesClient';
 import {
   parseCronJobs,
@@ -213,6 +222,14 @@ export function toTurnEvent(event: RpcEvent): ChatEvent | null {
       const title = str(p.title);
       return title ? { type: 'session.title', title } : null;
     }
+    case 'status.update': {
+      const line = waitLineFor(str(p.kind) ?? 'status', str(p.text) ?? '');
+      return line === null ? null : { type: 'status', runId: event.sessionId, line };
+    }
+    case 'thinking.delta': {
+      const line = waitLineFor('thinking', str(p.text) ?? '');
+      return line === null ? null : { type: 'status', runId: event.sessionId, line };
+    }
     case 'todo.updated':
       return { type: 'todo.updated', todos: parseTodos(p.todos), revision: typeof p.revision === 'number' ? p.revision : 0 };
     case 'request.cancel': {
@@ -249,6 +266,13 @@ export class DashboardClient implements Gateway {
   private readonly eventPrompts = new Map<string, { sessionId: string; kind: PromptKind }>();
   /** Stored session id to the runtime id the server gave it, for calls outside a turn. */
   private readonly runtimeIds = new Map<string, string>();
+  /**
+   * Hermes 1.0 gateway sessions (`dashboard.sessions: gateway`): prompts carry a `prompt_id` and are
+   * answered with `approval.respond` / `clarify.respond` naming the run's execution generation.
+   */
+  private readonly gatewayPrompts = new Map<string, { sessionId: string; generation: number; kind: 'approval' | 'clarify' }>();
+  /** Runtime id to its current execution generation. Only gateway sessions report one. */
+  private readonly generations = new Map<string, number>();
   readonly attachments = true;
 
   constructor(private readonly options: DashboardClientOptions) {
@@ -349,6 +373,15 @@ export class DashboardClient implements Gateway {
     sendTest: async () => parseAlertsView(await this.request('POST', '/api/plugins/pocketgate/alerts/test', {})),
   };
 
+  /** Hermes from /api/health, the plugin from its capabilities route (null when not installed). */
+  async versions(): Promise<GatewayVersions> {
+    const [health, caps] = await Promise.all([
+      this.request('GET', '/api/health').then(obj, () => ({}) as Json),
+      this.hostAlerts.capabilities().catch(() => null),
+    ]);
+    return { hermes: str(health.version) ?? caps?.hermesVersion ?? null, plugin: caps?.version ?? null };
+  }
+
   async testConnection(): Promise<ConnectionReport> {
     try {
       await this.request('GET', '/api/health');
@@ -362,9 +395,41 @@ export class DashboardClient implements Gateway {
   }
 
   async listSessions(): Promise<SessionSummary[]> {
-    const body = obj(await this.request('GET', '/api/sessions?order=recent&limit=100&exclude_sources=cron'));
+    const [body, replies] = await Promise.all([
+      this.request('GET', '/api/sessions?order=recent&limit=100&exclude_sources=cron').then(obj),
+      this.lastReplies(),
+    ]);
     const rows = Array.isArray(body.sessions) ? body.sessions : [];
-    return rows.map(toSessionSummary).filter((s): s is SessionSummary => s !== null);
+    return rows
+      .map(toSessionSummary)
+      .filter((s): s is SessionSummary => s !== null)
+      .map((s) => {
+        const reply = replies.get(s.id);
+        return reply ? { ...s, lastReply: reply } : s;
+      });
+  }
+
+  /**
+   * The newest reply per chat, from a Hermes 1.0 gateway's stored listing
+   * (`session.list` with `picker`). Asked only on a socket that is already
+   * open, never waits long, and is empty on a gateway that does not offer it.
+   */
+  private async lastReplies(): Promise<Map<string, string>> {
+    const out = new Map<string, string>();
+    const socket = this.socket;
+    if (!socket || socket.closed) return out;
+    try {
+      const body = obj(await socket.call('session.list', { scope: 'stored', picker: true, limit: 100 }, 3000));
+      for (const raw of Array.isArray(body.sessions) ? body.sessions : []) {
+        const o = obj(raw);
+        const id = str(o.session_id) ?? str(o.id);
+        const reply = str(o.last_reply)?.trim();
+        if (id && reply) out.set(id, reply);
+      }
+    } catch {
+      // Legacy dashboards refuse the parameters; the first prompt stays the preview.
+    }
+    return out;
   }
 
   /** Full-text search across stored sessions (titles, ids, message text). */
@@ -507,12 +572,52 @@ export class DashboardClient implements Gateway {
 
   async stopRun(runId: string): Promise<void> {
     const socket = await this.connection();
-    await socket.call('session.interrupt', { session_id: runId });
+    const generation = this.generations.get(runId);
+    // A gateway session names the run it stops; `hold_queue` keeps queued messages queued, as a person's Stop should.
+    await socket.call(
+      'session.interrupt',
+      generation === undefined ? { session_id: runId } : { session_id: runId, execution_generation: generation, hold_queue: true },
+    );
+  }
+
+  async steer(runId: string, text: string): Promise<SteerResult> {
+    const socket = await this.connection();
+    const generation = this.generations.get(runId);
+    let result: Json;
+    try {
+      result = obj(
+        await socket.call(
+          'session.steer',
+          generation === undefined ? { session_id: runId, text } : { session_id: runId, execution_generation: generation, text },
+        ),
+      );
+    } catch (e) {
+      if (e instanceof RpcError && e.code === 4010) {
+        throw new HermesError('This agent can’t take a note mid-turn. Queue it for after the turn instead.');
+      }
+      throw e;
+    }
+    if (result.status === 'queued' || result.status === 'redirected') return 'accepted';
+    // Legacy sessions reject only when no turn was running. A gateway session may reject after
+    // delivery, so only an explicit `delivered: false` is safe to send again.
+    if (result.status === 'rejected') return generation === undefined || result.delivered === false ? 'ended' : 'unknown';
+    return 'unknown';
   }
 
   async resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void> {
     if (!approval.requestId) throw new HermesError('This approval has no request id to answer.');
     const socket = await this.connection();
+    const gatewayPrompt = this.gatewayPrompts.get(approval.requestId);
+    if (gatewayPrompt?.kind === 'approval') {
+      await socket.call('approval.respond', {
+        session_id: gatewayPrompt.sessionId,
+        execution_generation: gatewayPrompt.generation,
+        prompt_id: approval.requestId,
+        choice,
+      });
+      this.gatewayPrompts.delete(approval.requestId);
+      return;
+    }
     const sessionId = this.eventApprovals.get(approval.requestId);
     if (sessionId !== undefined) {
       await socket.call('approval.respond', { session_id: sessionId, choice, request_id: approval.requestId });
@@ -524,6 +629,19 @@ export class DashboardClient implements Gateway {
 
   async answerPrompt(prompt: PromptRequest, answer: PromptAnswer): Promise<void> {
     const socket = await this.connection();
+    const gatewayPrompt = this.gatewayPrompts.get(prompt.requestId);
+    if (gatewayPrompt?.kind === 'clarify') {
+      // One question per prompt; several picked choices go back as one line. An empty answer is the documented skip.
+      const text = answer.kind === 'clarify' ? (Object.values(answer.answers)[0] ?? '') : answer.kind === 'value' ? answer.value : '';
+      await socket.call('clarify.respond', {
+        session_id: gatewayPrompt.sessionId,
+        execution_generation: gatewayPrompt.generation,
+        prompt_id: prompt.requestId,
+        answer: text ?? '',
+      });
+      this.gatewayPrompts.delete(prompt.requestId);
+      return;
+    }
     const legacy = this.eventPrompts.get(prompt.requestId);
     if (legacy) {
       const base = { session_id: legacy.sessionId, request_id: prompt.requestId };
@@ -726,6 +844,9 @@ export class DashboardClient implements Gateway {
   /** Show one open server request, once. */
   private surface(request: ServerRequest, onEvent: (event: ChatEvent) => void, surfaced: Set<string>): void {
     if (surfaced.has(request.id)) return;
+    // A gateway session can send the same prompt as an event and as a server request; show it once.
+    const named = str(request.params.prompt_id) ?? str(request.params.request_id);
+    if (named && named !== request.id && (surfaced.has(named) || this.gatewayPrompts.has(named))) return;
     surfaced.add(request.id);
     if (request.method === 'approval') onEvent({ type: 'approval.request', approval: approvalOf(request) });
     else onEvent({ type: 'prompt.request', prompt: promptOf(request) });
@@ -750,13 +871,15 @@ export class DashboardClient implements Gateway {
       const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true, inline_images: false }));
       runtimeId = str(resumed.session_id) ?? storedId;
       this.runtimeIds.set(storedId, runtimeId);
+      this.noteGeneration(runtimeId, resumed.execution_generation);
       if (!submit) {
         // Attaching: anything to watch? An idle session with nothing open ends here.
         const status = str(resumed.status);
         const running = resumed.running === true || obj(resumed.inflight).streaming === true || status === 'waiting' || status === 'working' || status === 'starting';
         const open = Array.isArray(resumed.open_requests) ? resumed.open_requests : [];
         const pendingApproval = obj(resumed.pending_approval);
-        if (!running && open.length === 0 && !str(pendingApproval.request_id)) {
+        const gatewayWaiting = Array.isArray(resumed.prompts) && resumed.prompts.length > 0;
+        if (!running && open.length === 0 && !str(pendingApproval.request_id) && !gatewayWaiting) {
           onEvent({ type: 'done' });
           return;
         }
@@ -819,6 +942,8 @@ export class DashboardClient implements Gateway {
         if (approvalId && !surfaced.has(approvalId)) {
           this.applyEvent({ type: 'approval.request', sessionId: runtimeId, seq: null, payload: waitingApproval }, onEvent);
         }
+        // A gateway session lists what waits on the person as `prompts` (the alert-to-approval path).
+        this.reopenGatewayPrompts(resumed.prompts, runtimeId, onEvent, surfaced);
       }
       let outcome = await firstWatch;
 
@@ -870,8 +995,61 @@ export class DashboardClient implements Gateway {
     onEvent({ type: 'done' });
   }
 
+  /** Gateway sessions report the run's execution generation; legacy dashboards never do. */
+  private noteGeneration(runtimeId: string, value: unknown): void {
+    if (typeof value === 'number' && Number.isFinite(value)) this.generations.set(runtimeId, value);
+  }
+
+  /** Show one gateway-session prompt (`prompt_id`), once. */
+  private surfaceGatewayPrompt(
+    kind: 'approval' | 'clarify',
+    payload: Json,
+    sessionId: string,
+    eventGeneration: number | undefined,
+    onEvent: (event: ChatEvent) => void,
+    surfaced?: Set<string>,
+  ): void {
+    const promptId = str(payload.prompt_id);
+    if (!promptId || this.gatewayPrompts.has(promptId) || surfaced?.has(promptId)) return;
+    const generation =
+      typeof payload.execution_generation === 'number' ? payload.execution_generation : (eventGeneration ?? this.generations.get(sessionId));
+    if (generation === undefined) return; // Cannot be answered without it; the resume snapshot will carry it.
+    this.noteGeneration(sessionId, generation);
+    this.gatewayPrompts.set(promptId, { sessionId, generation, kind });
+    surfaced?.add(promptId);
+    if (kind === 'approval') {
+      onEvent({ type: 'approval.request', approval: { ...approvalOf({ id: promptId, method: 'approval', params: payload }), runId: sessionId } });
+      return;
+    }
+    const prompt = promptOf({ id: promptId, method: 'clarify', params: { ...payload, session_id: sessionId } });
+    if (prompt.questions?.length === 1 && payload.multi_select === true) prompt.questions[0]!.multi = true;
+    onEvent({ type: 'prompt.request', prompt });
+  }
+
+  private reopenGatewayPrompts(prompts: unknown, sessionId: string, onEvent: (event: ChatEvent) => void, surfaced: Set<string>): void {
+    for (const raw of Array.isArray(prompts) ? prompts : []) {
+      const p = obj(raw);
+      const kind = p.kind === 'clarify' ? 'clarify' : p.kind === 'approval' ? 'approval' : null;
+      if (kind) this.surfaceGatewayPrompt(kind, p, sessionId, undefined, onEvent, surfaced);
+    }
+  }
+
   /** Apply one event; true when it ended the turn. */
   private applyEvent(e: RpcEvent, onEvent: (event: ChatEvent) => void): boolean {
+    if (e.generation !== undefined) this.noteGeneration(e.sessionId, e.generation);
+    if (e.type === 'approval.settled' || e.type === 'clarify.settled') {
+      // A gateway session settled the prompt (answered elsewhere, timed out, or the run moved on).
+      const id = str(e.payload.prompt_id);
+      if (id) {
+        this.gatewayPrompts.delete(id);
+        onEvent({ type: 'prompt.cancelled', requestIds: [id] });
+      }
+      return false;
+    }
+    if ((e.type === 'approval.request' || e.type === 'clarify.request') && !str(e.payload.request_id) && str(e.payload.prompt_id)) {
+      this.surfaceGatewayPrompt(e.type === 'approval.request' ? 'approval' : 'clarify', e.payload, e.sessionId, e.generation, onEvent);
+      return false;
+    }
     if (e.type === 'message.complete') {
       const p = e.payload;
       const content = typeof p.text === 'string' ? p.text : '';
@@ -933,13 +1111,15 @@ export class DashboardClient implements Gateway {
     };
     try {
       const since = obj(await socket.call('session.events.since', { session_id: runtimeId, last_seen: lastSeq }));
-      if (since.truncated !== true) {
+      // Hermes 1.0 gateway sessions say `snapshot_required` when the replay cannot be trusted.
+      if (since.truncated !== true && since.snapshot_required !== true) {
         for (const raw of Array.isArray(since.events) ? since.events : []) {
           const p = obj(raw);
           const s = typeof p.seq === 'number' ? p.seq : null;
           if (s !== null && s <= seq) continue;
           if (s !== null) seq = s;
           const event: RpcEvent = { type: str(p.type) ?? '', sessionId: runtimeId, seq: s, payload: obj(p.payload) };
+          if (typeof p.execution_generation === 'number') event.generation = p.execution_generation;
           if (this.applyEvent(event, onEvent)) return { runtimeId, lastSeq: seq, stale: false, finished: true };
         }
         reopen(since.open_requests, runtimeId);
@@ -950,8 +1130,11 @@ export class DashboardClient implements Gateway {
     }
     const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true, inline_images: false }));
     const nextId = str(resumed.session_id) ?? storedId;
+    this.noteGeneration(nextId, resumed.execution_generation);
     reopen(resumed.open_requests, nextId);
-    const running = resumed.running === true || obj(resumed.inflight).streaming === true;
+    this.reopenGatewayPrompts(resumed.prompts, nextId, onEvent, surfaced);
+    const running =
+      resumed.running === true || obj(resumed.inflight).streaming === true || (Array.isArray(resumed.prompts) && resumed.prompts.length > 0);
     if (!running) {
       onEvent({ type: 'run.terminal', runId: nextId, status: 'completed' });
       return { runtimeId: nextId, lastSeq: 0, stale: true, finished: true };

@@ -11,6 +11,7 @@ import { haptic } from './haptics';
 import { ClipIcon } from './Icons';
 import { speakReply, stopSpeaking, useSpeaking } from '../platform/speech';
 import { Markdown } from './Markdown';
+import { usePacedText } from './usePacedText';
 import { useReduceMotion } from './motion';
 import { PromptCard } from './PromptCard';
 import { StepsChip } from './StepsChip';
@@ -35,6 +36,7 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer 
     case 'user':
       return (
         <View style={[styles.bubble, styles.user]}>
+          {row.steer ? <Text style={styles.steerLabel}>Note during the turn</Text> : null}
           {row.text ? (
             <Text selectable style={[styles.text, { color: t.userText, fontSize: reading.body, lineHeight: reading.lineHeight }]}>
               {row.text}
@@ -54,7 +56,7 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer 
       return (
         <View style={styles.agentWrap}>
           <View style={[styles.bubble, styles.agent]}>
-            <Markdown text={row.text} trailing={row.streaming ? <Text style={{ color: t.accent }}> ▍</Text> : null} />
+            <PacedMarkdown text={row.text} streaming={row.streaming} />
           </View>
           {actions && !row.streaming ? <ReplyActions text={row.text} speakKey={`${chatId ?? ''}:${row.id}`} /> : null}
         </View>
@@ -106,6 +108,14 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer 
 }
 
 /** The model's own notes on a turn: one quiet line, open on request. Never mixed into the reply. */
+/** A reply drawn at an even pace while it streams, with the caret until the reveal catches up. */
+function PacedMarkdown({ text, streaming }: { text: string; streaming: boolean }) {
+  const t = useTheme();
+  const shown = usePacedText(text, streaming);
+  const typing = streaming || shown.length < text.length;
+  return <Markdown text={shown} trailing={typing ? <Text style={{ color: t.accent }}> ▍</Text> : null} />;
+}
+
 function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
   const styles = useStyles();
   const reduceMotion = useReduceMotion();
@@ -243,6 +253,7 @@ const useStyles = themed((t) =>
   text: { fontSize: 16, lineHeight: 24, color: t.text },
   attachedRow: { flexDirection: 'row', alignItems: 'center', gap: 6, opacity: 0.9 },
   attached: { flexShrink: 1, fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: t.userText },
+  steerLabel: { fontFamily: font.semibold, fontSize: 12, color: t.userText, opacity: 0.75, marginBottom: 2 },
   reasoning: { alignSelf: 'flex-start', maxWidth: '100%', marginVertical: 2 },
   reasoningHead: { minHeight: 32, justifyContent: 'center' },
   reasoningLabel: { fontFamily: font.semibold, fontSize: 13, color: t.muted },

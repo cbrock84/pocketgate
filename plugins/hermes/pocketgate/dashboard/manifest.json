@@ -3,7 +3,7 @@
   "label": "Pocketgate",
   "description": "Routes the Pocketgate app uses to set up alerts on this host (ntfy or Pushover). Unofficial Hermes Agent client.",
   "icon": "Shield",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "tab": { "path": "/pocketgate", "hidden": true },
   "entry": "dist/index.js",
   "api": "plugin_api.py"

@@ -9,6 +9,7 @@
 import type { Effort, EffortReading } from './modelPicker';
 import type { ContextUsage } from './contextUsage';
 import type { HostAlertsSource } from './hostAlerts';
+import type { GatewayVersions } from './updates';
 
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import type { ServerSource } from './serverStats';
@@ -17,6 +18,8 @@ export interface SessionSummary {
   id: string;
   title: string | null;
   preview: string | null;
+  /** The newest reply, shortened, when the gateway reports it (Hermes 1.0 gateway sessions). */
+  lastReply?: string;
   /** Unix seconds. */
   lastActive: number | null;
   messageCount: number | null;
@@ -95,6 +98,8 @@ export interface CheckStep {
 
 export type CompressResult = { ok: true; usage?: ContextUsage } | { ok: false; message: string };
 
+export type SteerResult = 'accepted' | 'ended' | 'unknown';
+
 export interface Gateway {
   readonly kind: 'hermes' | 'demo';
   testConnection(): Promise<ConnectionReport>;
@@ -105,6 +110,13 @@ export interface Gateway {
   getMessages(sessionId: string): Promise<HistoryMessage[]>;
   sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void, attachments?: readonly Attachment[]): StreamHandle;
   stopRun(runId: string): Promise<void>;
+  /**
+   * Add a note to the running turn without stopping it (Hermes `session.steer`): the agent
+   * reads it with its next tool result. 'accepted' reached the turn; 'ended' means the turn
+   * finished first and the text should go as the next message; 'unknown' means it may have
+   * reached the agent and must not be sent again.
+   */
+  steer?(runId: string, text: string): Promise<SteerResult>;
   resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void>;
   /** Close any open connection. Called when the person switches gateways or signs out. */
   dispose?(): void;
@@ -140,6 +152,8 @@ export interface Gateway {
   readonly attachments?: boolean;
   /** Step-by-step connection check, each failure with its cause. */
   diagnose?(): Promise<CheckStep[]>;
+  /** The Hermes and Pocketgate plugin versions the gateway reports, for the out-of-date notice. */
+  versions?(): Promise<GatewayVersions>;
   /** The Pocketgate plugin's alert settings on the host (D59). Dashboard and demo only. */
   readonly hostAlerts?: HostAlertsSource;
 }

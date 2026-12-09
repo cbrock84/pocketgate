@@ -32,6 +32,7 @@ import { loadAllowLock } from './allowLock';
 import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
 import { clearCookies } from './cookies';
 import { clearDrafts, draftStoreFor } from './draftStore';
+import { clearMarks, marksStoreFor } from './marksStore';
 import { loadBook, saveBook } from './profileStore';
 
 // expo/fetch streams response bodies on iOS and Android; the global fetch does not.
@@ -90,12 +91,12 @@ type OnRenew = (id: string, tokens: DashboardTokens) => void;
 function stateFor(book: GatewayBook, onRenew: OnRenew): GatewayState {
   if (book.demo) {
     const gateway = new DemoGateway();
-    return { status: 'ready', profile: { mode: 'demo' }, gateway, chats: new ChatStore(gateway, draftStoreFor('demo')) };
+    return { status: 'ready', profile: { mode: 'demo' }, gateway, chats: new ChatStore(gateway, draftStoreFor('demo'), marksStoreFor('demo')) };
   }
   const saved = activeGateway(book);
   if (!saved) return { status: 'signedOut' };
   const gateway = gatewayFor(saved, (tokens) => onRenew(saved.id, tokens));
-  return { status: 'ready', profile: { mode: 'hermes', gateway: saved }, gateway, chats: new ChatStore(gateway, draftStoreFor(saved.id)) };
+  return { status: 'ready', profile: { mode: 'hermes', gateway: saved }, gateway, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id)) };
 }
 
 /** Same gateway in use: keep its open streams. */
@@ -222,6 +223,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
           void revokeSession({ baseUrl: g.baseUrl, fetch: streamingFetch, tokens });
         }
         clearDrafts(id);
+        clearMarks(id);
         return commit(forgetGateway(bookRef.current, id));
       },
       enterDemo: () => commit(enterDemo(bookRef.current)),

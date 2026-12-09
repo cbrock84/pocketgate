@@ -37,7 +37,7 @@ export class FakeSocket implements SocketLike {
           const result = handler((frame.params ?? {}) as Record<string, unknown>, this);
           this.push({ jsonrpc: '2.0', id, result });
         } catch (e) {
-          this.push({ jsonrpc: '2.0', id, error: { code: -32000, message: (e as Error).message } });
+          this.push({ jsonrpc: '2.0', id, error: { code: (e as { code?: number }).code ?? -32000, message: (e as Error).message } });
         }
       });
     }

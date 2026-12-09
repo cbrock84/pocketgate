@@ -15,6 +15,7 @@
  */
 
 import { toChatEvent, type ApprovalChoice, type ApprovalRequest, type ChatEvent, type TerminalStatus } from './events';
+import { tailnetUnreachable } from './tailnet';
 import {
   REQUIRED_FEATURES,
   type ConnectionReport,
@@ -229,7 +230,8 @@ export class HermesClient implements Gateway {
       });
     } catch (cause) {
       throw new HermesError(
-        `Could not reach ${this.baseUrl}. Check that the gateway is running and that this device can reach it (for example, over Tailscale).`,
+        tailnetUnreachable(this.baseUrl, false) ??
+          `Could not reach ${this.baseUrl}. Check that the gateway is running and that this device can reach it (for example, over Tailscale).`,
       );
     }
     if (!res.ok) throw await errorFrom(res, `${method} ${path} failed with HTTP ${res.status}.`);

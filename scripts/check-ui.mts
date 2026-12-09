@@ -6,6 +6,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import { findBannedWords, findSmallTargets } from '../src/core/sourceRules.ts';
+import { PLUGIN_VERSION } from '../src/core/updates.ts';
 
 const ROOT = process.cwd();
 
@@ -30,6 +31,17 @@ for (const dir of ['src/app', 'src/ui', 'src/core', 'src/platform']) {
     if (file.endsWith('sourceRules.ts')) continue;
     for (const f of findBannedWords(readFileSync(file, 'utf8'), file.endsWith('.tsx'))) problems.push(`${relative(ROOT, file)}:${f.line} ${f.message}`);
   }
+}
+
+// The out-of-date notice compares against the plugin version this app ships with.
+const pluginVersions = {
+  'plugins/hermes/pocketgate/plugin.yaml': /^version:\s*(\S+)/m,
+  'plugins/hermes/pocketgate/pocketgate_alerts.py': /^PLUGIN_VERSION = "([^"]+)"/m,
+  'plugins/hermes/pocketgate/dashboard/manifest.json': /"version":\s*"([^"]+)"/,
+};
+for (const [file, re] of Object.entries(pluginVersions)) {
+  const found = re.exec(readFileSync(join(ROOT, file), 'utf8'))?.[1];
+  if (found !== PLUGIN_VERSION) problems.push(`${file}: plugin version ${found ?? 'missing'} differs from PLUGIN_VERSION ${PLUGIN_VERSION} in src/core/updates.ts`);
 }
 
 if (problems.length > 0) {

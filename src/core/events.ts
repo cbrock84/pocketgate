@@ -79,6 +79,8 @@ export type ChatEvent =
   /** The server withdrew open prompts or approvals (timeout, interrupt, answered elsewhere). */
   | { type: 'prompt.cancelled'; requestIds: string[] }
   | { type: 'session.title'; title: string }
+  /** Why the agent is quiet (rate limited, retrying, compacting, thinking). '' clears the line. */
+  | { type: 'status'; runId?: string; line: string }
   /** How full the model's context is after the turn (D81). Only newer gateways send it. */
   | { type: 'session.usage'; runId?: string; usage: ContextUsage }
   /** The agent's whole task list, newest revision wins (1.2). */

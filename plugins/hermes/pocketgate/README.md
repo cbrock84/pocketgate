@@ -11,7 +11,7 @@ When your agent waits for you (an approval, a question, a sudo password) and nob
 ## Install
 
 ```sh
-hermes plugins install cbrock84/pocketgate/plugins/hermes/pocketgate --ref e54ae536f57329c845156aa8f20b11a09664bed5 --enable
+hermes plugins install cbrock84/pocketgate/plugins/hermes/pocketgate --ref 39e8da86dbe1e1ec38009c4743aad7735fc2b544 --enable
 ```
 
 Restart the Hermes gateway and the dashboard. Then in Pocketgate open **Settings → Alerts → When Pocketgate is closed**.
@@ -25,6 +25,8 @@ Restart the Hermes gateway and the dashboard. Then in Pocketgate open **Settings
 - `ntfy.topic`: the plugin makes a random one; you may set your own, at your own risk on ntfy.sh.
 
 The result of the last send is in `status.json` next to it.
+
+Muted chats are in `mutes.json` (plugin 1.1.1 and later): chat ids with the time their mute ends, never more than 24 hours ahead. A muted chat's alert is held, not dropped: if the agent is still waiting when the mute ends, the alert goes out then.
 
 ## Remove
 

@@ -115,3 +115,29 @@ describe('alerts for questions', () => {
     expect(JSON.stringify(shown)).not.toContain('production');
   });
 });
+
+describe('alert badge and grouping', () => {
+  it('stacks each chat’s alerts together', () => {
+    const source = fakeSource();
+    const sink = fakeSink();
+    const alerts = new ApprovalAlerts(source, sink);
+    alerts.start();
+    alerts.setForeground(false);
+    source.set([approval('s1', 'a1'), approval('s1', 'a2'), approval('s2', 'a3')]);
+    expect(sink.shown.map((a) => a.thread)).toEqual(['chat:s1', 'chat:s1', 'chat:s2']);
+  });
+
+  it('badges what waits, in front or not, and clears it when answered', () => {
+    const source = fakeSource();
+    const badges: number[] = [];
+    const sink = { ...fakeSink(), badge: (n: number) => badges.push(n) };
+    const alerts = new ApprovalAlerts(source, sink);
+    alerts.start();
+    alerts.setForeground(true);
+    source.set([approval('s1', 'a1'), approval('s2', 'a2')]);
+    source.set([approval('s1', 'a1'), approval('s2', 'a2')]);
+    source.set([approval('s2', 'a2')]);
+    source.set([]);
+    expect(badges).toEqual([0, 2, 1, 0]);
+  });
+});

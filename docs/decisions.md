@@ -423,3 +423,39 @@ Rejected: B, polish items 1 to 5 only (leaves the gaps in 6 to 10 unplanned); C,
 ## D82. Trim 1.4: group chats and workstreams move to Later; gateway settings go inside Settings
 
 2026-12-09. Chris chose "Trim + Server in Settings" on the decision card, from the same review. Group chats with your own bots and Workstreams move from 1.4 to Later. The 1.4 Server tab becomes a Gateway section inside Settings, so the app keeps its current tabs. 1.4 is renamed "Bots, tasks and gateway settings". Rejected: B, move the two items but keep a new Server tab (a new top-level tab is the clutter the critique named); C, keep 1.4 as D78 left it.
+
+## D85. The Pocketgate plugin stays alerts-only; named pages are read-only
+
+2026-12-09, from the second Hermes Conduit teardown (https://github.com/kaishi00/hermes-conduit, 388 app commits since the 2026-12-01 teardown that produced D34-D37). Conduit added Live Pages: the agent publishes named, versioned HTML pages through a host plugin tool (`conduit_page_publish`), a reply shows one with `::page{id}`, and a page can write its own data to the host (`window.hermes.storage`). A Fable council (product, engineering, safety, arbiter) agreed that Pocketgate shows named pages read-only in the sealed, no-network view already planned for 1.2. Publishing and saved page data would need agent-facing tools and host writes in the Pocketgate plugin, which widens D59 (a plugin for alerts) and adds a write bridge from agent-written HTML. Conduit's own storage had a path-traversal delete through page keys.
+
+Options put to Chris: A, keep the plugin alerts-only, pages read-only (recommended); B, add page publishing and saved page data in a later release with per-page scope, size caps, strict key checks, no prompt-sending from a page and no approvals drawn in a page; C, drop named pages entirely. Chris chose A on 2026-12-09 (decision card; he wrote "log D85 and D86, merge 25" in the teardown thread): the plugin stays alerts-only, and named pages show read-only in the 1.2 sealed view. Rejected: B, which widens D59 and adds a write path from agent-written HTML; C, which loses reopening a page the agent named.
+
+## D86. Every consensus roadmap change from the second Conduit teardown is approved
+
+2026-12-09, same teardown and council. Additions: in 1.1, working with Hermes 1.0's default setup (`dashboard.sessions: gateway`), a wait line for rate limits, retries and compaction, and the newest message on chat rows; in 1.2, export a chat (Hermes' own `GET /api/sessions/{id}/export`) with a secrets warning; in 1.3, change a chat's working folder after a confirm, with the folder on every approval; in 1.4, the scheduled-job Inbox as a Chats filter (Hermes 1.0 `inbox.list`/`inbox.read`, gateway only); in 1.5, voice messages; in 2.0, a browser demo with sample data; Later, a bot directory. Amended: slash commands (host-accepted only, never one that approves), the finished-reply alert (none for a progress-only update), pages, artifacts, scheduled jobs (advanced settings kept on a prompt edit; script edits take D35's guards), plugin updates (pinned release, never automatic), a plan-limit dot on the context meter, a profile's default folder, call reconnect, and Up-arrow recall.
+
+Rejected by the council: user-made chat categories (a third grouping beside Pinned and Projects, against D82's cut); a custom accent color (Chris locked the palette, and amber means "needs you"); calls placed by the agent, Pulse, phone-data writes and Conduit's desktop-plugin runtime (earlier refusals, D34, D59).
+
+Engineering finding behind the first 1.1 line, read from Hermes source and not run against a live host: with `dashboard.sessions: gateway`, the REST routes and sending still work, but opening a waiting chat without sending first (the alert-to-approval path) misses the approval. The gateway's `approval.request` carries `prompt_id`, not `request_id`. Its resume returns `prompts`, not `pending_approval`/`inflight`. Replay reports `snapshot_required`, and close codes 4513/4514 go unhandled. The gateway refuses `session.branch` (-32601) but offers `session.mutate` with `operation: 'branch'`, so D75's fork can still be built there. Chris's server runs `legacy` (D68), so it is unaffected until it switches. Chris chose "Approve all" on 2026-12-09 (decision card, then the same written message as D85). Rejected: reviewing each line, since the council had already argued each one to consensus.
+
+## D79. A temporary SSH key on the VPS for the D68 upgrade, removed afterward
+
+2026-12-09, decision card, then Chris wrote "Add the key". The Hostinger API cannot run commands on the VPS, so the D68 upgrade needed a shell. A key was made on Chris's Mac, added through the Hostinger API for the upgrade, then removed from the VPS and deleted from the Mac. Rejected: the hPanel web console, which needs Chris at a signed-in browser. Recorded late (2026-12-09 audit); the card and his words were in project chat.
+
+## D80. Send Play 1.1.0 to production review
+
+2026-12-09 14:41 UTC, decision card, then Chris wrote "Send Pocketgate to Play review". Production release of versionCode 24 (1.1.0, from 9d3e6cc), 177 countries and regions (all but China, matching iOS), full rollout, managed publishing off, so it goes live on approval. Sent 15:22 UTC. Rejected: holding at internal testing first (nothing an internal track would test that the cloud emulator had not; D62). Recorded late (2026-12-09 audit).
+
+## D83. A temporary SSH key to make a new sign-in QR, removed afterward
+
+2026-12-09 18:37 UTC, decision card, then Chris wrote "add the key". Same route as D79: a key added for one session, `tools/pocketgate-pair.py --text` run on the VPS, then the key removed from the VPS and deleted from the Mac. Rejected: hPanel in a browser (neither browser on the Mac was signed in). Recorded late (2026-12-09 audit).
+
+## D84. Deliver the sign-in QR in the project thread
+
+2026-12-09 18:50 UTC, decision card. The QR carries a live sign-in, so it went into Chris's thread only and every copy was deleted once he had signed in (20:24 UTC). Rejected: a file in the Mac's Downloads folder (a live credential left on disk with nothing to remind anyone to delete it). Recorded late (2026-12-09 audit).
+
+## D87. Mute covers approvals, for at most a day; Done lives on the phone
+
+2026-12-09, Fable council consensus (product, safety, engineering), closing D59 point 5's open question. In 1.1 the only alerts are "needs you" alerts, so a mute that skipped them would be a switch that does nothing. A mute therefore holds a chat's alerts, approvals and questions included, but never longer than 24 hours (1 hour, 8 hours, or until the next 8 AM at least an hour away). The chat stays under Needs you and in the badge, and when the mute ends the host sends the alert if the chat is still waiting. Mutes live on the host (session ids with an end time, in `mutes.json` beside `alerts.json`); the app sends a length, the host computes the end on its own clock, and there is no phone-only mute: if the host cannot be reached the app says "Not muted". They travel on the existing `PUT /alerts` route (`mute`, `unmute`), so the VPS allowlist needs no new path. Plugin 1.1.1 adds this; older plugins have no mute. Done is a phone-only list filter: a chat stays Done until its activity marker (last active, message count) changes, and a chat waiting on the person is never hidden. Done and mute are independent.
+
+Rejected: B, mute never covers approvals (Conduit's rule), which ships an empty switch in 1.1 and can be revisited when finished-reply alerts (1.2) and job alerts (1.4) arrive; A, the same with a "forever" option, which lets a blocked agent stall unseen; D, Done only, which drops half of an approved roadmap item. Also rejected: Done on the host (it only filters a list; syncing across devices is not worth a plugin write path).

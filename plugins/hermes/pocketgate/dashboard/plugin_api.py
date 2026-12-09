@@ -68,13 +68,14 @@ def capabilities():
         "version": alerts.PLUGIN_VERSION,
         "hermes_version": _hermes_version(),
         "input_hooks": _has_input_hooks(),
-        "features": ["alerts"],
+        "features": ["alerts", "mute"],
     }
 
 
 def _view(store) -> dict:
     view = alerts.public_settings(store.load())
     view["last"] = store.load_status() or None
+    view["mutes"] = alerts.public_mutes(store.load_mutes(alerts.time.time()))
     return view
 
 
@@ -86,11 +87,17 @@ def get_alerts():
 @router.put("/alerts")
 def put_alerts(change: dict = Body(...)):
     store = _store()
+    now = alerts.time.time()
     try:
-        updated = alerts.apply_change(store.load(), change)
+        mutes = alerts.apply_mute_change(store.load_mutes(now), change, now)
+        rest = {k: v for k, v in change.items() if k not in ("mute", "unmute")}
+        updated = alerts.apply_change(store.load(), rest) if rest or mutes is None else None
     except alerts.SettingsError as e:
         raise HTTPException(status_code=422, detail=str(e)) from None
-    store.save(updated)
+    if mutes is not None:
+        store.save_mutes(mutes)
+    if updated is not None:
+        store.save(updated)
     return _view(store)
 
 

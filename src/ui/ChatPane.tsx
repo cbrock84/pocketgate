@@ -22,6 +22,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { MAX_QUEUED } from '../core/chatStore';
 import { statusSlot } from '../core/contextUsage';
 import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
 import { sizeLabel } from '../core/attachmentRules';
@@ -235,7 +236,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   };
 
   useKeyCommands([
-    { input: 'enter', modifiers: ['cmd'], title: 'Send', run: () => send() },
+    { input: 'enter', modifiers: ['cmd'], title: 'Send', run: () => (chats.get(id).busy ? queueDraft() : send()) },
     { input: '.', modifiers: ['cmd'], title: 'Stop the run', run: () => void chats.stop(id) },
     { input: 'l', modifiers: ['cmd'], title: 'Focus message', run: () => input.current?.focus() },
   ]);
@@ -250,7 +251,40 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
 
   const stop = () => {
     haptic.light();
-    void chats.stop(id);
+    // Stop hands queued messages back to the message box.
+    void chats.stop(id).then(() => setDraftState(chats.draft(id)));
+    setDraftState(chats.draft(id));
+  };
+
+  const queued = chats.queued(id);
+  const [steerError, setSteerError] = useState<string | null>(null);
+  const queueDraft = () => {
+    if (!chats.queue(id, draft)) {
+      haptic.error();
+      setSteerError(`Up to ${MAX_QUEUED} messages can wait. Send one or take one back first.`);
+      return;
+    }
+    haptic.light();
+    setSteerError(null);
+    setDraftState('');
+  };
+  const steerDraft = () => {
+    const text = draft;
+    haptic.light();
+    setDraftState('');
+    chats.steer(id, text).then(
+      () => setSteerError(null),
+      (e: Error) => {
+        haptic.error();
+        setSteerError(e.message);
+        setDraftState(text);
+      },
+    );
+  };
+  const takeBack = (index: number) => {
+    haptic.tap();
+    const text = chats.unqueue(id, index);
+    if (text !== undefined && draft.trim() === '') setDraft(text);
   };
 
   const jumpToLatest = () => {
@@ -372,6 +406,17 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           onLayout={() => {
             if (followingRef.current) list.current?.scrollToEnd({ animated: false });
           }}
+          // Why a running turn is quiet: rate limited, retrying, compacting, thinking.
+          ListFooterComponent={
+            state.busy && state.waitLine ? (
+              <View accessibilityLiveRegion="polite" style={styles.waitLine}>
+                <ActivityIndicator size="small" color={t.muted} />
+                <Text numberOfLines={2} style={styles.waitLineText}>
+                  {state.waitLine}
+                </Text>
+              </View>
+            ) : undefined
+          }
           ListHeaderComponent={loadError ? <Text style={[styles.banner, { color: t.error }]}>{loadError}</Text> : undefined}
           // A chat that is still being read from the server says so instead of showing a blank screen.
           ListEmptyComponent={
@@ -430,6 +475,32 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
             ))}
           </View>
         ) : null}
+        {queued.length > 0 ? (
+          <View style={styles.queued} accessibilityLabel={`${queued.length} queued`}>
+            {queued.map((q, i) => (
+              <View key={`${i}-${q}`} style={styles.queuedRow}>
+                <Text style={styles.queuedLabel}>Queued</Text>
+                <Text numberOfLines={1} style={styles.queuedText}>
+                  {q}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Take back queued message: ${q}`}
+                  hitSlop={12}
+                  onPress={() => takeBack(i)}
+                  style={styles.queuedRemove}
+                >
+                  <Text style={styles.fileRemove}>✕</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {steerError ? (
+          <Text accessibilityRole="alert" style={styles.composerError}>
+            {steerError}
+          </Text>
+        ) : null}
         <View style={styles.composer}>
           <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
             <View accessible accessibilityRole="button" accessibilityLabel="Attach, model, context and share" style={styles.more}>
@@ -446,7 +517,20 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
             multiline
             style={styles.input}
           />
-          {state.busy ? (
+          {state.busy && canSend ? (
+            <View style={styles.busyActions}>
+              {chats.canSteer ? (
+                <Button
+                  label="Steer"
+                  variant="secondary"
+                  compact
+                  onPress={steerDraft}
+                  accessibilityLabel="Steer: add this to the running turn without stopping it"
+                />
+              ) : null}
+              <Button label="Queue" compact onPress={queueDraft} accessibilityLabel="Queue: send after this turn" />
+            </View>
+          ) : state.busy ? (
             <Button label="Stop" compact onPress={stop} accessibilityLabel="Stop the run" />
           ) : dictation.listening || (canDictate && !canSend) ? (
             <Pressable
@@ -529,6 +613,8 @@ const useStyles = themed((t) =>
       borderRadius: 12,
       backgroundColor: t.raised,
     },
+    waitLine: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 4 },
+    waitLineText: { flex: 1, fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: t.muted },
     reconnectingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.amberOutline },
     reconnectingText: { flex: 1, fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: t.text },
     body: { flex: 1 },
@@ -568,6 +654,12 @@ const useStyles = themed((t) =>
       borderTopColor: t.divider,
     },
     composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+    busyActions: { flexDirection: 'row', gap: 6 },
+    queued: { gap: 6 },
+    queuedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingLeft: 12, paddingRight: 4, borderRadius: 18, backgroundColor: t.chipBg },
+    queuedLabel: { fontFamily: font.bold, fontSize: 12, color: t.muted },
+    queuedText: { flex: 1, fontSize: 13, color: t.text },
+    queuedRemove: { minWidth: 44, minHeight: 36, alignItems: 'center', justifyContent: 'center' },
     composerError: { fontSize: 13, lineHeight: 18, color: t.error, paddingHorizontal: 4 },
     files: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     file: {

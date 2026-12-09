@@ -1,6 +1,6 @@
 name: pocketgate
 manifest_version: 1
-version: 1.1.0
+version: 1.1.1
 description: "Alerts the Pocketgate app's owner through their own ntfy topic or Pushover account when the agent waits for them. Unofficial; not made by Nous Research."
 author: Chris Brock LLC
 kind: standalone

@@ -14,6 +14,14 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Rate Pocketgate from Settings on iPhone and iPad. After a few good days of use, Pocketgate may ask once for a store rating, never during a run or while something waits on you.
 - See when another chat needs you from inside any chat, and open it with one tap from a sheet of active chats. Pocketgate checks what is running every 25 seconds while it is open.
 - See how full a chat's context is and the gateway's cache hit rate, from Context in the + menu. A line appears under the chat's header when context runs low. Needs a gateway that reports these figures.
+- See why your agent is quiet during a run: rate limited, retrying, compacting or thinking, in a line under the reply. Needs a dashboard gateway.
+- Chat rows show the newest message instead of the first one you sent.
+- The app icon shows a badge with how many approvals and questions wait on you, and each chat's alerts stack together in Notification Center. If you allowed alerts before this version, turn on Badges for Pocketgate in iOS Settings.
+- A notice on the Chats list and in Settings when Hermes or the Pocketgate plugin on your gateway is out of date, with the command that updates the plugin.
+- Works with Hermes 1.0's default dashboard setup (gateway sessions): approvals and questions show and can be answered, including when you open a waiting chat from an alert, and the connection check says when the dashboard cannot reach its Hermes gateway.
+- Mark a chat Done to move it out of the way until something new happens in it, or mute its alerts for 1 hour, 8 hours or until morning. A muted chat still shows under Needs you, and its alert arrives when the mute ends if it is still waiting. Mute needs Pocketgate plugin 1.1.1 on your gateway.
+- Type while your agent works: Queue sends your message when the turn ends, and Steer adds it to the running turn without stopping it (dashboard gateways). Take back a queued message with its ✕. Stop puts queued messages back in the message box.
+- Report a reply that offends you: Pocketgate opens an email with the reply quoted, and nothing is sent until you press Send.
 - See tables in replies as grids that scroll sideways, and copy a table into a spreadsheet with Copy table.
 - See checklists in replies as checkboxes.
 - Choose reply text size, line spacing and a true-black dark mode under Settings > Reading.
@@ -30,6 +38,13 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Paste a code is a full button under Scan QR code on the Add gateway screen. A code that fails to scan now says what was read and suggests pasting it instead.
 - The app calls the computer your agent runs on "gateway" everywhere, including the Gateway screen (was Server).
 - Drag the model sheet on Android by its handle, and scroll the list inside it.
+- Replies stream in at an even pace instead of in bursts. Reduce Motion shows each piece as it arrives.
+- The connection check recognizes Tailscale addresses and says what to check: Tailscale switched on, the same tailnet, or the gateway's .ts.net name instead of its 100.x address.
+- Sign in on Android by pasting the pairing code from your server; scanning stays on iPhone and iPad, so the Android app carries no Google scanner library.
+- Dictate on Android 13 or later only, where speech recognition runs on the device.
+
+### Fixed
+- Replies with a code block no longer grow to fill the screen and freeze the chat on Android.
 
 ## [1.0.0] - 2026-12-08
 
@@ -40,6 +55,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Find chats waiting on you under "Needs you", with a local alert that never shows the command on the lock screen.
 - Sign in by scanning a QR code from your server, so your password never reaches the phone.
 - Save several gateways and switch between them.
+- Rename a saved gateway, or change its address or key, from its menu.
 - Connect through the Hermes dashboard when your server runs one, or the API server otherwise.
 - Read agent replies with Markdown formatting.
 - Stop a run that is in progress.
@@ -54,6 +70,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Keep an unsent draft in each chat.
 - Answer the agent's questions, and its requests for a secret or the sudo password, inside the chat when you connect through the Hermes dashboard.
 - Rename a chat on iPhone and iPad.
+- Swipe a chat to rename or delete it.
 - Browse chats by day.
 - Open a tool call's full output.
 - Copy or share a reply.
@@ -61,6 +78,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Watch your server's load and token usage on the Server tab when you connect through the Hermes dashboard, with a notice when figures are stale or could not be read.
 - Choose light, dark or system appearance.
 - Use two-pane layouts on iPad.
+- Use keyboard shortcuts with a hardware keyboard on iPad: new chat, search, settings, refresh, send, stop and focus the message box.
 - Approve with Full Keyboard Access or Switch Control by activating Allow twice.
 
 ### Security

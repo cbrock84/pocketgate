@@ -219,7 +219,11 @@ export class DemoGateway implements Gateway {
     const run = async () => {
       let answer: string;
       onEvent({ type: 'run.started', runId, sessionId });
+      // The wait line a real gateway sends while the model thinks.
+      onEvent({ type: 'status', runId, line: 'Thinking' });
       try {
+        // Inside the try: a Stop during this first pause must still end the run.
+        await sleep();
         if (files.length > 0) {
           const names = files.map((f) => `**${f.name}**`).join(', ');
           answer = `I received ${names}. This is demo mode, so ${files.length === 1 ? 'the file' : 'the files'} stayed on this device. On your own gateway the agent reads what you attach.`;
@@ -315,6 +319,11 @@ export class DemoGateway implements Gateway {
 
   async stopRun(runId: string): Promise<void> {
     this.cancels.get(runId)?.();
+  }
+
+  /** The demo agent takes every note while a reply runs. */
+  async steer(runId: string): Promise<'accepted' | 'ended'> {
+    return this.cancels.has(runId) ? 'accepted' : 'ended';
   }
 
   async resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void> {
