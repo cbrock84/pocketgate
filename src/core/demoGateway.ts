@@ -7,6 +7,8 @@
  * here touches the network. Every reply is labeled as a demo in the UI.
  */
 
+import type { ApprovalPolicy } from './approvalPolicy';
+import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import type { Effort, EffortReading } from './modelPicker';
 import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
@@ -16,6 +18,9 @@ import type { Attachment, CheckStep, CompressResult, ConnectionReport, Gateway, 
 import type { ServerSource } from './serverStats';
 import { demoHostAlerts } from './demoHostAlerts';
 import type { HostAlertsSource } from './hostAlerts';
+
+/** A small project folder for "@" lookups in the demo. */
+const DEMO_TREE = ['README.md', 'package.json', 'src/', 'src/app.ts', 'src/routes/', 'src/routes/home.ts', 'src/routes/settings.ts', 'docs/', 'docs/setup.md'];
 
 export interface DemoOptions {
   /** Milliseconds between scripted steps. Tests pass 0. */
@@ -153,6 +158,24 @@ export class DemoGateway implements Gateway {
     this.sessions = this.sessions.filter((s) => s.summary.id !== id);
   }
 
+  async completePath(sessionId: string, query: string): Promise<PathItem[] | null> {
+    this.find(sessionId);
+    const word = completionWord(query);
+    if (word === null) return [];
+    const q = word === '@./' ? '' : word.slice(1).replace(/^(file|folder):/, '');
+    const dir = q.includes('/') ? q.slice(0, q.lastIndexOf('/') + 1) : '';
+    const rest = q.slice(dir.length).toLowerCase();
+    const items = DEMO_TREE.filter((p) => p.startsWith(dir) && p !== dir)
+      .filter((p) => !p.slice(dir.length).replace(/\/$/, '').includes('/'))
+      .filter((p) => p.slice(dir.length).toLowerCase().startsWith(rest))
+      .map((p) => ({ text: `@${p.endsWith('/') ? 'folder' : 'file'}:${p}` }));
+    return parsePathItems({ items });
+  }
+
+  async getApprovalPolicy(): Promise<ApprovalPolicy> {
+    return 'manual';
+  }
+
   async exportSession(sessionId: string): Promise<string> {
     const s = this.find(sessionId);
     return JSON.stringify({ id: s.summary.id, title: s.summary.title, source: 'demo', messages: s.messages }, null, 2);
@@ -288,10 +311,23 @@ export class DemoGateway implements Gateway {
             await sleep();
             onEvent({ type: 'tool.completed', runId, tool, toolId, preview: output.split('\n')[0] ?? '', output, seconds, failed: false });
           };
+          // The task list a real agent keeps with its todo tool (1.2 pinned list).
+          const plan = ['Read the schedule', 'Write the cleanup script', 'Check the script'];
+          const todos = (done: number) => {
+            onEvent({
+              type: 'todo.updated',
+              revision: done + 1,
+              todos: plan.map((content, i) => ({ id: `t${i}`, content, status: i < done ? 'completed' : i === done ? 'in_progress' : 'pending' })),
+            });
+          };
+          todos(0);
           await step('terminal', 1, 'crontab -l', '0 3 * * * restic backup /srv', 0.1);
+          todos(1);
           await step('read_file', 2, '~/bin/cleanup.sh', 'No such file', 0.1);
           await step('write_file', 3, '~/bin/cleanup.sh', 'Wrote 4 lines', 0.2);
+          todos(2);
           await step('terminal', 4, 'sh -n ~/bin/cleanup.sh', 'Syntax OK', 0.1);
+          todos(3);
           answer =
             'Here is the cleanup script. It checks out clean and sits next to your nightly backup:\n\n```sh\n#!/bin/sh\n# Weekly cleanup: caches and logs older than 14 days\nrm -rf ~/.cache/pip\nfind /var/log -name "*.gz" -mtime +14 -delete\n```\n\nThis is demo mode, so no file was written.';
         } else {

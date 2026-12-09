@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { POLICY_COPY, POLICY_NOTE, type ApprovalPolicy } from '../core/approvalPolicy';
 import type { ModelList } from '../core/gateway';
 import { modelNotice } from '../core/modelPicker';
 import { useChats, useGateway } from '../platform/GatewayProvider';
@@ -39,6 +40,21 @@ export default function ChatOptions() {
         live = false;
       };
     }, [gateway, id, canPickModel]),
+  );
+
+  const [policy, setPolicy] = useState<ApprovalPolicy | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      if (!gateway.getApprovalPolicy) return;
+      let live = true;
+      gateway.getApprovalPolicy().then(
+        (got) => live && setPolicy(got),
+        () => live && setPolicy('unknown'),
+      );
+      return () => {
+        live = false;
+      };
+    }, [gateway]),
   );
 
   const notice = models ? modelNotice(models) : null;
@@ -78,6 +94,8 @@ export default function ChatOptions() {
 
       <EffortDial gateway={gateway} sessionId={id} />
 
+      {policy ? <PolicyChip policy={policy} /> : null}
+
       <View style={styles.block}>
         <Text style={styles.label}>Take it elsewhere</Text>
         <View style={styles.card}>
@@ -89,6 +107,25 @@ export default function ChatOptions() {
         </View>
       </View>
     </ScrollView>
+  );
+}
+
+function PolicyChip({ policy }: { policy: ApprovalPolicy }) {
+  const styles = useStyles();
+  const copy = POLICY_COPY[policy];
+  const dot = copy.tone === 'warn' ? styles.dotWarn : copy.tone === 'muted' ? styles.dotMuted : styles.dotCalm;
+  return (
+    <View style={styles.block}>
+      <Text style={styles.label}>Risky commands</Text>
+      <View accessible accessibilityLabel={`Risky commands: ${copy.label}. ${copy.detail}`} style={[styles.card, styles.policy]}>
+        <View style={styles.chip}>
+          <View style={[styles.dot, dot]} />
+          <Text style={styles.chipText}>{copy.label}</Text>
+        </View>
+        <Text style={styles.small}>{copy.detail}</Text>
+        <Text style={styles.small}>{POLICY_NOTE}</Text>
+      </View>
+    </View>
   );
 }
 
@@ -125,5 +162,12 @@ const useStyles = themed((t) =>
     small: { fontSize: 13, lineHeight: 19, color: t.muted },
     notice: { fontSize: 13, lineHeight: 19, color: t.error },
     chevron: { fontSize: 20, color: t.muted },
+    policy: { paddingVertical: 14, gap: 8 },
+    chip: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: t.chipBg },
+    chipText: { fontFamily: font.semibold, fontSize: 14, color: t.text },
+    dot: { width: 8, height: 8, borderRadius: 4 },
+    dotCalm: { backgroundColor: t.accent },
+    dotWarn: { backgroundColor: t.error },
+    dotMuted: { backgroundColor: t.muted },
   }),
 );

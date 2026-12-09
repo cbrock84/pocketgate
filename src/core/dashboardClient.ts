@@ -20,6 +20,8 @@
  * Read from hermes-agent main c8187f24 (canonical_sessions.py), not run live.
  */
 
+import { parseApprovalPolicy, type ApprovalPolicy } from './approvalPolicy';
+import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import { parseTodos } from './todos';
 import { parseEffort, type Effort, type EffortReading } from './modelPicker';
 import { parseContextUsage, type ContextUsage } from './contextUsage';
@@ -84,6 +86,8 @@ const APPROVAL_CHOICES: readonly ApprovalChoice[] = ['once', 'session', 'always'
 const DETAIL_LIMIT = 20000;
 /** Uploads ride the socket as base64; a slow phone link needs longer than a normal call. */
 const UPLOAD_TIMEOUT_MS = 120000;
+/** A folder listing is advisory: give up quickly rather than hold the list open. */
+const PATH_TIMEOUT_MS = 4000;
 const PROMPT_KINDS: Readonly<Record<string, PromptKind>> = { clarify: 'clarify', secret: 'secret', sudo: 'sudo' };
 
 type Json = Record<string, unknown>;
@@ -499,6 +503,29 @@ export class DashboardClient implements Gateway {
     } catch (e) {
       if (!(e instanceof RpcError) || !this.runtimeIds.has(sessionId)) throw e;
       await set(true); // The server restarted and forgot the runtime id.
+    }
+  }
+
+  /**
+   * "@" lookups in the chat's own folder. Uses only a runtime id this app already
+   * holds: resuming just to list files could auto-continue an interrupted turn.
+   */
+  async completePath(sessionId: string, query: string): Promise<PathItem[] | null> {
+    const word = completionWord(query);
+    if (word === null) return [];
+    const known = this.runtimeIds.get(sessionId);
+    if (!known) return null;
+    const socket = await this.connection();
+    return parsePathItems(await socket.call('complete.path', { word, session_id: known }, PATH_TIMEOUT_MS));
+  }
+
+  async getApprovalPolicy(): Promise<ApprovalPolicy> {
+    const socket = await this.connection();
+    try {
+      return parseApprovalPolicy(obj(await socket.call('config.get', { key: 'approvals.mode' })).value);
+    } catch (e) {
+      if (e instanceof RpcError) return 'unknown'; // An older Hermes without this key.
+      throw e;
     }
   }
 

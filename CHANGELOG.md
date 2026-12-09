@@ -31,6 +31,9 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Open Chat options from the + menu: model, thinking, share and export in one sheet.
 - See a line under the chat header when your gateway no longer offers the chat's model, with a shortcut to pick another.
 - Export a chat as a Markdown file from Chat options. On a dashboard gateway, export the full record Hermes keeps as JSON, after a warning that it holds every command's output.
+- See the agent's task list pinned above the message box while it works, with how many steps are done.
+- Type @ to pick a file or folder from the chat's own folder. Pocketgate never lists anything outside it.
+- See how your gateway handles risky commands (asks first, smart checks, or never asks) in Chat options. Pocketgate shows the setting and never changes it.
 - See what changed after each update, once, and again any time from Settings > What's new.
 
 ### Changed

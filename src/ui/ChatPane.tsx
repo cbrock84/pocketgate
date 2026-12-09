@@ -45,6 +45,8 @@ import { ActiveChatsSheet, ContextSheet, StatusSlotBar } from './ChatStatus';
 import { haptic } from './haptics';
 import { MicIcon, PlusIcon, StopIcon } from './Icons';
 import { useScreenReader } from './motion';
+import { usePathSuggestions } from './usePathSuggestions';
+import { applyPathItem, type PathItem } from '../core/atPaths';
 import { themed, useTheme, font, radius } from './theme';
 
 interface Props {
@@ -267,6 +269,14 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const pickCommand = (name: string) => {
     haptic.tap();
     setDraft(`/${name} `);
+    input.current?.focus();
+  };
+  // "@" files and folders, only inside this chat's folder (1.2).
+  const paths = usePathSuggestions(gateway, id, draft, offered.length === 0);
+  const pickPath = (item: PathItem) => {
+    if (paths.kind !== 'items') return;
+    haptic.tap();
+    setDraft(applyPathItem(draft, paths.token, item));
     input.current?.focus();
   };
   // A command that fills the box (Hermes "prefill") lands in the store's draft.
@@ -513,6 +523,33 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
             ))}
           </View>
         ) : null}
+        {paths.kind === 'items' && paths.items.length > 0 ? (
+          <ScrollView
+            style={[styles.commands, styles.paths]}
+            keyboardShouldPersistTaps="handled"
+            accessibilityRole="menu"
+            accessibilityLabel="Files in this chat's folder"
+          >
+            {paths.items.map((p) => (
+              <Pressable
+                key={p.insert}
+                accessibilityRole="menuitem"
+                accessibilityLabel={`${p.isDir ? 'Folder' : 'File'} ${p.path}`}
+                onPress={() => pickPath(p)}
+                style={({ pressed }) => [styles.command, pressed && { backgroundColor: t.raised }]}
+              >
+                <Text style={styles.commandName}>{p.label}</Text>
+                <Text numberOfLines={1} ellipsizeMode="head" style={styles.commandDesc}>
+                  {p.path.replace(/\/$/, '').includes('/') ? p.path : ''}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : paths.kind === 'needs-session' ? (
+          <Text style={styles.pathHint}>Send a message first. Then type @ to pick files from this chat’s folder.</Text>
+        ) : paths.kind === 'outside' ? (
+          <Text style={styles.pathHint}>@ lists files inside this chat’s folder only.</Text>
+        ) : null}
         {queued.length > 0 ? (
           <View style={styles.queued} accessibilityLabel={`${queued.length} queued`}>
             {queued.map((q, i) => (
@@ -698,6 +735,8 @@ const useStyles = themed((t) =>
     commandName: { fontFamily: font.semibold, fontSize: 15, color: t.text },
     commandDesc: { flex: 1, fontSize: 13, color: t.muted },
     commandOwn: { fontFamily: font.bold, fontSize: 11, color: t.accent },
+    paths: { maxHeight: 44 * 6 },
+    pathHint: { fontSize: 13, color: t.muted, paddingHorizontal: 4 },
     queued: { gap: 6 },
     queuedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingLeft: 12, paddingRight: 4, borderRadius: 18, backgroundColor: t.chipBg },
     queuedLabel: { fontFamily: font.bold, fontSize: 12, color: t.muted },

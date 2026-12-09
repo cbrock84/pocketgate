@@ -7,6 +7,8 @@
  */
 
 import type { Effort, EffortReading } from './modelPicker';
+import type { PathItem } from './atPaths';
+import type { ApprovalPolicy } from './approvalPolicy';
 import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
 import type { HostAlertsSource } from './hostAlerts';
@@ -129,6 +131,14 @@ export interface Gateway {
   getEffort?(sessionId: string): Promise<EffortReading | null>;
   /** Set this chat's reasoning level; never the gateway's default. */
   setEffort?(sessionId: string, effort: Effort): Promise<void>;
+  /**
+   * Files and folders in this chat's working folder that match an "@" query (1.2).
+   * Null when the chat has no live session yet (the folder is not known without one).
+   * Rejects when the gateway has no path completion; the app then stops asking.
+   */
+  completePath?(sessionId: string, query: string): Promise<PathItem[] | null>;
+  /** How the gateway handles risky commands; read only, never set from the app (D69). */
+  getApprovalPolicy?(): Promise<ApprovalPolicy>;
   /** The full stored record of one chat as JSON text (1.2 export). Dashboard and demo only. */
   exportSession?(sessionId: string): Promise<string>;
   /** Full-text search of stored sessions. Only the dashboard offers it (D11). */
