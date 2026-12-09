@@ -168,11 +168,14 @@ export async function checkDashboard(check: DashboardCheck): Promise<CheckStep[]
   } catch (e) {
     const message = (e as Error).message;
     const refused = /refused/i.test(message);
+    const gatewayDown = (e as Error).name === 'GatewayUnavailable';
     return finish([
       ...steps,
       failed(
         'live',
-        refused
+        gatewayDown
+          ? message.replace(' Pocketgate keeps retrying.', '')
+          : refused
           ? `${message} Sign in again from Settings.`
           : 'Pages load, but the live connection (WebSocket at /api/ws) does not open. A reverse proxy must pass the Upgrade and Connection headers for /api/ws, and must not time out idle connections under a minute. Chats will not stream until it does.',
       ),

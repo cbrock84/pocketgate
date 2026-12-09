@@ -16,6 +16,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - See how full a chat's context is and the gateway's cache hit rate, from Context in the + menu. A line appears under the chat's header when context runs low. Needs a gateway that reports these figures.
 - See why your agent is quiet during a run: rate limited, retrying, compacting or thinking, in a line under the reply. Needs a dashboard gateway.
 - Chat rows show the newest message instead of the first one you sent.
+- Works with Hermes 1.0's default dashboard setup (gateway sessions): approvals and questions show and can be answered, including when you open a waiting chat from an alert, and the connection check says when the dashboard cannot reach its Hermes gateway.
 
 ### Changed
 - Chat rows say Needs you or Working instead of showing a dot.

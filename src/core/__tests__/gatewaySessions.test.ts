@@ -1,0 +1,146 @@
+/**
+ * Hermes 1.0's default `dashboard.sessions: gateway` (D86): prompts carry `prompt_id`,
+ * are answered naming the execution generation, and a resume lists them as `prompts`.
+ * Wire shapes from hermes-agent tui_gateway/contracts/canonical_sessions.py and
+ * gateway/session_controls.py (main c8187f24), not a live gateway.
+ */
+import { describe, expect, it } from 'vitest';
+
+import { checkDashboard } from '../diagnostics';
+import type { ChatEvent } from '../events';
+import { client, collect, FakeServer, okFetch, tick } from './fakeDashboard';
+
+type Approval = Extract<ChatEvent, { type: 'approval.request' }>['approval'];
+
+const waitingSnapshot = {
+  session_id: 'rt-1',
+  stored_session_id: 's',
+  running: true,
+  execution_generation: 7,
+  prompts: [
+    { kind: 'approval', prompt_id: 'pr-1', execution_generation: 7, command: 'rm -rf build', description: 'Delete', choices: ['once', 'deny', 'session'] },
+  ],
+  pending: [],
+  messages: [],
+};
+
+describe('Hermes 1.0 gateway sessions', () => {
+  it('opens a waiting chat without sending and shows its approval (the alert path)', async () => {
+    const server = new FakeServer();
+    const responded: Record<string, unknown>[] = [];
+    server.handlers['session.resume'] = () => waitingSnapshot;
+    server.handlers['approval.respond'] = (p, sock) => {
+      responded.push(p);
+      sock.event('approval.settled', 'rt-1', 5, { prompt_id: 'pr-1', execution_generation: 7 });
+      sock.event('message.complete', 'rt-1', 6, { text: 'done', status: 'complete' });
+      return { status: 'resolved', prompt_id: 'pr-1' };
+    };
+    const c = client(server);
+    const { events, on } = collect();
+    const handle = c.attach!('s', on);
+    await tick();
+    await tick();
+    const requests = events.filter((e): e is Extract<ChatEvent, { type: 'approval.request' }> => e.type === 'approval.request');
+    expect(requests).toHaveLength(1);
+    const approval: Approval = requests[0]!.approval;
+    expect(approval).toMatchObject({ runId: 'rt-1', requestId: 'pr-1', command: 'rm -rf build', choices: ['once', 'deny', 'session'] });
+    await c.resolveApproval(approval, 'once');
+    expect(responded).toEqual([{ session_id: 'rt-1', execution_generation: 7, prompt_id: 'pr-1', choice: 'once' }]);
+    await handle.done;
+    expect(events).toContainEqual({ type: 'prompt.cancelled', requestIds: ['pr-1'] });
+  });
+
+  it('answers a live prompt_id approval and question with the generation the event carried', async () => {
+    const server = new FakeServer();
+    const calls: [string, Record<string, unknown>][] = [];
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, execution_generation: 3, prompts: [] });
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      sock.event('approval.request', 'rt-1', 1, { kind: 'approval', prompt_id: 'pr-2', execution_generation: 4, command: 'ls', choices: ['once', 'deny'] });
+      sock.event('clarify.request', 'rt-1', 2, { kind: 'clarify', prompt_id: 'pq-1', execution_generation: 4, question: 'Which?', choices: ['a', 'b'], multi_select: false });
+      return { status: 'admitted' };
+    };
+    server.handlers['approval.respond'] = (p) => (calls.push(['approval.respond', p]), { status: 'resolved' });
+    server.handlers['clarify.respond'] = (p) => (calls.push(['clarify.respond', p]), { status: 'resolved' });
+    const c = client(server);
+    const { events, on } = collect();
+    const handle = c.sendMessage('s', 'go', on);
+    for (let i = 0; i < 4; i++) await tick();
+    const approval = (events.find((e) => e.type === 'approval.request') as Extract<ChatEvent, { type: 'approval.request' }>).approval;
+    const prompt = (events.find((e) => e.type === 'prompt.request') as Extract<ChatEvent, { type: 'prompt.request' }>).prompt;
+    expect(prompt).toMatchObject({ requestId: 'pq-1', kind: 'clarify', questions: [{ question: 'Which?', choices: ['a', 'b'] }] });
+    await c.resolveApproval(approval, 'deny');
+    await c.answerPrompt!(prompt, { kind: 'clarify', answers: { q1: 'b' } });
+    expect(calls).toEqual([
+      ['approval.respond', { session_id: 'rt-1', execution_generation: 4, prompt_id: 'pr-2', choice: 'deny' }],
+      ['clarify.respond', { session_id: 'rt-1', execution_generation: 4, prompt_id: 'pq-1', answer: 'b' }],
+    ]);
+    server.last.event('message.complete', 'rt-1', 9, { text: 'ok', status: 'complete' });
+    await handle.done;
+  });
+
+  it('shows a prompt once when it also arrives as a server request', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => waitingSnapshot;
+    const c = client(server);
+    const { events, on } = collect();
+    const handle = c.attach!('s', on);
+    await tick();
+    await tick();
+    server.last.push({ jsonrpc: '2.0', id: 'srq-1', method: 'approval', params: { session_id: 'rt-1', prompt_id: 'pr-1', command: 'rm -rf build' } });
+    await tick();
+    expect(events.filter((e) => e.type === 'approval.request')).toHaveLength(1);
+    handle.abort();
+    await handle.done;
+  });
+
+  it('stops a gateway run naming its generation and holding the queue; a legacy run as before', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => ({ ...waitingSnapshot, prompts: [] });
+    const c = client(server);
+    const { on } = collect();
+    const handle = c.attach!('s', on);
+    await tick();
+    await tick();
+    await c.stopRun('rt-1');
+    expect(server.last.sent).toContainEqual(
+      expect.objectContaining({ method: 'session.interrupt', params: { session_id: 'rt-1', execution_generation: 7, hold_queue: true } }),
+    );
+    handle.abort();
+    await handle.done;
+  });
+
+  it('re-attaches when the replay says snapshot_required', async () => {
+    const server = new FakeServer();
+    let resumes = 0;
+    server.handlers['session.resume'] = () => {
+      resumes += 1;
+      return resumes === 1
+        ? { session_id: 'rt-1', running: false, execution_generation: 1, prompts: [] }
+        : { session_id: 'rt-1', running: true, execution_generation: 2, prompts: [{ kind: 'approval', prompt_id: 'pr-9', execution_generation: 2, choices: ['once', 'deny'] }] };
+    };
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      queueMicrotask(() => sock.serverClose(4514));
+      return {};
+    };
+    server.handlers['session.events.since'] = () => ({ truncated: false, snapshot_required: true, events: [] });
+    const c = client(server);
+    const { events, on } = collect();
+    const handle = c.sendMessage('s', 'x', on);
+    for (let i = 0; i < 8; i++) await tick();
+    expect(events).toContainEqual(expect.objectContaining({ type: 'approval.request', approval: expect.objectContaining({ requestId: 'pr-9' }) }));
+    server.last.event('message.complete', 'rt-1', 1, { text: 'ok', status: 'complete' });
+    await handle.done;
+    expect(events).toContainEqual({ type: 'history.reload' });
+  });
+
+  it('names an unreachable Hermes gateway (close 4513) in the connection check', async () => {
+    const server = new FakeServer();
+    server.refuseWith = 4513;
+    const c = client(server, okFetch());
+    const steps = await c.diagnose!();
+    const live = steps.find((s) => s.id === 'live')!;
+    expect(live.status).toBe('failed');
+    expect(live.detail).toMatch(/hermes gateway/);
+    void checkDashboard;
+  });
+});

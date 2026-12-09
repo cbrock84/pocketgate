@@ -46,7 +46,7 @@
         { "title": "Smoother streaming: replies appear at an even pace", "status": "in-progress" },
         { "title": "Rename chats and gateways on Android", "status": "in-progress" },
         { "title": "Check the model picker sheet on Android", "status": "in-progress" },
-        { "title": "Works with Hermes 1.0's default setup, including approvals opened from an alert", "status": "planned" },
+        { "title": "Works with Hermes 1.0's default setup, including approvals opened from an alert", "status": "in-progress" },
         { "title": "See why the agent is waiting: rate limited, retrying or compacting", "status": "in-progress" },
         { "title": "Chat rows show the newest message", "status": "in-progress" }
       ]
