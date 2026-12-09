@@ -16,6 +16,7 @@ import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
 import { useTextPrompt } from '../ui/TextPrompt';
+import { UpdateNoticeCards, useUpdateNotices } from '../ui/UpdateNotices';
 import { themed, useTheme, font, radius } from '../ui/theme';
 
 // The privacy policy has to be reachable inside the app, not only on the store page (App Review 5.1.1).
@@ -51,6 +52,7 @@ export default function Settings() {
   const profile = state.status === 'ready' ? state.profile : null;
   const activeId = profile?.mode === 'hermes' ? profile.gateway.id : null;
   const gateway = state.status === 'ready' ? state.gateway : null;
+  const updates = useUpdateNotices(gateway);
   const [steps, setSteps] = useState<CheckStep[] | null>(null);
   const [checking, setChecking] = useState(false);
 
@@ -227,6 +229,15 @@ export default function Settings() {
           </View>
         </>
       )}
+
+      {updates.length > 0 ? (
+        <>
+          <Text accessibilityRole="header" style={styles.label}>
+            Updates
+          </Text>
+          <UpdateNoticeCards notices={updates} />
+        </>
+      ) : null}
 
       {gateway?.diagnose ? (
         <>

@@ -47,6 +47,7 @@ import type {
 } from './gateway';
 import { SignInExpired, type DashboardLogin } from './dashboardAuth';
 import { waitLineFor } from './waitLine';
+import type { GatewayVersions } from './updates';
 import { HermesError, Waker, toHistoryMessage, toSessionSummary, type FetchLike } from './hermesClient';
 import {
   parseCronJobs,
@@ -366,6 +367,15 @@ export class DashboardClient implements Gateway {
     update: async (change) => parseAlertsView(await this.request('PUT', '/api/plugins/pocketgate/alerts', change)),
     sendTest: async () => parseAlertsView(await this.request('POST', '/api/plugins/pocketgate/alerts/test', {})),
   };
+
+  /** Hermes from /api/health, the plugin from its capabilities route (null when not installed). */
+  async versions(): Promise<GatewayVersions> {
+    const [health, caps] = await Promise.all([
+      this.request('GET', '/api/health').then(obj, () => ({}) as Json),
+      this.hostAlerts.capabilities().catch(() => null),
+    ]);
+    return { hermes: str(health.version) ?? caps?.hermesVersion ?? null, plugin: caps?.version ?? null };
+  }
 
   async testConnection(): Promise<ConnectionReport> {
     try {

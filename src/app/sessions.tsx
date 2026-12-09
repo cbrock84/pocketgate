@@ -11,6 +11,7 @@ import type { SessionSummary } from '../core/gateway';
 import { revealHidden } from '../core/hiddenText';
 import { SIDEBAR_WIDTH } from '../core/layout';
 import { rowPreview } from '../core/rowPreview';
+import { UpdateNoticeLine, useUpdateNotices } from '../ui/UpdateNotices';
 import { sessionRowLabel } from '../core/uiRules';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
@@ -45,6 +46,7 @@ export default function Sessions() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const gateway = useGateway();
+  const updates = useUpdateNotices(gateway);
   const chats = useChats();
   const focused = useIsFocused();
   const { mode } = useLayout();
@@ -230,6 +232,7 @@ export default function Sessions() {
           style={styles.search}
         />
       ) : null}
+      <UpdateNoticeLine notices={updates} onPress={() => router.push('/settings')} />
       {error ? (
         <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.error}>
           {error}

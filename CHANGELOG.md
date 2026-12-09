@@ -16,6 +16,8 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - See how full a chat's context is and the gateway's cache hit rate, from Context in the + menu. A line appears under the chat's header when context runs low. Needs a gateway that reports these figures.
 - See why your agent is quiet during a run: rate limited, retrying, compacting or thinking, in a line under the reply. Needs a dashboard gateway.
 - Chat rows show the newest message instead of the first one you sent.
+- The app icon shows a badge with how many approvals and questions wait on you, and each chat's alerts stack together in Notification Center. If you allowed alerts before this version, turn on Badges for Pocketgate in iOS Settings.
+- A notice on the Chats list and in Settings when Hermes or the Pocketgate plugin on your gateway is out of date, with the command that updates the plugin.
 - Works with Hermes 1.0's default dashboard setup (gateway sessions): approvals and questions show and can be answered, including when you open a waiting chat from an alert, and the connection check says when the dashboard cannot reach its Hermes gateway.
 
 ### Changed

@@ -36,7 +36,7 @@ export async function askForAlertsOnce(): Promise<void> {
         importance: Notifications.AndroidImportance.HIGH,
       });
     }
-    await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: true, allowBadge: false } });
+    await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: true, allowBadge: true } });
   } catch {
     // No permission means no alerts; the app still works.
   }
@@ -46,12 +46,16 @@ const sink: AlertSink = {
   show(alert) {
     void Notifications.scheduleNotificationAsync({
       identifier: alert.key,
-      content: { title: alert.title, body: alert.body, data: { sessionId: alert.sessionId }, sound: true },
+      // threadIdentifier stacks one chat's alerts: an iOS thread, an Android group.
+      content: { title: alert.title, body: alert.body, data: { sessionId: alert.sessionId }, sound: true, threadIdentifier: alert.thread },
       trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
     }).catch(() => undefined);
   },
   clear(key) {
     void Notifications.dismissNotificationAsync(key).catch(() => undefined);
+  },
+  badge(count) {
+    void Notifications.setBadgeCountAsync(count).catch(() => undefined);
   },
 };
 
@@ -90,6 +94,8 @@ export function startApprovalAlerts(chats: ChatStore, currentPath: () => string 
 
   return () => {
     alerts.stop();
+    // Signed out or switched gateways: nothing from this one waits any more.
+    void Notifications.setBadgeCountAsync(0).catch(() => undefined);
     appState.remove();
     tapped.remove();
   };

@@ -8,6 +8,7 @@
 
 import type { ContextUsage } from './contextUsage';
 import type { HostAlertsSource } from './hostAlerts';
+import type { GatewayVersions } from './updates';
 
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import type { ServerSource } from './serverStats';
@@ -131,6 +132,8 @@ export interface Gateway {
   readonly attachments?: boolean;
   /** Step-by-step connection check, each failure with its cause. */
   diagnose?(): Promise<CheckStep[]>;
+  /** The Hermes and Pocketgate plugin versions the gateway reports, for the out-of-date notice. */
+  versions?(): Promise<GatewayVersions>;
   /** The Pocketgate plugin's alert settings on the host (D59). Dashboard and demo only. */
   readonly hostAlerts?: HostAlertsSource;
 }

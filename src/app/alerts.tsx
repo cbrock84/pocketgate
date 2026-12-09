@@ -11,6 +11,7 @@ import {
   type HostAlertsView,
 } from '../core/hostAlerts';
 import { READABLE_WIDTH } from '../core/layout';
+import { PLUGIN_REF } from '../core/updates';
 import { confirmKeyChange } from '../platform/allowLock';
 import { useGateway, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
@@ -20,7 +21,6 @@ import { font, mono, radius, themed, useTheme } from '../ui/theme';
 
 /** The release tag whose plugin this build was written against (D59). */
 // Hermes's installer pins by full commit SHA only (`--ref` refuses tags). This commit holds the 1.1 plugin.
-const PLUGIN_REF = 'e54ae536f57329c845156aa8f20b11a09664bed5';
 
 const SERVICES: { id: Exclude<AlertService, ''>; label: string }[] = [
   { id: 'ntfy', label: 'ntfy' },
