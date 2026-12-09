@@ -309,3 +309,7 @@ Also agreed: the hook only queues work (the network call runs on the plugin's ow
 ## D62. Android checks on Expo's cloud emulator
 
 2026-12-08, option A picked on the decision card (money): one short Expo Simulators session per Android change. Price: $0.10 a minute; paid plans include 60 minutes a month until 2027. Each session capped at 15 minutes with a 5-minute idle stop. Rejected: buying an Android phone (D36) and shipping Android changes with no device run.
+
+## D68. Updating Chris's server for alerts (open)
+
+2026-12-09, posted to Chris. D61 assumed a 0.21.x release with the input hooks; none was published (only `rc.1-v0.21.6`), so 1.0.0 (released 2026-12-08) is the only release that has them. Options: upgrade now to a pinned 1.0.0 image after a VPS and volume snapshot, with `dashboard.sessions: legacy`, checking that chat and approvals still work before the plugin is installed and only `/api/plugins/pocketgate/` is let past the Traefik login (recommended); wait for the first 1.0 patch; or stay on 0.21.1, where alerts cannot fire. The review council judged the upgrade not safe overnight: 1.0.0 is a day old, it changes how dashboard chats run, and the app's dashboard transport has not run against it. Production change, so it waits for Chris's written go-ahead.
