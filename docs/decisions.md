@@ -345,3 +345,56 @@ D64's Report email is the first way the developer can receive anything from the 
 ## D70. Alerts beyond "needs you": long replies in 1.2, jobs in 1.4
 
 2026-12-09, from the same teardown. Paper notifies when cron jobs finish, through Background App Refresh. Chris chose option D on the decision card: both. The Pocketgate host plugin (D59) gains, in its 1.2 update, an alert when a reply finishes, opt-in per host and only for runs longer than a set length; and in 1.4, with scheduled jobs, alerts when a job fails or finishes, opt-in per host, "finished" a separate toggle off by default, with failed jobs and server status also shown in Needs you. Both keep D59's rules: generic text by default with the chat or job name opt-in, never command output or error text, the same rate limit, delivered through the owner's own ntfy or Pushover, nothing through us. This amends D59 point 1, which rejected "turn finished" alerts as noisier and more activity metadata to third parties; opt-in and the length threshold answer the noise, and the privacy notice and setup page must say these alerts pass through ntfy or Pushover and Apple. Hermes has no plugin hook for cron results, so job alerts need a spike (polling the jobs' run history from the plugin) before 1.4 is promised; reply-finished can use the `on_session_prompt_settled` plugin hook (read in `hermes_cli/plugins.py` on Hermes Agent main at d8c5029a, 2026-12-08; not yet run). Both need the host on a Hermes release with plugin hooks, which is D68. The council had recommended B (jobs only, revisit reply-finished once 1.1 alerts are proven on a device). Rejected: A, none (leaves the alert Paper cannot do well to Paper); B and C alone (Chris wanted both).
+
+## D71. Not used
+
+Reserved for the Paper teardown on 2026-12-09 and returned unused.
+
+## D72. Finished-reply alerts go native by default
+
+2026-12-09, from the Tailscode teardown. Native alerts work like this: the app arms an iOS background request to the Pocketgate host plugin, and the host answers it when a turn ends or needs the person. iOS then wakes the app, which posts the alert itself. Nothing passes through a relay (D34).
+
+Chris chose native alerts as the default delivery for D70's finished-reply alerts, once they exist. ntfy and Pushover stay as the opt-in fallback. This amends D70's delivery only; its opt-in setting and minimum-length rule still apply. The council's reasoning: D59 rejected finished-turn alerts because they give third parties activity metadata, and native delivery sends nothing to a third party unless a tunnel sits between the host and the phone. Rejected: ntfy and Pushover only.
+
+Native alerts are gated on a spike. It runs after the 1.1 device test and must show a 30-minute wait surviving the phone locking on Chris's iPhone. ntfy stays the fallback whatever the result, because only ntfy survives a force-quit. The spike's conditions are in project memory, pocketgate-tailscode-teardown.md:
+- one wait per host, with a cursor;
+- a short-lived token that is valid only for the wait;
+- an async streaming route that sends a newline every 10 s;
+- a spool file to carry hook events to the dashboard process;
+- no support under `plugins.isolation: host`;
+- silent when the app is force-quit or Background App Refresh is off.
+
+## D73. Deny, answer or reply from a native alert; never Allow
+
+2026-12-09, same teardown. Chris chose option B: native alerts offer Deny, the agent's question options, and a reply field. The council had recommended option A, Deny only. The safety seat warned that a question option can be an approval by another name, answered with little context.
+
+Allow is never offered from an alert. A notification button is a single tap, which D7 rules out, and the alert's text cuts the command short.
+
+Conditions:
+- Every action requires an unlocked device.
+- The Keychain item is not downgraded to make actions work while the phone is locked.
+- Actions go through a new plugin REST route, not the WebSocket, which cannot be signed in and opened within iOS's background time.
+- A failed send raises its own alert.
+
+This amends D59's ban on Deny from a notification. That ban existed because an ntfy action would put a credential in the notification, and native actions run inside the app. It applies to native alerts only; ntfy and Pushover alerts get no actions. Rejected: C, no buttons.
+
+## D74. Lock Screen text: chat name and status line by default
+
+2026-12-09, same teardown. By default a native alert shows the chat name and a status line, for example "Finished · 4m · 12 tools" or "Needs approval". The answer or question text is opt-in per host. The command never shows. With previews hidden, the alert reads "Your agent finished" or "Your agent is waiting for you". This amends D12's generic-only text for native alerts; ntfy and Pushover stay under D59 and D70. Rejected: B, the answer and question text by default (answers can contain secrets); C, stay generic.
+
+The privacy notice must add these points once native alerts ship:
+- native alerts travel from the host to the phone only;
+- what can appear on the Lock Screen;
+- the wait token and a temporary file that is deleted after reading.
+
+## D75. Edit and resend forks by default; Replace from here is guarded
+
+Chris chose on 2026-12-09 (card, after a Fable council of three seats, two rounds, from the Ares teardown https://claude.ai/artifact/Db5Ce6X8GJzFg6G1DDHCmc): Edit, Regenerate and Restore and rerun open a new chat from that message (session.branch, then prompt.submit on the child), leaving the original untouched; if the second step fails, the empty fork is removed. "Replace from here" (prompt.submit with truncate_before_row_id and confirm_truncate, plus confirm_deep_truncate) deletes the later messages on the host, so it sits behind a confirm sheet naming the host and the number of messages deleted, appears only on Hermes 1.0 hosts, and is never offered while an approval or question waits. It is a confirm, not a hold, because the hold means Allow. This supersedes the "edit and resend as a branch" wording from the Paper teardown (D69/D70 PR). Rejected: fork only, which loses Restore and rerun; replace by default as Ares does, which makes the destructive path the default. Not verified against a live host.
+
+## D76. The Kanban tasks board ships whole in 1.4
+
+2026-12-09, from the Ares teardown. Chris chose to ship the tasks board for Hermes Kanban in 1.4 with viewing and editing together, rather than a read-only board first. Edits to tasks are host writes, so D35's confirmation applies. The board needs the host on Hermes 1.0, so it waits on D68 (how and when Chris's server is updated). Rejected: a read-only board earlier with editing later (two releases of the same screen, and a board you cannot act on invites switching to another client).
+
+## D77. Conversation mode in 1.5; an on-device wake phrase later
+
+2026-12-09, from the Ares teardown. Chris chose a hands-free conversation mode in 1.5 (talk and listen back and forth while Pocketgate is open), and, later, a wake phrase that the phone listens for on the device. The wake phrase works only while Pocketgate is in the foreground, uses a neutral phrase rather than a brand or the Hermes name, and its audio stays on the phone: nothing is sent until the phrase is heard, and only the request that follows goes to the host. Approvals still need the hold; voice never allows a command. Rejected: no hands-free mode (Ares and Tailscode both have one); an always-listening wake phrase with the app closed (background microphone use, store risk and battery); sending audio off the phone to detect the phrase.
