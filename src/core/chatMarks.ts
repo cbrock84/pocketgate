@@ -139,19 +139,22 @@ export class ChatMarks {
   /** Mute on the host. Throws a sentence to show when the host cannot be reached: there is no phone-only mute. */
   async mute(source: HostAlertsSource | undefined, sessionId: string, seconds: number): Promise<void> {
     if (!source) throw new Error('Set up phone alerts on your gateway to use mute.');
+    let mutes: readonly HostMute[];
     try {
-      this.setMutes((await source.update({ mute: { session_id: sessionId, seconds: Math.min(seconds, MAX_MUTE_SECONDS) } })).mutes);
-    } catch {
-      throw new Error('Couldn’t reach your gateway. Not muted.');
+      mutes = (await source.update({ mute: { session_id: sessionId, seconds: Math.min(seconds, MAX_MUTE_SECONDS) } })).mutes;
+    } catch (e) {
+      throw new Error(refusal(e) ? `Your gateway refused the mute: ${refusal(e)}` : 'Couldn’t reach your gateway. Not muted.');
     }
+    this.setMutes(mutes);
+    if (!mutes.some((m) => m.sessionId === sessionId)) throw new Error('Your gateway didn’t keep the mute. Not muted.');
   }
 
   async unmute(source: HostAlertsSource | undefined, sessionId: string): Promise<void> {
     if (!source) return;
     try {
       this.setMutes((await source.update({ unmute: sessionId })).mutes);
-    } catch {
-      throw new Error('Couldn’t reach your gateway. Still muted.');
+    } catch (e) {
+      throw new Error(refusal(e) ? `Your gateway refused: ${refusal(e)}` : 'Couldn’t reach your gateway. Still muted.');
     }
   }
 
@@ -159,6 +162,12 @@ export class ChatMarks {
     this.store?.save(Object.fromEntries(this.done));
     this.onChange();
   }
+}
+
+/** The gateway's own words when it answered with a refusal (a 4xx), not a dropped connection. */
+function refusal(e: unknown): string | null {
+  const status = (e as { status?: unknown } | null)?.status;
+  return typeof status === 'number' && status >= 400 && status < 500 && e instanceof Error && e.message ? e.message : null;
 }
 
 /** "Muted until 8:00 PM", or "Muted until tomorrow, 8:00 AM" when it ends on another day. */

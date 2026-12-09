@@ -93,20 +93,23 @@ describe('Hermes 1.0 gateway sessions', () => {
     await handle.done;
   });
 
-  it('stops a gateway run naming its generation and holding the queue; a legacy run as before', async () => {
-    const server = new FakeServer();
-    server.handlers['session.resume'] = () => ({ ...waitingSnapshot, prompts: [] });
-    const c = client(server);
-    const { on } = collect();
-    const handle = c.attach!('s', on);
-    await tick();
-    await tick();
-    await c.stopRun('rt-1');
-    expect(server.last.sent).toContainEqual(
-      expect.objectContaining({ method: 'session.interrupt', params: { session_id: 'rt-1', execution_generation: 7, hold_queue: true } }),
-    );
-    handle.abort();
-    await handle.done;
+  it('stops a gateway run naming its generation, holding the queue only where the owner reports queue_held', async () => {
+    for (const [snapshot, expected] of [
+      [{ ...waitingSnapshot, prompts: [], queue_held: false }, { session_id: 'rt-1', execution_generation: 7, hold_queue: true }],
+      [{ ...waitingSnapshot, prompts: [] }, { session_id: 'rt-1', execution_generation: 7 }],
+    ] as const) {
+      const server = new FakeServer();
+      server.handlers['session.resume'] = () => snapshot;
+      const c = client(server);
+      const { on } = collect();
+      const handle = c.attach!('s', on);
+      await tick();
+      await tick();
+      await c.stopRun('rt-1');
+      expect(server.last.sent).toContainEqual(expect.objectContaining({ method: 'session.interrupt', params: expected }));
+      handle.abort();
+      await handle.done;
+    }
   });
 
   it('re-attaches when the replay says snapshot_required', async () => {

@@ -61,7 +61,7 @@ describe('mute (D87)', () => {
   it('never mutes for more than a day', async () => {
     const calls: unknown[] = [];
     const source = { ...demoHostAlerts(), update: async (c: unknown) => (calls.push(c), { mutes: [] }) } as unknown as HostAlertsSource;
-    await new ChatMarks(() => undefined).mute(source, 'a', 10 ** 9);
+    await expect(new ChatMarks(() => undefined).mute(source, 'a', 10 ** 9)).rejects.toThrow(/didn’t keep the mute/);
     expect(calls).toEqual([{ mute: { session_id: 'a', seconds: 86400 } }]);
   });
 
@@ -70,6 +70,16 @@ describe('mute (D87)', () => {
     const marks = new ChatMarks(() => undefined);
     await expect(marks.mute(source, 'a', 3600)).rejects.toThrow(/Not muted/);
     expect(marks.mutedUntil('a')).toBeNull();
+  });
+
+  it('shows the gateway’s refusal instead of calling it unreachable', async () => {
+    const source = {
+      ...demoHostAlerts(),
+      update: async () => {
+        throw Object.assign(new Error('seconds must be at least 60'), { status: 422 });
+      },
+    } as unknown as HostAlertsSource;
+    await expect(new ChatMarks(() => undefined).mute(source, 'a', 10)).rejects.toThrow('Your gateway refused the mute: seconds must be at least 60');
   });
 
   it('a plugin older than mute has none', async () => {

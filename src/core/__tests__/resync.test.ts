@@ -66,6 +66,23 @@ describe('finding runs after the app is reopened', () => {
     expect(store.get('s1').busy).toBe(true);
   });
 
+  it('sends a queued message after an attached run ends with a transcript reload', async () => {
+    const { gateway, streams, state } = fakeGateway();
+    state.live = [{ sessionId: 's1', waiting: false }];
+    const store = new ChatStore(gateway);
+    await store.resync();
+    streams[0]!.emit({ type: 'run.started', runId: 'rt' });
+    await tick();
+    expect(store.queue('s1', 'after this')).toBe(true);
+    // Attached runs end this way: the missed events are gone, so the transcript is read again.
+    streams[0]!.emit({ type: 'history.reload' });
+    streams[0]!.emit({ type: 'done' });
+    streams[0]!.end();
+    for (let i = 0; i < 20 && store.queued('s1').length > 0; i++) await tick();
+    expect(store.queued('s1')).toEqual([]);
+    expect(streams.filter((s) => s.sessionId === 's1' && !s.attached)).toHaveLength(1);
+  });
+
   it('does not attach twice to a run it already watches', async () => {
     const { gateway, streams, state } = fakeGateway();
     state.live = [{ sessionId: 's1', waiting: false }];

@@ -44,6 +44,8 @@ MUTES_FILE = "mutes.json"
 # A mute never lasts longer than this (D87): an unanswered approval blocks the agent, so a chat
 # must not go quiet for good. The phone sends a duration; the host computes the end on its own clock.
 MAX_MUTE_SECONDS = 24 * 3600
+# A held alert looks at the mute again this often, so an Unmute releases it within a minute.
+MUTE_RECHECK_SECONDS = 60.0
 MAX_MUTES = 200
 
 # Kinds that put "Needs you" on the phone. Hermes may add kinds later; others are ignored.
@@ -578,6 +580,8 @@ class Notifier:
     _sent_at: list = field(default_factory=list)
     _done: set = field(default_factory=set)
     _turns: dict = field(default_factory=dict)
+    # Taken off the queue and being decided (send, or hold for a mute); an answer meanwhile lands in _done.
+    _inflight: set = field(default_factory=set)
     _cond: threading.Condition = field(default_factory=threading.Condition)
     _thread: Optional[threading.Thread] = None
 
@@ -590,8 +594,8 @@ class Notifier:
             if not should_alert(payload, s):
                 return
             with self._cond:
-                if request_id in self._pending or request_id in self._done:
-                    return  # answered while the settings were read
+                if request_id in self._pending or request_id in self._done or request_id in self._inflight:
+                    return  # answered (or already queued) while the settings were read
                 self._pending[request_id] = _Pending(dict(payload), self.clock() + s.delay_seconds)
                 self._cond.notify()
             self._ensure_worker()
@@ -681,17 +685,22 @@ class Notifier:
     def run_due(self) -> int:
         sent = 0
         for item in self._take_due():
+            rid = str(item.payload.get("request_id") or "")
             left = self._muted_for(item.payload)
-            if left > 0 and item.payload.get("kind") in FINISHED_KINDS:
-                continue  # a muted chat's "done" alert is dropped: nothing is waiting on the person (D87)
-            if left > 0:
-                # Muted: hold it until the mute ends, then alert if nobody has answered (D87).
-                rid = str(item.payload.get("request_id") or "")
-                with self._cond:
-                    self._done.discard(rid)
-                    self._pending[rid] = _Pending(item.payload, self.clock() + left)
+            with self._cond:
+                self._inflight.discard(rid)
+                if rid in self._done:
+                    continue  # answered while the mute file was read
+                if left > 0 and item.payload.get("kind") in FINISHED_KINDS:
+                    self._remember_done(rid)
+                    continue  # a muted chat's "done" alert is dropped: nothing is waiting on the person (D87)
+                if left > 0:
+                    # Muted: hold it, then alert if nobody has answered once the mute ends (D87). Look again
+                    # each minute at most, so an Unmute releases it soon instead of at the old end.
+                    self._pending[rid] = _Pending(item.payload, self.clock() + min(left, MUTE_RECHECK_SECONDS))
                     self._cond.notify()
-                continue
+                    continue
+                self._remember_done(rid)
             if self._deliver(item.payload):
                 sent += 1
         return sent
@@ -701,8 +710,7 @@ class Notifier:
         with self._cond:
             due = [rid for rid, p in self._pending.items() if p.due <= now]
             items = [self._pending.pop(rid) for rid in due]
-            for rid in due:
-                self._remember_done(rid)
+            self._inflight.update(due)
         return items
 
     def _allowed_by_rate(self) -> bool:

@@ -297,6 +297,35 @@ class MuteTests(unittest.TestCase):
         self.assertEqual(n.run_due(), 0)
         self.assertEqual(post.calls, [])
 
+    def test_answered_while_the_mute_is_read_never_alerts(self):
+        n, advance, post, store = self.make()
+        store.mutes = {"sess_1": 5000.0 + 600}
+        real = store.muted_until
+
+        def answered_meanwhile(sid, now):
+            # The hook thread answers between taking the item and putting it back.
+            n.on_resolved(**approval(), outcome="once")
+            return real(sid, now)
+
+        store.muted_until = answered_meanwhile
+        n.on_request(**approval())
+        advance(9)
+        self.assertEqual(n.run_due(), 0)
+        store.muted_until = real
+        advance(700)
+        self.assertEqual(n.run_due(), 0)
+        self.assertEqual(post.calls, [])
+
+    def test_unmute_releases_a_held_alert_within_a_minute(self):
+        n, advance, post, store = self.make()
+        store.mutes = {"sess_1": 5000.0 + 6 * 3600}
+        n.on_request(**approval())
+        advance(9)
+        self.assertEqual(n.run_due(), 0)
+        store.mutes = {}
+        advance(60)
+        self.assertEqual(n.run_due(), 1)
+
     def test_another_chat_is_not_muted(self):
         n, advance, post, store = self.make()
         store.mutes = {"sess_other": 5000.0 + 600}

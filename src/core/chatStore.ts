@@ -309,10 +309,13 @@ export class ChatStore {
       this.waitingElsewhere.delete(sessionId);
       if (this.disposed) return;
       this.emit();
-      // Events were missed while away: the stored transcript has what happened.
-      if (needsReload()) void this.load(sessionId);
       // The stream is finished, so nothing late from it can land on the next turn.
-      else if (!this.get(sessionId).busy) this.sendQueued(sessionId);
+      const next = () => {
+        if (!this.disposed && !this.get(sessionId).busy) this.sendQueued(sessionId);
+      };
+      // Events were missed while away: the stored transcript has what happened. Queued messages go after it.
+      if (needsReload()) void this.load(sessionId).then(next);
+      else next();
     };
     handle.done.then(release, release);
   }
@@ -383,6 +386,8 @@ export class ChatStore {
     const trimmed = text.trim();
     const state = this.get(sessionId);
     if (trimmed === '' || this.disposed) return;
+    const blocked = this.blockedIn(trimmed);
+    if (blocked) throw new Error(`Pocketgate doesn’t run /${blocked.name}. Approvals stay a press and hold.`);
     if (!state.busy || !state.runId || !this.gateway.steer) {
       this.queue(sessionId, trimmed);
       return;
@@ -463,6 +468,12 @@ export class ChatStore {
     return this.commandsLoading;
   }
 
+  /** A blocked command typed by hand, or null. */
+  private blockedIn(text: string): { name: string; arg: string } | null {
+    const cmd = splitCommand(text);
+    return cmd && BLOCKED_COMMANDS.has(cmd.name) ? cmd : null;
+  }
+
   /** A known command, or a blocked one typed by hand (refused, never sent as text). */
   private commandIn(text: string): { name: string; arg: string } | null {
     const cmd = splitCommand(text);
@@ -499,7 +510,8 @@ export class ChatStore {
     const trimmed = text.trim();
     const files = this.files(sessionId);
     if ((trimmed === '' && files.length === 0) || this.get(sessionId).busy || this.disposed) return false;
-    const command = display === undefined && files.length === 0 ? this.commandIn(trimmed) : null;
+    // A blocked command is refused even with a file attached: it must never reach the agent as text.
+    const command = display !== undefined ? null : files.length === 0 ? this.commandIn(trimmed) : this.blockedIn(trimmed);
     if (command) {
       void this.runCommand(sessionId, command.name, command.arg);
       return true;

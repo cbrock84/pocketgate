@@ -42,3 +42,29 @@ export function safeCut(text: string, count: number): number {
   const code = text.charCodeAt(count - 1);
   return code >= 0xd800 && code <= 0xdbff ? count - 1 : count;
 }
+
+/** Redraw at most this often: the Markdown under a reply re-renders on every step. */
+export const FRAME_MS = 32;
+
+/**
+ * The reveal's frame clock. It outlives each burst of text: a view restarts its
+ * animation loop on every delta, and a clock reset per delta would never reach a
+ * frame while deltas land faster than one, so the reply would freeze, then jump.
+ */
+export class RevealClock {
+  private last = 0;
+
+  /** The reveal at `now`, or null when no frame is due yet. */
+  step(now: number, shown: number, arrived: number, streaming: boolean): number | null {
+    if (this.last === 0) this.last = now;
+    if (now - this.last < FRAME_MS) return null;
+    const next = nextReveal(shown, arrived, now - this.last, streaming);
+    this.last = now;
+    return next;
+  }
+
+  /** Pacing stopped (caught up): the next burst starts a fresh frame. */
+  reset(): void {
+    this.last = 0;
+  }
+}

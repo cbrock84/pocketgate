@@ -1,10 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
-import { nextReveal, safeCut } from '../core/pacer';
+import { RevealClock, safeCut } from '../core/pacer';
 import { useReduceMotion } from './motion';
-
-/** Redraw at most this often: the Markdown under it re-renders on every step. */
-const FRAME_MS = 32;
 
 /**
  * The part of a streaming reply to draw now, revealed at an even pace (see
@@ -16,17 +13,18 @@ export function usePacedText(text: string, streaming: boolean): string {
   // A bubble first seen complete is not animated.
   const [shown, setShown] = useState(() => (streaming ? 0 : text.length));
   const shownRef = useRef(shown);
+  const clock = useRef(new RevealClock()).current;
   const pacing = !reduceMotion && shown < text.length;
 
   useEffect(() => {
-    if (!pacing) return;
+    if (!pacing) {
+      clock.reset();
+      return;
+    }
     let frame = 0;
-    let last = Date.now();
     const tick = () => {
-      const now = Date.now();
-      if (now - last >= FRAME_MS) {
-        const next = nextReveal(shownRef.current, text.length, now - last, streaming);
-        last = now;
+      const next = clock.step(Date.now(), shownRef.current, text.length, streaming);
+      if (next !== null) {
         shownRef.current = next;
         setShown(next);
         if (next >= text.length) return;
@@ -35,7 +33,7 @@ export function usePacedText(text: string, streaming: boolean): string {
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [pacing, text, streaming]);
+  }, [pacing, text, streaming, clock]);
 
   if (reduceMotion || shown >= text.length) return text;
   return text.slice(0, safeCut(text, shown));

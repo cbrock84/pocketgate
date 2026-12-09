@@ -587,6 +587,21 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
             {steerError}
           </Text>
         ) : null}
+        {state.busy && canSend ? (
+          <View style={styles.busyActions}>
+            <Text style={styles.busyHint}>While it works</Text>
+            {chats.canSteer ? (
+              <Button
+                label="Steer"
+                variant="secondary"
+                compact
+                onPress={steerDraft}
+                accessibilityLabel="Steer: add this to the running turn without stopping it"
+              />
+            ) : null}
+            <Button label="Queue" compact onPress={queueDraft} accessibilityLabel="Queue: send after this turn" />
+          </View>
+        ) : null}
         <View style={styles.composer}>
           <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
             <View accessible accessibilityRole="button" accessibilityLabel="Attach, model, context and share" style={styles.more}>
@@ -603,20 +618,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
             multiline
             style={styles.input}
           />
-          {state.busy && canSend ? (
-            <View style={styles.busyActions}>
-              {chats.canSteer ? (
-                <Button
-                  label="Steer"
-                  variant="secondary"
-                  compact
-                  onPress={steerDraft}
-                  accessibilityLabel="Steer: add this to the running turn without stopping it"
-                />
-              ) : null}
-              <Button label="Queue" compact onPress={queueDraft} accessibilityLabel="Queue: send after this turn" />
-            </View>
-          ) : state.busy ? (
+          {state.busy ? (
             <Button label="Stop" compact onPress={stop} accessibilityLabel="Stop the run" />
           ) : dictation.listening || (canDictate && !canSend) ? (
             <Pressable
@@ -740,7 +742,8 @@ const useStyles = themed((t) =>
       borderTopColor: t.divider,
     },
     composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
-    busyActions: { flexDirection: 'row', gap: 6 },
+    busyActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
+    busyHint: { flex: 1, fontSize: 13, color: t.muted },
     commands: { borderRadius: radius.card, backgroundColor: t.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.divider, overflow: 'hidden' },
     command: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 14 },
     commandName: { fontFamily: font.semibold, fontSize: 15, color: t.text },
