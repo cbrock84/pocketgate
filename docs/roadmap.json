@@ -39,13 +39,16 @@
         { "title": "Mark a chat Done, or mute its alerts", "status": "planned" },
         { "title": "Stop, steer or queue a message while a turn runs", "status": "planned" },
         { "title": "One context ring: how full the chat is, the gateway's cache hit rate, and Compress now; it stays out of the way until context runs low", "status": "in-progress" },
-        { "title": "Type / for a list of commands", "status": "planned" },
+        { "title": "Type / for a list of commands: only the ones your gateway accepts, your own first, and never one that approves", "status": "planned" },
         { "title": "Alerts grouped by chat, with a badge for what waits on you", "status": "planned" },
         { "title": "A notice when your host or the Pocketgate plugin is out of date", "status": "planned" },
         { "title": "A connection check that recognizes Tailscale addresses", "status": "planned" },
         { "title": "Smoother streaming: replies appear at an even pace", "status": "planned" },
         { "title": "Rename chats and gateways on Android", "status": "in-progress" },
-        { "title": "Check the model picker sheet on Android", "status": "in-progress" }
+        { "title": "Check the model picker sheet on Android", "status": "in-progress" },
+        { "title": "Works with Hermes 1.0's default setup, including approvals opened from an alert", "status": "planned" },
+        { "title": "See why the agent is waiting: rate limited, retrying or compacting", "status": "in-progress" },
+        { "title": "Chat rows show the newest message", "status": "in-progress" }
       ]
     },
     {
@@ -54,17 +57,17 @@
       "status": "planned",
       "summary": "Open what your agent makes, and read replies that are more than text.",
       "items": [
-        { "title": "Artifacts: every file and page your agent made, with a Markdown reader and Save to Files", "status": "planned" },
+        { "title": "Artifacts: every file and page your agent made, with a Markdown reader, video and PDF previews, and Save to Files", "status": "planned" },
         { "title": "Browse the chat's folder on your host and tap any file path in a reply to open it", "status": "planned" },
         { "title": "Type @ to add a file path, limited to the chat's folder", "status": "planned" },
         { "title": "Diagrams and math in replies", "status": "planned" },
-        { "title": "Pages and charts your agent draws, shown in the reply in a sealed view with no network access", "status": "planned" },
+        { "title": "Pages and charts your agent draws, shown in the reply in a sealed view with no network access; named pages reopen from the reply", "status": "planned" },
         { "title": "Diff cards for changes and review cards for choices", "status": "planned" },
         { "title": "Tables shown as real grids that scroll sideways, and copy into a spreadsheet", "status": "planned" },
         { "title": "The agent's task list pinned above the message box while it works", "status": "planned" },
         { "title": "Checklists in replies shown as checkboxes", "status": "planned" },
         { "title": "Reading comfort: text size, line spacing and a true-dark option", "status": "planned" },
-        { "title": "An alert when a long reply finishes, if you turn it on", "status": "planned" },
+        { "title": "An alert when a long reply finishes, if you turn it on; none for a progress-only update", "status": "planned" },
         { "title": "A redesigned model picker with search and favorites, where you choose how hard the agent thinks for each chat", "status": "planned" },
         { "title": "Chat options in one sheet", "status": "planned" },
         { "title": "Say so when the server does not have the model you picked", "status": "planned" },
@@ -77,7 +80,8 @@
         { "title": "Saved chats open at once, and you can type while reconnecting", "status": "planned" },
         { "title": "Home Screen quick actions", "status": "planned" },
         { "title": "Each chat shows its approval policy: nothing when every command asks, a quiet note when the gateway decides, amber when approvals are off, and \"unknown\" when it cannot be read", "status": "planned" },
-        { "title": "A compact New chat button", "status": "planned" }
+        { "title": "A compact New chat button", "status": "planned" },
+        { "title": "Export a chat as a file and copy its ID, with a warning that the file can hold secrets", "status": "planned" }
       ]
     },
     {
@@ -92,13 +96,14 @@
         { "title": "Profiles on each host, and all profiles' chats together", "status": "planned" },
         { "title": "Projects: chats grouped by folder", "status": "planned" },
         { "title": "See where each chat came from (Pocketgate, CLI, Telegram, Discord), filter by it, or hide a source", "status": "planned" },
-        { "title": "Unread and Active filters; chat rows show a reply preview and tool and file counts", "status": "planned" },
+        { "title": "Unread and Active filters; chat rows show tool and file counts", "status": "planned" },
         { "title": "Two chats side by side on iPad", "status": "planned" },
         { "title": "Hide the chat list on iPad", "status": "planned" },
         { "title": "Settings grouped into sections", "status": "planned" },
         { "title": "More ways to sign in: single sign-on, Cloudflare Access tokens and proxy headers", "status": "planned" },
         { "title": "Sign-in links that open Pocketgate ready to connect", "status": "planned" },
-        { "title": "Pocketgate on Mac, from the iPad app", "status": "planned" }
+        { "title": "Pocketgate on Mac, from the iPad app", "status": "planned" },
+        { "title": "Change a chat's working folder after a confirm; every approval shows the folder", "status": "planned" }
       ]
     },
     {
@@ -109,12 +114,13 @@
       "items": [
         { "title": "Bots home: each profile as a bot with its own chat", "status": "planned" },
         { "title": "Tasks board for Hermes Kanban: see and edit tasks in one place, and a chat's tasks shown in the chat", "status": "planned" },
-        { "title": "Scheduled jobs: create and edit, review runs, run now, pause, mute", "status": "planned" },
+        { "title": "Scheduled jobs: create and edit, review runs, run now, pause, mute; advanced settings are shown and never lost when you edit the prompt", "status": "planned" },
         { "title": "Alerts when a job fails or finishes, if you turn them on, with failed jobs and server status shown in Needs you", "status": "planned" },
-        { "title": "Gateway section in Settings (no new tab): stats, token usage and plan limits, providers, models, skills, connectors and logs", "status": "planned" },
-        { "title": "Manage your host from the app: connect providers and keys, pick helper, image and video models, install skills, add connectors, install and update plugins, change settings", "status": "planned" },
-        { "title": "Edit a profile's personality and settings", "status": "planned" },
-        { "title": "Every host change shows what will change and on which host before you confirm; keys, installs, restarts and deletions also ask for Face ID, Touch ID or fingerprint", "status": "planned" }
+        { "title": "Gateway section in Settings (no new tab): stats, token usage and plan limits, providers, models, skills, connectors and logs; the context ring shows a dot when a limit is near", "status": "planned" },
+        { "title": "Manage your host from the app: connect providers and keys, pick helper, image and video models, install skills, add connectors, install and update plugins from a pinned release (never automatically), change settings", "status": "planned" },
+        { "title": "Edit a profile's personality, settings and default working folder", "status": "planned" },
+        { "title": "Every host change shows what will change and on which host before you confirm; keys, installs, restarts and deletions also ask for Face ID, Touch ID or fingerprint", "status": "planned" },
+        { "title": "Inbox: scheduled-job results as a filter in Chats; reply to one to keep going", "status": "planned" }
       ]
     },
     {
@@ -127,8 +133,9 @@
         { "title": "Conversation mode: talk back and forth, hands-free, while Pocketgate is open", "status": "planned" },
         { "title": "A voice for each bot", "status": "planned" },
         { "title": "Dictation through your Hermes host or your own speech server", "status": "planned" },
-        { "title": "Live voice calls with the provider you choose; your host issues a short-lived token and the audio goes straight to that provider", "status": "planned" },
-        { "title": "Calls keep going with the screen locked and are saved as chats", "status": "planned" }
+        { "title": "Live voice calls with the provider you choose; your host issues a short-lived token and the audio goes straight to that provider; a dropped network reconnects the call", "status": "planned" },
+        { "title": "Calls keep going with the screen locked and are saved as chats", "status": "planned" },
+        { "title": "Voice messages: hold to record, slide to lock, pause or cancel", "status": "planned" }
       ]
     },
     {
@@ -153,8 +160,9 @@
         { "title": "Pocketgate as a web app your host serves over HTTPS, installable from the browser; approvals still need the hold", "status": "planned" },
         { "title": "Chat tabs and separate windows", "status": "planned" },
         { "title": "Chat timeline: step through an agent's commands and files", "status": "planned" },
-        { "title": "Keyboard shortcuts, including ⌘1 to ⌘9 to switch chats and ⌘⇧[ and ⌘⇧] for the previous and next chat", "status": "planned" },
-        { "title": "Pair phone and computer with a QR code and a four-word check to carry your saved gateways across", "status": "planned" }
+        { "title": "Keyboard shortcuts, including ⌘1 to ⌘9 to switch chats and ⌘⇧[ and ⌘⇧] for the previous and next chat; the Up arrow recalls what you sent", "status": "planned" },
+        { "title": "Pair phone and computer with a QR code and a four-word check to carry your saved gateways across", "status": "planned" },
+        { "title": "Try Pocketgate in your browser with sample data", "status": "planned" }
       ]
     },
     {
@@ -180,7 +188,8 @@
         { "title": "Alerts from your own host straight to Pocketgate, with no third-party app: deny, answer or reply from the alert, and see which chat it is; ntfy and Pushover stay as a fallback", "status": "planned" },
         { "title": "A wake phrase detected on the phone while Pocketgate is open; nothing is sent until you say it", "status": "planned" },
         { "title": "More languages", "status": "planned" },
-        { "title": "Sign in on the dashboard's own page (needs a Hermes change)", "status": "planned" }
+        { "title": "Sign in on the dashboard's own page (needs a Hermes change)", "status": "planned" },
+        { "title": "See which bot holds which resource", "status": "planned" }
       ]
     }
   ]
