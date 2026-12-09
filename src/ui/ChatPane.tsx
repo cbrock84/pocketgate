@@ -23,6 +23,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MAX_QUEUED } from '../core/chatStore';
+import { suggestions } from '../core/slashCommands';
 import { statusSlot } from '../core/contextUsage';
 import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
 import { sizeLabel } from '../core/attachmentRules';
@@ -257,6 +258,24 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   };
 
   const queued = chats.queued(id);
+
+  // "/" commands: read once per connection, offered while the first word is typed.
+  useEffect(() => {
+    void chats.loadCommands();
+  }, [chats]);
+  const offered = state.busy ? [] : suggestions(draft, chats.commands());
+  const pickCommand = (name: string) => {
+    haptic.tap();
+    setDraft(`/${name} `);
+    input.current?.focus();
+  };
+  // A command that fills the box (Hermes "prefill") lands in the store's draft.
+  const storeDraft = chats.draft(id);
+  useEffect(() => {
+    if (storeDraft !== '' && storeDraft !== draft) setDraftState(storeDraft);
+    // Only a change made in the store should pull the box along.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeDraft]);
   const [steerError, setSteerError] = useState<string | null>(null);
   const queueDraft = () => {
     if (!chats.queue(id, draft)) {
@@ -475,6 +494,25 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
             ))}
           </View>
         ) : null}
+        {offered.length > 0 ? (
+          <View style={styles.commands} accessibilityRole="menu" accessibilityLabel="Commands">
+            {offered.map((c) => (
+              <Pressable
+                key={c.name}
+                accessibilityRole="menuitem"
+                accessibilityLabel={`/${c.name}${c.own ? ', your command' : ''}${c.description ? `, ${c.description}` : ''}`}
+                onPress={() => pickCommand(c.name)}
+                style={({ pressed }) => [styles.command, pressed && { backgroundColor: t.raised }]}
+              >
+                <Text style={styles.commandName}>/{c.name}</Text>
+                <Text numberOfLines={1} style={styles.commandDesc}>
+                  {c.description}
+                </Text>
+                {c.own ? <Text style={styles.commandOwn}>Yours</Text> : null}
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
         {queued.length > 0 ? (
           <View style={styles.queued} accessibilityLabel={`${queued.length} queued`}>
             {queued.map((q, i) => (
@@ -655,6 +693,11 @@ const useStyles = themed((t) =>
     },
     composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
     busyActions: { flexDirection: 'row', gap: 6 },
+    commands: { borderRadius: radius.card, backgroundColor: t.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.divider, overflow: 'hidden' },
+    command: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 14 },
+    commandName: { fontFamily: font.semibold, fontSize: 15, color: t.text },
+    commandDesc: { flex: 1, fontSize: 13, color: t.muted },
+    commandOwn: { fontFamily: font.bold, fontSize: 11, color: t.accent },
     queued: { gap: 6 },
     queuedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingLeft: 12, paddingRight: 4, borderRadius: 18, backgroundColor: t.chipBg },
     queuedLabel: { fontFamily: font.bold, fontSize: 12, color: t.muted },

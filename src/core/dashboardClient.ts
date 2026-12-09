@@ -59,6 +59,7 @@ import {
   parseUsage,
   type ServerSource,
 } from './serverStats';
+import { BLOCKED_COMMANDS, parseCatalog, parseDirective, splitCommand, type CommandResult, type SlashCommand } from './slashCommands';
 import { RpcError, RpcRefused, RpcSocket, type OpenSocket, type RpcEvent, type ServerRequest } from './rpcSocket';
 
 export interface DashboardClientOptions {
@@ -602,6 +603,38 @@ export class DashboardClient implements Gateway {
     // delivery, so only an explicit `delivered: false` is safe to send again.
     if (result.status === 'rejected') return generation === undefined || result.delivered === false ? 'ended' : 'unknown';
     return 'unknown';
+  }
+
+  async commands(): Promise<SlashCommand[]> {
+    const socket = await this.connection();
+    return parseCatalog(await socket.call('commands.catalog', {}));
+  }
+
+  async runCommand(storedId: string, name: string, arg: string): Promise<CommandResult> {
+    const socket = await this.connection();
+    const sessionId = await this.runtime(socket, storedId);
+    const typed = arg ? `/${name} ${arg}` : `/${name}`;
+    let target = name;
+    let rest = arg;
+    // One alias hop at most: a quick-command alias names another command.
+    for (let hop = 0; hop < 2; hop++) {
+      if (BLOCKED_COMMANDS.has(target)) throw new HermesError(`Pocketgate doesn’t run /${target}. Approvals stay a press and hold.`);
+      let raw: unknown;
+      try {
+        raw = await socket.call('slash.exec', { session_id: sessionId, command: rest ? `/${target} ${rest}` : `/${target}` });
+      } catch (e) {
+        // Skills, bundles and commands that wait for input go through command.dispatch (Hermes answers 4018).
+        if (!(e instanceof RpcError) || e.code !== 4018) throw e;
+        raw = await socket.call('command.dispatch', { name: target, arg: rest, session_id: sessionId });
+      }
+      const result = parseDirective(raw, typed);
+      if (result.kind !== 'alias') return result;
+      const next = splitCommand(result.target.startsWith('/') ? result.target : `/${result.target}`);
+      if (!next) return { kind: 'none' };
+      target = next.name;
+      rest = [next.arg, rest].filter(Boolean).join(' ');
+    }
+    return { kind: 'none' };
   }
 
   async resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void> {

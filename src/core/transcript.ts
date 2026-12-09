@@ -70,7 +70,9 @@ export interface ChatState {
 export type LocalAction =
   | { type: 'local.send'; text: string; attachments?: string[] }
   | { type: 'local.steered'; text: string }
-  | { type: 'local.note'; text: string }
+  | { type: 'local.note'; text: string; tone?: 'info' | 'error' }
+  | { type: 'local.command'; text: string }
+  | { type: 'local.commandOutput'; text: string }
   | { type: 'local.promptSending'; itemId: string }
   | { type: 'local.promptResolved'; itemId: string; outcome: 'answered' | 'skipped' }
   | { type: 'local.promptFailed'; itemId: string; message: string }
@@ -154,7 +156,15 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return withItem(state, (id) => ({ kind: 'user', id, text: action.text, steer: true }));
 
     case 'local.note':
-      return withItem(state, (id) => ({ kind: 'notice', id, text: action.text, tone: 'info' }));
+      return withItem(state, (id) => ({ kind: 'notice', id, text: action.text, tone: action.tone ?? 'info' }));
+
+    case 'local.command':
+      // A "/" command as typed; it starts no run, so the composer stays free.
+      return withItem(state, (id) => ({ kind: 'user', id, text: action.text }));
+
+    case 'local.commandOutput':
+      // What the gateway printed. Shown on this phone only; Hermes keeps no transcript row for it.
+      return withItem(state, (id) => ({ kind: 'assistant', id, text: action.text, streaming: false }));
 
     case 'local.history':
       return { ...initialChatState, title: state.title, usage: state.usage, todos: state.todos, items: action.items, nextId: action.items.length + 1 };

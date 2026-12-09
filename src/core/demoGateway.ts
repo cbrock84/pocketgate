@@ -8,6 +8,7 @@
  */
 
 import type { Effort, EffortReading } from './modelPicker';
+import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import { demoServer } from './demoServer';
@@ -319,6 +320,21 @@ export class DemoGateway implements Gateway {
 
   async stopRun(runId: string): Promise<void> {
     this.cancels.get(runId)?.();
+  }
+
+  async commands(): Promise<SlashCommand[]> {
+    return [
+      { name: 'tidy', description: 'Your own command: clear caches older than a week', own: true },
+      { name: 'help', description: 'What this gateway can do', own: false },
+      { name: 'usage', description: 'Tokens and cost for this chat', own: false },
+    ];
+  }
+
+  async runCommand(_sessionId: string, name: string): Promise<CommandResult> {
+    if (name === 'tidy') return { kind: 'send', message: 'Clear caches older than a week.', display: '/tidy' };
+    if (name === 'usage') return { kind: 'output', text: 'Demo mode: no tokens used. On your own gateway this shows the chat’s tokens and cost.' };
+    if (name === 'help') return { kind: 'output', text: 'Demo mode. Type / to see the commands your own gateway accepts.' };
+    throw new Error(`/${name} is not a command on this gateway.`);
   }
 
   /** The demo agent takes every note while a reply runs. */

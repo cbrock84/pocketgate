@@ -7,6 +7,7 @@
  * The store owns the streams and folds their events through `chatReducer`.
  */
 
+import { BLOCKED_COMMANDS, splitCommand, type SlashCommand } from './slashCommands';
 import { ChatMarks, type MarksStore } from './chatMarks';
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
 import type { Attachment, CompressResult, Gateway, StreamHandle } from './gateway';
@@ -435,15 +436,74 @@ export class ChatStore {
     await this.resync();
   }
 
-  send(sessionId: string, text: string): boolean {
+  /** The gateway's "/" commands, read once per connection (null until read, [] when it has none). */
+  private commandList: SlashCommand[] | null = null;
+  private commandsLoading: Promise<void> | null = null;
+
+  commands(): readonly SlashCommand[] {
+    return this.commandList ?? [];
+  }
+
+  loadCommands(): Promise<void> {
+    if (this.commandList !== null || !this.gateway.commands) return Promise.resolve();
+    this.commandsLoading ??= this.gateway.commands().then(
+      (list) => {
+        this.commandList = list;
+        this.emit();
+      },
+      () => {
+        this.commandsLoading = null; // try again next time
+      },
+    );
+    return this.commandsLoading;
+  }
+
+  /** A known command, or a blocked one typed by hand (refused, never sent as text). */
+  private commandIn(text: string): { name: string; arg: string } | null {
+    const cmd = splitCommand(text);
+    if (!cmd || !this.gateway.runCommand) return null;
+    if (BLOCKED_COMMANDS.has(cmd.name) || this.commands().some((c) => c.name === cmd.name)) return cmd;
+    return null;
+  }
+
+  /** Run a "/" command: its output shows in the chat; one that becomes a prompt is sent. */
+  async runCommand(sessionId: string, name: string, arg: string): Promise<void> {
+    const typed = arg ? `/${name} ${arg}` : `/${name}`;
+    this.setDraft(sessionId, '');
+    this.loaded.add(sessionId);
+    this.dispatch(sessionId, { type: 'local.command', text: typed });
+    try {
+      if (BLOCKED_COMMANDS.has(name)) throw new Error(`Pocketgate doesn’t run /${name}. Approvals stay a press and hold.`);
+      const result = await this.gateway.runCommand!(sessionId, name, arg);
+      if (result.kind === 'output') {
+        // Command output is laid out for a terminal: keep its lines and columns.
+        const text = result.text.includes('\n') ? '```\n' + result.text.replace(/```/g, 'ˋˋˋ') + '\n```' : result.text;
+        this.dispatch(sessionId, { type: 'local.commandOutput', text });
+      }
+      else if (result.kind === 'prefill') {
+        this.setDraft(sessionId, result.message);
+        this.emit();
+      } else if (result.kind === 'send') this.send(sessionId, result.message, result.display);
+      else this.dispatch(sessionId, { type: 'local.note', text: `${typed} ran.` });
+    } catch (e) {
+      this.dispatch(sessionId, { type: 'local.note', text: (e as Error).message, tone: 'error' });
+    }
+  }
+
+  send(sessionId: string, text: string, display?: string): boolean {
     const trimmed = text.trim();
     const files = this.files(sessionId);
     if ((trimmed === '' && files.length === 0) || this.get(sessionId).busy || this.disposed) return false;
+    const command = display === undefined && files.length === 0 ? this.commandIn(trimmed) : null;
+    if (command) {
+      void this.runCommand(sessionId, command.name, command.arg);
+      return true;
+    }
     this.drafts.delete(sessionId);
     this.draftStore?.save(Object.fromEntries(this.drafts));
     this.pendingFiles.delete(sessionId);
     this.loaded.add(sessionId);
-    this.dispatch(sessionId, { type: 'local.send', text: trimmed, attachments: files.map((f) => f.name) });
+    this.dispatch(sessionId, { type: 'local.send', text: display ?? trimmed, attachments: files.map((f) => f.name) });
     let reload = false;
     const handle = this.gateway.sendMessage(
       sessionId,
