@@ -8,6 +8,7 @@
  */
 
 import type { ApprovalPolicy } from './approvalPolicy';
+import { locateTurn, type TurnAddress } from './editResend';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import type { Effort, EffortReading } from './modelPicker';
 import type { CommandResult, SlashCommand } from './slashCommands';
@@ -158,6 +159,34 @@ export class DemoGateway implements Gateway {
     this.sessions = this.sessions.filter((s) => s.summary.id !== id);
   }
 
+  async locateTurn(sessionId: string, ordinal: number, text: string): Promise<TurnAddress | null> {
+    const rows = this.find(sessionId).messages.map((m, i) => ({ rowId: i + 1, role: m.role, text: m.content }));
+    return locateTurn(rows, ordinal, text);
+  }
+
+  async forkChat(sessionId: string, count: number): Promise<{ sessionId: string; title: string }> {
+    const source = this.find(sessionId);
+    const kept: HistoryMessage[] = [];
+    let visible = 0;
+    for (const m of source.messages) {
+      const shown = (m.role === 'user' || m.role === 'assistant') && m.content.trim() !== '';
+      if (shown && visible >= count) break;
+      if (shown) visible += 1;
+      kept.push({ ...m });
+    }
+    const title = `${source.summary.title ?? 'Chat'} (edited)`;
+    const created = await this.createSession(title);
+    const session = this.find(created.id);
+    session.messages = kept;
+    session.turns = source.turns;
+    session.summary.messageCount = kept.length;
+    return { sessionId: created.id, title };
+  }
+
+  async canReplace(): Promise<boolean> {
+    return true;
+  }
+
   async completePath(sessionId: string, query: string): Promise<PathItem[] | null> {
     this.find(sessionId);
     const word = completionWord(query);
@@ -185,8 +214,16 @@ export class DemoGateway implements Gateway {
     return this.find(sessionId).messages.map((m) => ({ ...m }));
   }
 
-  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void, attachments?: readonly Attachment[]): StreamHandle {
+  sendMessage(
+    sessionId: string,
+    text: string,
+    onEvent: (event: ChatEvent) => void,
+    attachments?: readonly Attachment[],
+    options?: { truncateBeforeRowId?: number },
+  ): StreamHandle {
     const session = this.find(sessionId);
+    // Demo row ids are 1-based message positions (see locateTurn above).
+    if (options?.truncateBeforeRowId !== undefined) session.messages = session.messages.slice(0, options.truncateBeforeRowId - 1);
     const runId = `demo-run-${this.nextId++}`;
     let cancelled = false;
     let wake: (() => void) | undefined;

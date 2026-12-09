@@ -20,13 +20,14 @@
  * Read from hermes-agent main c8187f24 (canonical_sessions.py), not run live.
  */
 
+import { locateTurn, parseTranscriptRows, type TranscriptRow, type TurnAddress } from './editResend';
 import { parseApprovalPolicy, type ApprovalPolicy } from './approvalPolicy';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import { parseTodos } from './todos';
 import { parseEffort, type Effort, type EffortReading } from './modelPicker';
 import { parseContextUsage, type ContextUsage } from './contextUsage';
 import { checkDashboard } from './diagnostics';
-import { parseAlertsView, parseCapabilities, type HostAlertsSource } from './hostAlerts';
+import { parseAlertsView, parseCapabilities, versionAtLeast, type HostAlertsSource } from './hostAlerts';
 import type {
   ApprovalChoice,
   ApprovalRequest,
@@ -253,6 +254,8 @@ export function toTurnEvent(event: RpcEvent): ChatEvent | null {
 interface Submit {
   text: string;
   attachments: readonly Attachment[];
+  /** Replace from here: Hermes cuts the chat before this stored user row (destructive; confirmed by the person). */
+  truncateBeforeRowId?: number;
 }
 
 export class DashboardClient implements Gateway {
@@ -530,6 +533,44 @@ export class DashboardClient implements Gateway {
     else this.sessionCwds.delete(storedId);
   }
 
+  async locateTurn(sessionId: string, ordinal: number, text: string): Promise<TurnAddress | null> {
+    // The display transcript with compacted turns, oldest first: what session.branch counts over.
+    const rows: TranscriptRow[] = [];
+    const page = 500;
+    for (let offset = 0; offset < page * 40; offset += page) {
+      const body = await this.request(
+        'GET',
+        `/api/sessions/${encodeURIComponent(sessionId)}/messages?include_compacted=true&order=oldest&inline_images=false&limit=${page}&offset=${offset}`,
+      );
+      const got = parseTranscriptRows(body);
+      rows.push(...got);
+      if (got.length < page) break;
+    }
+    return locateTurn(rows, ordinal, text);
+  }
+
+  async forkChat(sessionId: string, count: number): Promise<{ sessionId: string; title: string }> {
+    const socket = await this.connection();
+    const runtimeId = await this.runtime(socket, sessionId);
+    if (this.generations.has(runtimeId)) {
+      // Gateway sessions (Hermes 1.0's default) branch through session.mutate, which needs the
+      // session's revision; not built until it can be tried on a live 1.0 gateway.
+      throw new HermesError('Edit as a new chat isn’t available on this gateway’s session setup yet. Copy the message into a new chat instead.');
+    }
+    const body = obj(await socket.call('session.branch', { session_id: runtimeId, count }));
+    const stored = str(body.stored_session_id);
+    const runtime = str(body.session_id);
+    if (!stored || !runtime) throw new HermesError('The gateway did not say which chat it made. Pull to refresh the chat list.');
+    this.runtimeIds.set(stored, runtime);
+    this.noteCwd(stored, socket, body);
+    return { sessionId: stored, title: str(body.title) ?? 'Edited chat' };
+  }
+
+  async canReplace(): Promise<boolean> {
+    const v = await this.versions().catch(() => null);
+    return !!v?.hermes && v.hermes !== '0.0.0' && versionAtLeast(v.hermes, '1.0.0') === true;
+  }
+
   async getApprovalPolicy(): Promise<ApprovalPolicy> {
     const socket = await this.connection();
     try {
@@ -769,6 +810,7 @@ export class DashboardClient implements Gateway {
     this.noteCwd(storedId, socket, resumed);
     const id = str(resumed.session_id) ?? storedId;
     this.runtimeIds.set(storedId, id);
+    this.noteGeneration(id, resumed.execution_generation);
     return id;
   }
 
@@ -865,8 +907,14 @@ export class DashboardClient implements Gateway {
     });
   }
 
-  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void, attachments?: readonly Attachment[]): StreamHandle {
-    return this.watchTurn(sessionId, { text, attachments: attachments ?? [] }, onEvent);
+  sendMessage(
+    sessionId: string,
+    text: string,
+    onEvent: (event: ChatEvent) => void,
+    attachments?: readonly Attachment[],
+    options?: { truncateBeforeRowId?: number },
+  ): StreamHandle {
+    return this.watchTurn(sessionId, { text, attachments: attachments ?? [], truncateBeforeRowId: options?.truncateBeforeRowId }, onEvent);
   }
 
   /** Watch a run this app did not start, or lost when it was closed. Ends at once when nothing is running. */
@@ -1005,7 +1053,9 @@ export class DashboardClient implements Gateway {
       if (submit) {
         const refs = await this.upload(socket, runtimeId, submit.attachments);
         const text = refs.length > 0 ? [submit.text, ...refs].filter((part) => part !== '').join('\n') : submit.text;
-        await socket.call('prompt.submit', { session_id: runtimeId, text });
+        const cut =
+          submit.truncateBeforeRowId !== undefined ? { truncate_before_row_id: submit.truncateBeforeRowId, confirm_truncate: true } : {};
+        await socket.call('prompt.submit', { session_id: runtimeId, text, ...cut });
       } else {
         const partial = str(obj(resumed.inflight).assistant);
         if (partial) onEvent({ type: 'assistant.delta', runId: runtimeId, delta: partial });

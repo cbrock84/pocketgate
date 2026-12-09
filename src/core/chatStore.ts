@@ -7,6 +7,7 @@
  * The store owns the streams and folds their events through `chatReducer`.
  */
 
+import { userOrdinal, type TurnAddress } from './editResend';
 import { BLOCKED_COMMANDS, splitCommand, type SlashCommand } from './slashCommands';
 import { ChatMarks, type MarksStore } from './chatMarks';
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
@@ -516,6 +517,56 @@ export class ChatStore {
     );
     this.own(sessionId, handle, () => reload);
     return true;
+  }
+
+  /**
+   * Edit and resend (D75): where the edited message sits in the stored chat.
+   * Throws a plain sentence when it can't be found or reads differently there.
+   */
+  private async locateEdit(sessionId: string, itemId: string): Promise<TurnAddress> {
+    const state = this.get(sessionId);
+    const item = state.items.find((i) => i.id === itemId);
+    const ordinal = userOrdinal(state.items, itemId);
+    if (!item || item.kind !== 'user' || ordinal === null || !this.gateway.locateTurn) {
+      throw new Error('This message can’t be edited.');
+    }
+    if (state.busy) throw new Error('Wait for the reply to finish, or stop it, then edit.');
+    const address = await this.gateway.locateTurn(sessionId, ordinal, item.text);
+    if (!address) throw new Error('This chat changed on the gateway. Pull down to reload it, then edit again.');
+    return address;
+  }
+
+  /** A new chat with everything before the edited message, then the edit sent there. The original is untouched. */
+  async editAsNewChat(sessionId: string, itemId: string, text: string): Promise<{ sessionId: string; title: string }> {
+    const trimmed = text.trim();
+    if (trimmed === '') throw new Error('Type the edited message first.');
+    if (!this.gateway.forkChat) throw new Error('This gateway can’t make an edited copy of a chat.');
+    const address = await this.locateEdit(sessionId, itemId);
+    // The first message has nothing before it to keep: the edit simply starts a new chat.
+    const fork =
+      address.count > 0
+        ? await this.gateway.forkChat(sessionId, address.count)
+        : await this.gateway.createSession().then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
+    await this.load(fork.sessionId).catch(() => undefined);
+    this.send(fork.sessionId, trimmed);
+    return fork;
+  }
+
+  /** Replace from here: cut this chat at the edited message on the gateway, then send the edit. Confirmed by the person first. */
+  async replaceFrom(sessionId: string, itemId: string, text: string): Promise<void> {
+    const trimmed = text.trim();
+    if (trimmed === '') throw new Error('Type the edited message first.');
+    if (!(await this.gateway.canReplace?.())) throw new Error('Replace from here needs Hermes 1.0 or later on your gateway.');
+    const address = await this.locateEdit(sessionId, itemId);
+    if (address.rowId === null) throw new Error('This gateway didn’t say where the message is stored, so it can’t be replaced. Edit as a new chat instead.');
+    this.dispatch(sessionId, { type: 'local.truncate', itemId });
+    this.loaded.add(sessionId);
+    this.dispatch(sessionId, { type: 'local.send', text: trimmed });
+    const handle = this.gateway.sendMessage(sessionId, trimmed, (event) => this.dispatch(sessionId, event), [], {
+      truncateBeforeRowId: address.rowId,
+    });
+    // Whatever happens, read the chat back from the gateway after: the cut happened there, not only here.
+    this.own(sessionId, handle, () => true);
   }
 
   async stop(sessionId: string): Promise<void> {

@@ -77,6 +77,8 @@ export type LocalAction =
   | { type: 'local.promptResolved'; itemId: string; outcome: 'answered' | 'skipped' }
   | { type: 'local.promptFailed'; itemId: string; message: string }
   | { type: 'local.history'; items: ChatItem[] }
+  /** Replace from here: drop this item and everything after it, before the edit is sent. */
+  | { type: 'local.truncate'; itemId: string }
   | { type: 'local.approvalSending'; itemId: string }
   | { type: 'local.approvalResolved'; itemId: string; choice: ApprovalChoice }
   | { type: 'local.approvalFailed'; itemId: string; message: string }
@@ -140,6 +142,11 @@ function notice(state: ChatState, text: string, tone: 'info' | 'error'): ChatSta
 
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
+    case 'local.truncate': {
+      const at = state.items.findIndex((i) => i.id === action.itemId);
+      return at < 0 ? state : { ...state, items: state.items.slice(0, at) };
+    }
+
     case 'local.send':
       return {
         ...withItem(state, (id) => ({

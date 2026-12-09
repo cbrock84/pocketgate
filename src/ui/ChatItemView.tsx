@@ -26,16 +26,21 @@ interface Props {
   onAnswer(itemId: string, answer: PromptAnswer): void;
   /** The chat this row belongs to; keeps read-aloud state per chat. */
   chatId?: string;
+  /** Edit and resend this message (1.2, D75). Shown as a visible action on the newest message; a long press opens it on any. */
+  onEdit?(itemId: string): void;
+  /** Show the visible Edit action under this message. */
+  editAction?: boolean;
 }
 
-export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer }: Props) {
+export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer, onEdit, editAction = false }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const reading = useReadingMetrics();
   switch (row.kind) {
-    case 'user':
-      return (
-        <View style={[styles.bubble, styles.user]}>
+    case 'user': {
+      const editable = !!onEdit && !row.steer && !row.attachments?.length && row.text.trim() !== '';
+      const bubble = (
+        <View style={[styles.bubble, styles.user, editable && styles.fill]}>
           {row.steer ? <Text style={styles.steerLabel}>Note during the turn</Text> : null}
           {row.text ? (
             <Text selectable style={[styles.text, { color: t.userText, fontSize: reading.body, lineHeight: reading.lineHeight }]}>
@@ -52,6 +57,36 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer 
           ))}
         </View>
       );
+      if (!editable) return bubble;
+      return (
+        <View style={styles.userWrap}>
+          <Pressable
+            style={styles.userPress}
+            onLongPress={() => {
+              haptic.light();
+              onEdit!(row.id);
+            }}
+            accessibilityActions={[{ name: 'edit', label: 'Edit and resend' }]}
+            onAccessibilityAction={(e) => e.nativeEvent.actionName === 'edit' && onEdit!(row.id)}
+          >
+            {bubble}
+          </Pressable>
+          {editAction ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Edit and resend this message"
+              onPress={() => {
+                haptic.tap();
+                onEdit!(row.id);
+              }}
+              style={({ pressed }) => [styles.editAction, pressed && { opacity: 0.6 }]}
+            >
+              <Text style={styles.actionText}>Edit</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      );
+    }
     case 'assistant':
       return (
         <View style={styles.agentWrap}>
@@ -261,6 +296,10 @@ const useStyles = themed((t) =>
   agentWrap: { alignSelf: 'flex-start', maxWidth: '88%' },
   actions: { flexDirection: 'row', gap: 18, paddingHorizontal: 8, marginBottom: 4 },
   action: { minHeight: 28, justifyContent: 'center' },
+  userWrap: { alignItems: 'flex-end' },
+  userPress: { maxWidth: '88%' },
+  fill: { maxWidth: '100%' },
+  editAction: { minHeight: 44, minWidth: 44, paddingHorizontal: 8, justifyContent: 'center', alignItems: 'flex-end', marginTop: -6 },
   actionText: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
   waiting: {
     flexDirection: 'row',

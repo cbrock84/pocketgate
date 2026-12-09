@@ -34,6 +34,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - See the agent's task list pinned above the message box while it works, with how many steps are done.
 - Type @ to pick a file or folder from the chat's own folder. Pocketgate never lists anything outside it.
 - See how your gateway handles risky commands (asks first, smart checks, or never asks) in Chat options. Pocketgate shows the setting and never changes it.
+- Edit a message and resend it: tap Edit under your newest message, or long-press any message. By default the edit goes to a new chat that keeps everything before it, and the original stays as it was. On Hermes 1.0 or later you can instead replace the chat from that message on, after a confirm.
 - See what changed after each update, once, and again any time from Settings > What's new.
 
 ### Changed

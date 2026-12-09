@@ -137,6 +137,15 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const loadError = chats.loadError(id);
   const rows = useMemo(() => toRows(state.items), [state.items]);
   const finalReplies = useMemo(() => finalReplyIds(rows, state.busy), [rows, state.busy]);
+  // Edit and resend (D75): the newest message gets a visible Edit; any message opens it with a long press.
+  const canEdit = typeof gateway.locateTurn === 'function' && !state.busy;
+  const lastUserId = useMemo(() => {
+    for (let i = state.items.length - 1; i >= 0; i--) {
+      const it = state.items[i]!;
+      if (it.kind === 'user' && !it.steer) return it.id;
+    }
+    return null;
+  }, [state.items]);
 
   const pending = state.items.find(
     (i) => i.kind === 'approval' && (i.status === 'pending' || i.status === 'sending'),
@@ -456,6 +465,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
               row={item}
               chatId={id}
               actions={finalReplies.has(item.id)}
+              onEdit={canEdit ? (itemId) => router.push({ pathname: '/edit-message', params: { id, item: itemId } }) : undefined}
+              editAction={item.id === lastUserId}
               onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
               onReview={(itemId) =>
                 setDismissed((d) => {
