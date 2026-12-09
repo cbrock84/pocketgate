@@ -23,7 +23,7 @@
 import { locateTurn, parseTranscriptRows, type EditTarget, type TranscriptRow, type TurnAddress } from './editResend';
 import { parseApprovalPolicy, type ApprovalPolicy } from './approvalPolicy';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
-import { joinFolder, parseFileText, parseListing, type FileContent, type FolderEntry } from './chatFiles';
+import { joinFolder, usableFolder, parseFileText, parseListing, type FileContent, type FolderEntry } from './chatFiles';
 import { parseTodos } from './todos';
 import { parseEffort, type Effort, type EffortReading } from './modelPicker';
 import { parseContextUsage, type ContextUsage } from './contextUsage';
@@ -539,12 +539,24 @@ export class DashboardClient implements Gateway {
    */
   async chatFolder(sessionId: string): Promise<string | null> {
     try {
-      const cwd = str(obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}`)).cwd)?.trim();
-      if (cwd) return cwd;
+      const cwd = str(obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}`)).cwd);
+      if (cwd?.trim()) return usableFolder(cwd);
     } catch (e) {
       if (!(e instanceof HermesError) || e.status !== 404) throw e;
     }
-    return this.sessionCwds.get(sessionId)?.cwd ?? null;
+    return usableFolder(this.sessionCwds.get(sessionId)?.cwd);
+  }
+
+  /** A file route; a 404 means the file is gone or the gateway predates Hermes 1.0's file routes. */
+  private async fsRequest(path: string): Promise<unknown> {
+    try {
+      return await this.request('GET', path);
+    } catch (e) {
+      if (e instanceof HermesError && e.status === 404) {
+        throw new HermesError('Hermes couldn’t find this, or the gateway is older than Hermes 1.0 and doesn’t share files.');
+      }
+      throw e;
+    }
   }
 
   private async filePath(sessionId: string, rel: string): Promise<string> {
@@ -559,7 +571,7 @@ export class DashboardClient implements Gateway {
     const folder = await this.chatFolder(sessionId);
     const path = folder ? joinFolder(folder, rel) : null;
     if (!folder || path === null) throw new HermesError('That folder is outside the chat’s folder.');
-    const raw = obj(await this.request('GET', `/api/fs/list?path=${encodeURIComponent(path)}`));
+    const raw = obj(await this.fsRequest(`/api/fs/list?path=${encodeURIComponent(path)}`));
     if (str(raw.error)) throw new HermesError(raw.error === 'ENOENT' ? 'This folder is gone.' : `Hermes could not read this folder (${str(raw.error)}).`);
     return parseListing(raw, folder);
   }
@@ -567,7 +579,7 @@ export class DashboardClient implements Gateway {
   async readFile(sessionId: string, rel: string): Promise<FileContent> {
     const path = await this.filePath(sessionId, rel);
     const content = parseFileText(
-      await this.request('GET', `/api/fs/read-text?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`),
+      await this.fsRequest(`/api/fs/read-text?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`),
     );
     if (!content) throw new HermesError('Hermes sent this file in a shape Pocketgate does not know.');
     return content;
@@ -575,8 +587,8 @@ export class DashboardClient implements Gateway {
 
   async fileDataUrl(sessionId: string, rel: string): Promise<string> {
     const path = await this.filePath(sessionId, rel);
-    const url = str(obj(await this.request('GET', `/api/fs/read-data-url?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`)).dataUrl);
-    if (!url || !/^data:[\w.+-]+\/[\w.+-]+;base64,/.test(url)) throw new HermesError('Hermes did not send this file.');
+    const url = str(obj(await this.fsRequest(`/api/fs/read-data-url?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`)).dataUrl);
+    if (!url || !/^data:[\w.+-]+\/[\w.+-]+(;[\w.+-]+=[\w.+-]+)*;base64,/.test(url)) throw new HermesError('Hermes did not send this file.');
     return url;
   }
 

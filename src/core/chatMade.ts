@@ -81,7 +81,7 @@ export function madeInChat(items: readonly ChatItem[], folder: string | null): {
   const files = new Map<string, MadeFile>();
   const pages: MadePage[] = [];
   for (const item of items) {
-    if (item.kind === 'tool' && folder && WRITE_TOOLS.has(item.tool) && item.status !== 'failed') {
+    if (item.kind === 'tool' && folder && WRITE_TOOLS.has(item.tool) && item.status === 'done') {
       for (const path of pathsOf(item)) {
         const rel = confine(path, folder);
         if (rel === null) continue;

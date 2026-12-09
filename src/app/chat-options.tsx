@@ -102,7 +102,7 @@ export default function ChatOptions() {
           <Row
             label="Files and folder"
             hint={gateway.chatFolder ? 'What your agent made, and the chat’s folder' : 'Pages your agent drew in this chat'}
-            onPress={act(() => router.push({ pathname: '/files', params: { id } }))}
+            onPress={act(() => router.replace({ pathname: '/files', params: { id } }))}
           />
         </View>
       </View>

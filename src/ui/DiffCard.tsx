@@ -82,7 +82,7 @@ function FileLines({ file }: { file: DiffFile }) {
             key={i}
             style={l.kind === 'add' ? styles.lineAdd : l.kind === 'del' ? styles.lineDel : l.kind === 'hunk' ? styles.lineHunk : undefined}
           >
-            {l.kind === 'add' ? '+ ' : l.kind === 'del' ? '− ' : l.kind === 'hunk' ? '' : '  '}
+            {l.kind === 'add' ? '+ ' : l.kind === 'del' ? '- ' : l.kind === 'hunk' ? '' : '  '}
             {l.text}
             {i < file.lines.length - 1 ? '\n' : ''}
           </Text>

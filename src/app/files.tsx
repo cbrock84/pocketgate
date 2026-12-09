@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { splitRel, type FolderEntry } from '../core/chatFiles';
@@ -29,6 +29,18 @@ export default function Files() {
   const [entries, setEntries] = useState<FolderEntry[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [page, setPage] = useState<MadePage | null>(null);
+  const [folderError, setFolderError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  // Android back goes Up a folder before it closes the sheet.
+  useEffect(() => {
+    if (dir === '') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setDir(splitRel(dir).parent);
+      return true;
+    });
+    return () => sub.remove();
+  }, [dir]);
 
   // Opened straight from a link (or after a restart), the chat may not be read yet.
   useEffect(() => {
@@ -38,14 +50,19 @@ export default function Files() {
   useEffect(() => {
     if (!canBrowse) return;
     let live = true;
+    setFolderError(null);
     gateway.chatFolder!(id).then(
       (got) => live && setFolder(got),
-      () => live && setFolder(null),
+      (e: Error) => {
+        if (!live) return;
+        setFolder(null);
+        setFolderError(e.message || 'Couldn’t reach your gateway.');
+      },
     );
     return () => {
       live = false;
     };
-  }, [gateway, id, canBrowse]);
+  }, [gateway, id, canBrowse, attempt]);
 
   useEffect(() => {
     if (!folder) return;
@@ -59,7 +76,11 @@ export default function Files() {
     return () => {
       live = false;
     };
-  }, [gateway, id, folder, dir]);
+  }, [gateway, id, folder, dir, attempt]);
+  const retry = () => {
+    haptic.tap();
+    setAttempt((n) => n + 1);
+  };
 
   const made = useMemo(() => madeInChat(items, folder ?? null), [items, folder]);
   const open = (rel: string) => {
@@ -115,8 +136,13 @@ export default function Files() {
         ) : folder === null ? (
           <View style={[styles.card, styles.note]}>
             <Text style={styles.small}>
-              {canBrowse ? 'This chat has no working folder on the gateway.' : 'This gateway doesn’t share its files. Folder browsing needs Hermes 1.0 or later.'}
+              {folderError
+                ? `Couldn’t read this chat’s folder. ${folderError}`
+                : canBrowse
+                  ? 'Hermes didn’t name a working folder for this chat that Pocketgate can open. It won’t open every file on your gateway.'
+                  : 'This gateway doesn’t share its files. Folder browsing needs Hermes 1.0 or later.'}
             </Text>
+            {folderError ? <Retry onPress={retry} /> : null}
           </View>
         ) : (
           <>
@@ -126,7 +152,10 @@ export default function Files() {
             <View style={styles.card}>
               {!atTop ? <Row glyph="↰" label="Up" divider={false} onPress={() => setDir(splitRel(dir).parent)} /> : null}
               {error ? (
-                <Text style={[styles.small, styles.note]}>{error}</Text>
+                <View style={styles.note}>
+                  <Text style={styles.small}>{error}</Text>
+                  <Retry onPress={retry} />
+                </View>
               ) : entries === null ? (
                 <ActivityIndicator style={styles.spinner} />
               ) : entries.length === 0 ? (
@@ -150,12 +179,22 @@ export default function Files() {
                 ))
               )}
             </View>
+            {entries && entries.length >= 500 ? <Text style={styles.small}>Showing the first 500 items in this folder.</Text> : null}
           </>
         )}
       </View>
 
       {page ? <PageSheet page={page.page} onClose={() => setPage(null)} /> : null}
     </ScrollView>
+  );
+}
+
+function Retry({ onPress }: { onPress(): void }) {
+  const styles = useStyles();
+  return (
+    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => [styles.retry, pressed && { opacity: 0.6 }]}>
+      <Text style={styles.retryText}>Try again</Text>
+    </Pressable>
   );
 }
 
@@ -208,5 +247,7 @@ const useStyles = themed((t) =>
     small: { fontSize: 13, lineHeight: 19, color: t.muted },
     chevron: { fontSize: 20, color: t.muted },
     spinner: { paddingVertical: 16 },
+    retry: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+    retryText: { fontFamily: font.semibold, fontSize: 15, color: t.link },
   }),
 );

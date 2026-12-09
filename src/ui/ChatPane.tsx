@@ -160,8 +160,9 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const canEdit = typeof gateway.locateTurn === 'function' && !state.busy;
   // Review choices go only under the newest reply, and only once the turn has ended.
   const lastReplyId = useMemo(() => {
-    for (let i = rows.length - 1; i >= 0; i--) if (rows[i]!.kind === 'assistant') return rows[i]!.id;
-    return null;
+    // Only when that reply is the last thing in the chat: after a failed turn or a newer message, the choices go away.
+    const last = rows[rows.length - 1];
+    return last && last.kind === 'assistant' ? last.id : null;
   }, [rows]);
   const lastUserId = useMemo(() => {
     for (let i = state.items.length - 1; i >= 0; i--) {
@@ -495,7 +496,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
               onDraft={
                 item.id === lastReplyId && !state.busy
                   ? (text) => {
-                      setDraft(text);
+                      // Never throw away what the person already typed: add the choice after it.
+                      setDraft(draft.trim() === '' ? text : `${draft.trimEnd()}\n\n${text}`);
                       input.current?.focus();
                     }
                   : undefined

@@ -52,7 +52,10 @@ describe('pathInReply', () => {
     expect(pathInReply('src/app.ts', '/srv/app')).toBe('src/app.ts');
     expect(pathInReply('README.md', null)).toBe('README.md');
     expect(pathInReply('src/app.ts:12', '/srv/app')).toBe('src/app.ts');
-    expect(pathInReply('./docs/', '/srv/app')).toBe('docs');
+    expect(pathInReply('./docs/', '/srv/app')).toBeNull();
+    expect(pathInReply('docs/setup.md', '/srv/app')).toBe('docs/setup.md');
+    expect(pathInReply('Dockerfile', '/srv/app')).toBe('Dockerfile');
+    expect(pathInReply('deploy/compose.yml', '/srv/app')).toBe('deploy/compose.yml');
     expect(pathInReply('/srv/app/src/a.ts', '/srv/app')).toBe('src/a.ts');
     expect(pathInReply('/etc/passwd', '/srv/app')).toBeNull();
     expect(pathInReply('../secret.txt', '/srv/app')).toBeNull();
@@ -61,6 +64,9 @@ describe('pathInReply', () => {
     expect(pathInReply('https://example.com/a.js', '/srv/app')).toBeNull();
     expect(pathInReply('--force', '/srv/app')).toBeNull();
     expect(pathInReply('$HOME/x.txt', '/srv/app')).toBeNull();
+    for (const notPath of ['console.log', '1.2.0', '0.5', 'and/or', 'true/false', 'application/json', 'example.com', 'Math.max', '@scope/pkg', 'docs/', './', 'src/routes']) {
+      expect(pathInReply(notPath, '/srv/app')).toBeNull();
+    }
   });
 });
 

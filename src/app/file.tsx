@@ -11,7 +11,7 @@ import { Markdown } from '../ui/Markdown';
 import { font, mono, radius, themed } from '../ui/theme';
 
 /** Longest text shown at once; the rest is a tap away in Save a copy. */
-const SHOW_CHARS = 120_000;
+const SHOW_CHARS = 60_000;
 
 type Loaded = { kind: 'content'; content: FileContent } | { kind: 'image'; uri: string } | { kind: 'error'; message: string };
 
@@ -92,7 +92,7 @@ function Body({ loaded, kind, bottom, onSave }: { loaded: Loaded | null; kind: R
   if (loaded.kind === 'image') {
     return (
       <View style={[styles.flex, styles.pad, { paddingBottom: bottom + 16 }]}>
-        <Image accessibilityIgnoresInvertColors source={{ uri: loaded.uri }} resizeMode="contain" style={styles.flex} />
+        <ImageView uri={loaded.uri} onSave={onSave} />
       </View>
     );
   }
@@ -125,10 +125,38 @@ function Body({ loaded, kind, bottom, onSave }: { loaded: Loaded | null; kind: R
   return (
     <ScrollView style={styles.flex} contentContainerStyle={[styles.pad, { paddingBottom: bottom + 24, gap: 12 }]}>
       <ScrollView horizontal style={styles.code} contentContainerStyle={styles.codeInner}>
-        <Text style={[styles.codeText, mono]}>{text}</Text>
+        <Text selectable style={[styles.codeText, mono]}>{text}</Text>
       </ScrollView>
       {cut}
     </ScrollView>
+  );
+}
+
+function ImageView({ uri, onSave }: { uri: string; onSave?: () => void }) {
+  const styles = useStyles();
+  const [broken, setBroken] = useState(false);
+  if (broken) {
+    return (
+      <View style={styles.binary}>
+        <Text style={styles.body}>This picture didn’t load here. Some formats, such as HEIC on Android, can’t be shown.</Text>
+        {onSave ? (
+          <Pressable accessibilityRole="button" onPress={onSave} style={({ pressed }) => [styles.button, pressed && { opacity: 0.7 }]}>
+            <Text style={styles.buttonText}>Save a copy</Text>
+          </Pressable>
+        ) : null}
+      </View>
+    );
+  }
+  return (
+    <Image
+      accessible
+      accessibilityLabel="Picture from the chat's folder"
+      accessibilityIgnoresInvertColors
+      source={{ uri }}
+      resizeMode="contain"
+      onError={() => setBroken(true)}
+      style={styles.flex}
+    />
   );
 }
 

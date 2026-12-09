@@ -52,3 +52,18 @@ describe('parseDiff', () => {
     expect(parseDiff('just words')).toEqual([]);
   });
 });
+
+describe('parseDiff with miscounted hunks', () => {
+  it('keeps lines past an undercounted hunk header', () => {
+    const [f] = parseDiff('--- a/x.ts\n+++ b/x.ts\n@@ -1,2 +1,2 @@\n ctx\n-old\n+one\n+two\n+three\n');
+    expect(f!.added).toBe(3);
+    expect(f!.removed).toBe(1);
+  });
+  it('starts the next file when an overcounted hunk runs into its header', () => {
+    const files = parseDiff('--- a/x.ts\n+++ b/x.ts\n@@ -1,9 +1,9 @@\n-a\n+b\n--- a/y.ts\n+++ b/y.ts\n@@ -1 +1 @@\n-c\n+d\n');
+    expect(files.map((f) => [f.path, f.added, f.removed])).toEqual([
+      ['x.ts', 1, 1],
+      ['y.ts', 1, 1],
+    ]);
+  });
+});

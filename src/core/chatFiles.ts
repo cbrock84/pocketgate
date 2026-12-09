@@ -25,6 +25,21 @@ export type FileContent =
 
 const MAX_ENTRIES = 500;
 
+/**
+ * The chat's folder as Hermes reported it, when it is safe to treat as one: an
+ * absolute path with no "." or ".." segment, and not the root of the host or a
+ * drive (that would open every file the host can read).
+ */
+export function usableFolder(cwd: string | null | undefined): string | null {
+  const c = (cwd ?? '').trim();
+  const posix = c.startsWith('/');
+  const drive = /^[A-Za-z]:[\\/]/.test(c);
+  if (!posix && !drive) return null;
+  const parts = c.slice(posix ? 1 : 3).split(/[\\/]+/).filter(Boolean);
+  if (parts.length === 0 || parts.some((p) => p === '.' || p === '..' || /[\u0000-\u001f]/.test(p))) return null;
+  return c;
+}
+
 /** The chat folder with a relative path appended, or null when the path would leave the folder. */
 export function joinFolder(folder: string, rel: string): string | null {
   const clean = rel.replace(/^\.\/+/, '').replace(/\/+$/, '');
@@ -94,13 +109,29 @@ export function fileKind(name: string): FileKind {
  */
 export function pathInReply(text: string, folder: string | null): string | null {
   const t = text.trim().replace(/:\d+(:\d+)?$/, ''); // src/app.ts:12 opens the file
-  if (!t || t.length > 300 || /\s/.test(t) || /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || t.startsWith('-')) return null;
-  if (!/\//.test(t) && !/\.[A-Za-z0-9]{1,8}$/.test(t)) return null;
-  if (/[<>"|*?`$]/.test(t)) return null;
+  if (!t || t.length > 300 || /\s/.test(t) || /^[a-z][a-z0-9+.-]*:\/\//i.test(t) || /^[-@]/.test(t)) return null;
+  if (/[<>"|*?`$]/.test(t) || t.endsWith('/')) return null; // a folder, not a file
+  const name = t.split(/[\\/]/).pop() ?? '';
+  const ext = /\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1]?.toLowerCase();
+  const named = BARE_FILES.has(name);
+  if (!named && (!ext || !FILE_EXTS.has(ext))) return null;
+  // Without a slash, ".log" is far more often console.log than a log file.
+  if (!/[\\/]/.test(t) && !named && AMBIGUOUS_EXTS.has(ext!)) return null;
   if (t.startsWith('/') || /^[A-Za-z]:[\\/]/.test(t)) return folder ? relativeTo(folder, t) || null : null;
-  const rel = t.replace(/^\.\//, '').replace(/\/$/, '');
+  const rel = t.replace(/^\.\//, '');
   return insideFolder(rel) ? rel : null;
 }
+
+const FILE_EXTS: ReadonlySet<string> = new Set(
+  (
+    'ts tsx js jsx mjs cjs json jsonc md mdx markdown txt log csv tsv yml yaml toml ini cfg conf env lock xml html htm css scss sass less svg ' +
+    'py rb go rs java kt kts swift m mm c h cc cpp hpp cs php pl lua r sql sh bash zsh fish ps1 bat dart scala ex exs erl hs ml clj vue svelte astro ' +
+    'gradle properties plist pbxproj tf hcl proto graphql gql ipynb rst tex adoc ' +
+    'png jpg jpeg gif webp heic bmp ico pdf mp4 mov m4v webm mp3 m4a wav ogg opus flac zip tar gz tgz'
+  ).split(' '),
+);
+const AMBIGUOUS_EXTS: ReadonlySet<string> = new Set(['log', 'm', 'r', 'h', 'c']);
+const BARE_FILES: ReadonlySet<string> = new Set(['Dockerfile', 'Makefile', 'Procfile', 'Gemfile', 'Rakefile', 'Justfile', 'LICENSE', 'README', 'CHANGELOG', '.gitignore', '.env', '.dockerignore']);
 
 /** Name and parent of a relative path, for titles and Up. */
 export function splitRel(rel: string): { name: string; parent: string } {

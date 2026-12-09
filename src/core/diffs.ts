@@ -46,27 +46,36 @@ export function parseDiff(text: string): DiffFile[] {
     return f;
   };
 
-  for (const raw of text.replace(/\r\n?/g, '\n').split('\n')) {
-    if (file && (oldLeft > 0 || newLeft > 0)) {
-      if (raw.startsWith('+') && newLeft > 0) {
-        newLeft--;
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  // Inside a hunk until a line that is not part of one. The header's counts are
+  // a hint only: agents often miscount, so +/-/space lines keep coming after
+  // they run out, and a "--- "/"+++ " pair always opens the next file.
+  let inHunk = false;
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!;
+    if (file && inHunk) {
+      const header = raw.startsWith('--- ') && (lines[i + 1] ?? '').startsWith('+++ ');
+      if (raw.startsWith('+') && !header) {
+        newLeft = Math.max(0, newLeft - 1);
         file.added++;
         push(file, { kind: 'add', text: raw.slice(1) });
         continue;
       }
-      if (raw.startsWith('-') && oldLeft > 0) {
-        oldLeft--;
+      if (raw.startsWith('-') && !header) {
+        oldLeft = Math.max(0, oldLeft - 1);
         file.removed++;
         push(file, { kind: 'del', text: raw.slice(1) });
         continue;
       }
-      if ((raw.startsWith(' ') || raw === '') && oldLeft > 0 && newLeft > 0) {
-        oldLeft--;
-        newLeft--;
+      // A blank line is context only while the counts say lines remain; otherwise it ends the diff.
+      if (raw.startsWith(' ') || (raw === '' && oldLeft > 0 && newLeft > 0)) {
+        oldLeft = Math.max(0, oldLeft - 1);
+        newLeft = Math.max(0, newLeft - 1);
         push(file, { kind: 'ctx', text: raw.slice(1) });
         continue;
       }
       if (raw.startsWith('\\')) continue; // "\ No newline at end of file"
+      inHunk = false;
       oldLeft = 0;
       newLeft = 0;
     }
@@ -103,6 +112,7 @@ export function parseDiff(text: string): DiffFile[] {
       if (!file) file = start('file');
       oldLeft = hunk[1] === undefined ? 1 : Number(hunk[1]);
       newLeft = hunk[2] === undefined ? 1 : Number(hunk[2]);
+      inHunk = true;
       push(file, { kind: 'hunk', text: raw });
     }
   }
