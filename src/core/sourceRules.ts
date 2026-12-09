@@ -74,7 +74,7 @@ export function findSmallTargets(source: string, min = MIN_TAP): SourceFinding[]
   let m: RegExpExecArray | null;
   while ((m = re.exec(source))) {
     const tag = openingTag(source, m.index);
-    const names = [...tag.matchAll(/styles\.(\w+)/g)].map((x) => x[1]);
+    const names = [...tag.matchAll(/styles\.(\w+)/g)].map((x) => x[1] ?? '');
     const slop = slopOf(tag);
     for (const name of new Set(names)) {
       const body = styleBody(source, name);

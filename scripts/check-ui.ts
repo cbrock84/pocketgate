@@ -7,7 +7,7 @@ import { join, relative } from 'node:path';
 
 import { findBannedWords, findSmallTargets } from '../src/core/sourceRules';
 
-const ROOT = join(__dirname, '..');
+const ROOT = process.cwd();
 
 function* files(dir: string): Generator<string> {
   for (const name of readdirSync(dir)) {
