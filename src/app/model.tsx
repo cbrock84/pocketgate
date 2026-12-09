@@ -7,6 +7,7 @@ import type { ModelChoice, ModelList } from '../core/gateway';
 import { modelKey, modelNotice, modelSections } from '../core/modelPicker';
 import { toggleFavorite, useModelFavorites } from '../platform/modelFavorites';
 import { EffortDial } from '../ui/EffortDial';
+import { forgetCachedModels } from '../ui/modelCache';
 import { useGateway } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
@@ -60,6 +61,7 @@ export default function Model() {
         return;
       }
       haptic.success();
+      forgetCachedModels(gateway);
       if (result.warning) Alert.alert('Switched', result.warning, [{ text: 'OK', onPress: () => router.back() }]);
       else router.back();
     } catch (e) {

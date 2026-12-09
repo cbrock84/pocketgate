@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { EFFORT_CHOICES, effortLabel, type Effort } from '../core/modelPicker';
@@ -14,22 +15,35 @@ import { font, radius, themed } from './theme';
 export function EffortDial({ gateway, sessionId }: { gateway: Gateway; sessionId: string }) {
   const styles = useStyles();
   const [effort, setEffort] = useState<Effort | null | undefined>(undefined);
+  const [scope, setScope] = useState<'chat' | 'default'>('chat');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    let live = true;
-    if (!gateway.getEffort) return setEffort(null);
-    gateway.getEffort(sessionId).then(
-      (e) => live && setEffort(e),
-      () => live && setEffort(null),
-    );
-    return () => {
-      live = false;
-    };
-  }, [gateway, sessionId]);
+  // Read again whenever the sheet comes back into view, so two sheets never disagree.
+  useFocusEffect(
+    useCallback(() => {
+      let live = true;
+      if (!gateway.getEffort) {
+        setEffort(null);
+        return;
+      }
+      gateway.getEffort(sessionId).then(
+        (e) => {
+          if (!live) return;
+          setEffort(e?.level ?? null);
+          if (e) setScope(e.scope);
+        },
+        () => live && setEffort(null),
+      );
+      return () => {
+        live = false;
+      };
+    }, [gateway, sessionId]),
+  );
 
-  if (!gateway.setEffort || effort === null || effort === undefined) return null;
+  if (!gateway.setEffort || effort === null) return null;
+  // Hold the dial's place while it loads so the list below does not jump.
+  if (effort === undefined) return <View style={styles.placeholder} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />;
 
   const choices = EFFORT_CHOICES.some((c) => c.id === effort) ? EFFORT_CHOICES : [...EFFORT_CHOICES, { id: effort, label: effortLabel(effort) }];
 
@@ -42,6 +56,7 @@ export function EffortDial({ gateway, sessionId }: { gateway: Gateway; sessionId
     setError(null);
     try {
       await gateway.setEffort!(sessionId, next);
+      setScope('chat');
     } catch (e) {
       haptic.error();
       setEffort(before);
@@ -63,6 +78,7 @@ export function EffortDial({ gateway, sessionId }: { gateway: Gateway; sessionId
               accessibilityRole="radio"
               accessibilityLabel={`Thinking: ${c.label}`}
               accessibilityState={{ checked: on, disabled: saving }}
+              disabled={saving}
               onPress={() => void pick(c.id)}
               style={[styles.segment, on && styles.segmentOn]}
             >
@@ -73,7 +89,10 @@ export function EffortDial({ gateway, sessionId }: { gateway: Gateway; sessionId
           );
         })}
       </View>
-      <Text style={[styles.hint, error ? styles.error : null]}>{error ?? 'More thinking is slower and uses more tokens. Applies to this chat only.'}</Text>
+      <Text style={[styles.hint, error ? styles.error : null]}>{error ??
+          (scope === 'default'
+            ? 'Your gateway’s default. Pick a level to set it for this chat only. More thinking is slower and uses more tokens.'
+            : 'More thinking is slower and uses more tokens. Applies to this chat only.')}</Text>
     </View>
   );
 }
@@ -81,6 +100,7 @@ export function EffortDial({ gateway, sessionId }: { gateway: Gateway; sessionId
 const useStyles = themed((t) =>
   StyleSheet.create({
     block: { gap: 8 },
+    placeholder: { height: 124 },
     label: { fontFamily: font.bold, fontSize: 13, color: t.muted, textTransform: 'uppercase', letterSpacing: 1 },
     segments: { flexDirection: 'row', backgroundColor: t.surface, borderRadius: radius.card, padding: 4, gap: 4 },
     segment: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: radius.card - 4, paddingHorizontal: 4 },

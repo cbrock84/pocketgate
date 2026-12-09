@@ -6,7 +6,7 @@
  * Screens only see this interface, so demo mode exercises the same UI paths.
  */
 
-import type { Effort } from './modelPicker';
+import type { Effort, EffortReading } from './modelPicker';
 import type { ContextUsage } from './contextUsage';
 import type { HostAlertsSource } from './hostAlerts';
 
@@ -76,6 +76,10 @@ export interface ModelList {
   model: string;
   provider: string;
   choices: ModelChoice[];
+  /** `model`/`provider` are this chat's own (its live session was asked), not the gateway default. */
+  forChat?: boolean;
+  /** The current provider's model list was not available (cold cache), so "missing" can't be judged. */
+  catalogUnknown?: boolean;
 }
 
 export type CheckStatus = 'ok' | 'failed' | 'skipped';
@@ -105,7 +109,7 @@ export interface Gateway {
   /** Close any open connection. Called when the person switches gateways or signs out. */
   dispose?(): void;
   /** How hard the agent thinks in this chat (Hermes `reasoning`), or null when the gateway can't say. Dashboard and demo only. */
-  getEffort?(sessionId: string): Promise<Effort | null>;
+  getEffort?(sessionId: string): Promise<EffortReading | null>;
   /** Set this chat's reasoning level; never the gateway's default. */
   setEffort?(sessionId: string, effort: Effort): Promise<void>;
   /** The full stored record of one chat as JSON text (1.2 export). Dashboard and demo only. */

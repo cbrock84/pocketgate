@@ -32,7 +32,7 @@ export function modelSections(choices: readonly ModelChoice[], query: string, fa
 
 /** A plain sentence when this chat's model is not among what the gateway offers now. */
 export function modelNotice(list: ModelList): string | null {
-  if (!list.model) return null;
+  if (!list.model || list.catalogUnknown) return null;
   const offered = list.choices.some((c) => c.model === list.model && c.provider === list.provider);
   if (offered) return null;
   return `Your gateway no longer offers ${list.model}${list.provider ? ` from ${list.provider}` : ''}, or isn’t signed in to it. Replies may fail until you pick another model.`;
@@ -66,6 +66,12 @@ export function parseEffort(raw: unknown): Effort | null {
 }
 
 export const effortLabel = (e: Effort) => LABELS[e];
+
+/** A level, and whether it is this chat's own or the gateway's default (chat not live yet). */
+export interface EffortReading {
+  level: Effort;
+  scope: 'chat' | 'default';
+}
 
 export function parseFavorites(raw: string | null): Set<string> {
   try {

@@ -220,6 +220,7 @@ describe('models and files', () => {
     expect(await client(server).listModels('stored-1')).toEqual({
       model: 'grok-5',
       provider: 'xai',
+      forChat: false,
       choices: [
         { model: 'grok-5', provider: 'xai', providerName: 'xAI', current: true, price: '$3 in · $15 out' },
         { model: 'grok-5-mini', provider: 'xai', providerName: 'xAI', current: false, price: 'Free' },

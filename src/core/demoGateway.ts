@@ -7,7 +7,7 @@
  * here touches the network. Every reply is labeled as a demo in the UI.
  */
 
-import type { Effort } from './modelPicker';
+import type { Effort, EffortReading } from './modelPicker';
 import type { ContextUsage } from './contextUsage';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import { demoServer } from './demoServer';
@@ -342,7 +342,7 @@ export class DemoGateway implements Gateway {
       })),
       { model: 'demo-reasoner', provider: 'demo-two', providerName: 'Second demo provider', current: this.model === 'demo-reasoner', price: '$1 in · $4 out' },
     ];
-    return { model: this.model, provider: this.provider, choices };
+    return { model: this.model, provider: this.provider, choices, forChat: true };
   }
 
   /** Scripted context figures: a little fuller with every message, until compressed. */
@@ -364,8 +364,9 @@ export class DemoGateway implements Gateway {
     return { ok: true, usage: this.usageOf(session) };
   }
 
-  async getEffort(sessionId: string): Promise<Effort | null> {
-    return this.efforts.get(sessionId) ?? 'medium';
+  async getEffort(sessionId: string): Promise<EffortReading | null> {
+    const own = this.efforts.get(sessionId);
+    return own ? { level: own, scope: 'chat' } : { level: 'medium', scope: 'default' };
   }
 
   async setEffort(sessionId: string, effort: Effort): Promise<void> {

@@ -69,7 +69,9 @@ export default function ChatOptions() {
               </Text>
               {notice ? <Text style={styles.notice}>{notice}</Text> : null}
             </View>
-            <Text style={styles.chevron}>›</Text>
+            <Text importantForAccessibility="no" accessibilityElementsHidden style={styles.chevron}>
+              ›
+            </Text>
           </Pressable>
         </View>
       ) : null}

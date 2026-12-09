@@ -1,5 +1,5 @@
 import { MenuView } from '@react-native-menu/menu';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
@@ -28,6 +28,7 @@ import { sizeLabel } from '../core/attachmentRules';
 import { finalReplyIds, toRows } from '../core/rows';
 import { stopSpeaking } from '../platform/speech';
 import { modelNotice } from '../core/modelPicker';
+import { cachedModels } from './modelCache';
 import { confirmAllow } from '../platform/allowLock';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { dictationAvailable, useDictation } from '../platform/dictation';
@@ -138,18 +139,22 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) ? pendingApproval : null;
   const othersNeeding = [...chats.waitingChats()].filter((other) => other !== id).length;
   // Say so when the gateway no longer offers this chat's model (1.2). Checked on open and when a run ends; never resumes the chat.
+  // Only a chat's own model counts (forChat): the gateway default says nothing about this chat.
   const [modelMissing, setModelMissing] = useState<string | null>(null);
-  useEffect(() => {
-    if (!gateway.listModels || state.busy) return;
-    let live = true;
-    gateway.listModels(id).then(
-      (list) => live && setModelMissing(modelNotice(list) ? list.model : null),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [gateway, id, state.busy]);
+  useFocusEffect(
+    useCallback(() => {
+      setModelMissing(null);
+      if (!gateway.listModels || state.busy) return;
+      let live = true;
+      cachedModels(gateway, id).then(
+        (list) => live && setModelMissing(list.forChat && modelNotice(list) ? list.model : null),
+        () => undefined,
+      );
+      return () => {
+        live = false;
+      };
+    }, [gateway, id, state.busy]),
+  );
   const slot = statusSlot({ othersNeeding, usage: state.usage, modelMissing });
 
   // Tell a screen reader when a reply finishes, once, not on every token.
@@ -292,7 +297,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
       ) : null}
       {slot ? <StatusSlotBar slot={slot} onPress={() =>
             slot.kind === 'model'
-              ? router.push({ pathname: '/chat-options', params: { id, title: state.title || title || '' } })
+              ? router.push({ pathname: '/model', params: { id } })
               : setSheet(slot.kind === 'needs' ? 'active' : 'context')
           } /> : null}
       {/* The list's own box, so "Latest" sits just above the composer whatever its height and with the keyboard up. */}
@@ -607,3 +612,4 @@ const useStyles = themed((t) =>
     sendArrow: { fontFamily: font.heavy, fontSize: 20, color: t.scheme === 'light' ? '#FFFFFF' : t.bg, marginTop: -2 },
   }),
 );
+

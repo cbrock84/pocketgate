@@ -65,3 +65,9 @@ describe('parseFavorites', () => {
     expect(parseFavorites('{')).toEqual(new Set());
   });
 });
+
+describe('modelNotice when the catalog is unknown', () => {
+  it('stays quiet when the gateway has not listed its provider\'s models yet', () => {
+    expect(modelNotice({ ...list([], 'm1', 'a'), catalogUnknown: true })).toBeNull();
+  });
+});

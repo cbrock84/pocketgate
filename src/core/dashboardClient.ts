@@ -14,7 +14,7 @@
  * stored transcript is reloaded when the turn ends (as D9 does).
  */
 
-import { parseEffort, type Effort } from './modelPicker';
+import { parseEffort, type Effort, type EffortReading } from './modelPicker';
 import { parseContextUsage, type ContextUsage } from './contextUsage';
 import { checkDashboard } from './diagnostics';
 import { parseAlertsView, parseCapabilities, type HostAlertsSource } from './hostAlerts';
@@ -398,21 +398,39 @@ export class DashboardClient implements Gateway {
     await this.request('DELETE', `/api/sessions/${encodeURIComponent(id)}`);
   }
 
-  async getEffort(sessionId: string): Promise<Effort | null> {
+  /**
+   * Never resumes a chat just to read: resuming builds an agent, can evict idle
+   * sessions and can auto-continue an interrupted turn. A chat this app has not
+   * opened live shows the gateway's default until a level is picked.
+   */
+  async getEffort(sessionId: string): Promise<EffortReading | null> {
     const socket = await this.connection();
+    const known = this.runtimeIds.get(sessionId);
     try {
-      const body = obj(await socket.call('config.get', { key: 'reasoning', session_id: await this.runtime(socket, sessionId) }));
-      return parseEffort(body.value);
+      const body = obj(await socket.call('config.get', known ? { key: 'reasoning', session_id: known } : { key: 'reasoning' }));
+      const level = parseEffort(body.value);
+      return level ? { level, scope: known ? 'chat' : 'default' } : null;
     } catch (e) {
       if (e instanceof RpcError) return null; // An older Hermes without session reasoning.
       throw e;
     }
   }
 
-  /** Session-scoped by default on the server: a pick here never rewrites config.yaml. */
+  /** Session-scoped on the server: a pick here never rewrites config.yaml. */
   async setEffort(sessionId: string, effort: Effort): Promise<void> {
     const socket = await this.connection();
-    await socket.call('config.set', { key: 'reasoning', value: effort, session_id: await this.runtime(socket, sessionId) });
+    const set = async (fresh: boolean) => {
+      const id = await this.runtime(socket, sessionId, fresh);
+      // An empty session id makes Hermes write the global default: refuse rather than send it.
+      if (!id) throw new HermesError('This chat has no live session on the gateway yet. Send a message, then try again.');
+      await socket.call('config.set', { key: 'reasoning', value: effort, session_id: id });
+    };
+    try {
+      await set(false);
+    } catch (e) {
+      if (!(e instanceof RpcError) || !this.runtimeIds.has(sessionId)) throw e;
+      await set(true); // The server restarted and forgot the runtime id.
+    }
   }
 
   async exportSession(sessionId: string): Promise<string> {
@@ -568,9 +586,12 @@ export class DashboardClient implements Gateway {
     const choices: ModelChoice[] = [];
     const current = str(body.model) ?? '';
     const currentProvider = str(body.provider) ?? '';
+    let catalogUnknown = false;
     for (const raw of Array.isArray(body.providers) ? body.providers : []) {
       const p = obj(raw);
       const provider = str(p.slug);
+      // A cold catalog cache lists the provider with no models: unknown, not "your model is gone".
+      if (provider === currentProvider && (!Array.isArray(p.models) || p.models.length === 0)) catalogUnknown = true;
       // A provider nobody signed in to cannot run a turn; leave it out rather than offer a dead end.
       if (!provider || p.authenticated === false) continue;
       const pricing = obj(p.pricing);
@@ -584,7 +605,7 @@ export class DashboardClient implements Gateway {
         choices.push(choice);
       }
     }
-    return { model: current, provider: currentProvider, choices };
+    return { model: current, provider: currentProvider, choices, forChat: !!known, ...(catalogUnknown ? { catalogUnknown } : {}) };
   }
 
   /**
