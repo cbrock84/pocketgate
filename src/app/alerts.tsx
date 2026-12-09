@@ -146,7 +146,7 @@ export default function Alerts() {
   return (
     <ScrollView style={styles.flex} contentContainerStyle={styles.screen} keyboardShouldPersistTaps="handled" automaticallyAdjustKeyboardInsets keyboardDismissMode="interactive">
       <Text style={styles.body}>
-        Get an alert when your agent waits for you, even with Pocketgate closed. Your Hermes host sends it through your own
+        Get an alert when your agent waits for you, even with Pocketgate closed. Your gateway sends it through your own
         ntfy topic or Pushover account. Nothing passes through us. Alerts never show the command.
       </Text>
 
@@ -164,7 +164,7 @@ export default function Alerts() {
           <Text style={styles.value}>{readiness}</Text>
           {caps === null ? (
             <>
-              <Text style={styles.small}>Run this on your host, then restart the Hermes gateway and dashboard:</Text>
+              <Text style={styles.small}>Run this on your gateway, then restart the Hermes gateway and dashboard:</Text>
               <Text selectable style={[styles.code, mono]}>
                 {installCommand(PLUGIN_REF)}
               </Text>
@@ -180,11 +180,11 @@ export default function Alerts() {
           <View style={styles.card}>
             <View style={styles.row}>
               <View style={styles.rowText}>
-                <Text style={styles.value}>Alerts on this host</Text>
+                <Text style={styles.value}>Alerts on this gateway</Text>
                 <Text style={styles.small}>{dirty ? 'Save your changes below first.' : view.configured ? statusLine(view) : 'Choose ntfy or Pushover below first.'}</Text>
               </View>
               <Switch
-                accessibilityLabel="Alerts on this host"
+                accessibilityLabel="Alerts on this gateway"
                 value={view.enabled}
                 disabled={!!busy || dirty || (!view.configured && !view.enabled)}
                 onValueChange={toggle}
@@ -242,14 +242,14 @@ export default function Alerts() {
                   <Button label="Make a new topic" variant="quiet" compact busy={busy === 'rotate'} onPress={rotate} />
                 </>
               ) : (
-                <Text style={styles.small}>Save to make a private topic for this host. You subscribe to it in the free ntfy app.</Text>
+                <Text style={styles.small}>Save to make a private topic for this gateway. You subscribe to it in the free ntfy app.</Text>
               )}
               <Pressable accessibilityRole="button" onPress={() => setAdvanced((a) => !a)} style={styles.disclosure}>
-                <Text style={styles.link}>{advanced ? 'Hide own server' : 'Use your own ntfy server'}</Text>
+                <Text style={styles.link}>{advanced ? 'Hide ntfy server' : 'Use your own ntfy server'}</Text>
               </Pressable>
               {advanced ? (
                 <>
-                  <Field label="Server" value={ntfyServer} onChangeText={setNtfyServer} placeholder="https://ntfy.sh" keyboardType="url" />
+                  <Field label="ntfy server" value={ntfyServer} onChangeText={setNtfyServer} placeholder="https://ntfy.sh" keyboardType="url" />
                   <Field
                     label={view.ntfyTokenSet ? 'Access token (saved; type to replace)' : 'Access token (optional)'}
                     value={ntfyToken}
@@ -292,11 +292,11 @@ export default function Alerts() {
                   </View>
                   <Switch accessibilityLabel="Name the chat" value={nameChat} onValueChange={setNameChat} trackColor={{ true: t.accent, false: t.border }} />
                 </View>
-                <Field label="Host label (optional)" value={label} onChangeText={setLabel} placeholder="Home server" maxLength={40} />
+                <Field label="Gateway label (optional)" value={label} onChangeText={setLabel} placeholder="Home" maxLength={40} />
               </View>
 
               {typedKeys ? (
-                <HoldButton label="Hold to save keys to your host" armedLabel="Tap again to save" onConfirm={() => void save()} disabled={!!busy} />
+                <HoldButton label="Hold to save keys to your gateway" armedLabel="Tap again to save" onConfirm={() => void save()} disabled={!!busy} />
               ) : (
                 <Button label="Save" busy={busy === 'save'} disabled={!dirty} onPress={() => void save()} />
               )}

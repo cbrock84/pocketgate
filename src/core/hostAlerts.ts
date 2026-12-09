@@ -129,7 +129,7 @@ export function versionAtLeast(version: string | null, min: string): boolean | n
  * A "0.0.0" version is a source checkout and says nothing, so the hook flag decides.
  */
 export function hostReadiness(caps: HostAlertsCapabilities | null): string | null {
-  if (!caps) return 'Install the Pocketgate plugin on your Hermes host first.';
+  if (!caps) return 'Install the Pocketgate plugin on your gateway first.';
   if (caps.inputHooks === false) return `This Hermes is too old for alerts. Update it to ${MIN_HERMES} or later.`;
   if (caps.inputHooks === null && versionAtLeast(caps.hermesVersion, MIN_HERMES) === false && caps.hermesVersion !== '0.0.0') {
     return `This Hermes (${caps.hermesVersion}) is too old for alerts. Update it to ${MIN_HERMES} or later.`;
@@ -159,7 +159,7 @@ export function alertLinkTarget(params: Record<string, string | string[] | undef
   const s = one(params.s);
   if (!g || !ALERT_ID.test(g)) return { error: 'This alert link is not one Pocketgate made.' };
   const gateway = book.gateways.find((x) => x.alertId === g);
-  if (!gateway) return { error: 'This alert came from a host that is not saved on this device.' };
+  if (!gateway) return { error: 'This alert came from a gateway that is not saved on this device.' };
   return { gatewayId: gateway.id, sessionId: s && SESSION_ID.test(s) ? s : null };
 }
 

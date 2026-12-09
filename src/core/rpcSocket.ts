@@ -47,7 +47,7 @@ export class RpcRefused extends Error {
   constructor(readonly code: number) {
     super(
       code === 4401
-        ? 'The dashboard refused the session token. Check HERMES_DASHBOARD_SESSION_TOKEN on the server.'
+        ? 'The dashboard refused the session token. Check HERMES_DASHBOARD_SESSION_TOKEN on the gateway.'
         : 'The dashboard refused this connection.',
     );
     this.name = 'RpcRefused';

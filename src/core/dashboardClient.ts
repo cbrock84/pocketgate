@@ -108,7 +108,7 @@ function approvalOf(request: ServerRequest): ApprovalRequest {
 
 function clip(text: string | undefined): string | undefined {
   if (text === undefined || text === '') return undefined;
-  return text.length > DETAIL_LIMIT ? `${text.slice(0, DETAIL_LIMIT)}\n… ${text.length - DETAIL_LIMIT} more characters on the server` : text;
+  return text.length > DETAIL_LIMIT ? `${text.slice(0, DETAIL_LIMIT)}\n… ${text.length - DETAIL_LIMIT} more characters on your gateway` : text;
 }
 
 function detailText(value: unknown): string | undefined {
@@ -806,7 +806,7 @@ export class DashboardClient implements Gateway {
     }
     if (e.type === 'error') {
       // A refused or failed turn ends here: no message.complete follows, and the composer must unlock.
-      onEvent({ type: 'error', message: str(e.payload.message) ?? 'The server reported an error.' });
+      onEvent({ type: 'error', message: str(e.payload.message) ?? 'Your gateway reported an error.' });
       return true;
     }
     if (e.type === 'clarify.request' || e.type === 'secret.request' || e.type === 'sudo.request') {

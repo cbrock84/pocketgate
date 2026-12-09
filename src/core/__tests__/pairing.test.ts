@@ -48,7 +48,7 @@ describe('parsePairing', () => {
     expect(parsePairing('https://evil.example/connect?url=https://a&k=x').ok).toBe(false);
     expect(parsePairing('pocketgate://connect?v=2&url=https%3A%2F%2Fa.example&k=x')).toMatchObject({ ok: false, message: expect.stringContaining('newer') });
     expect(parsePairing('pocketgate://connect?url=https%3A%2F%2Fa.example&u=admin')).toMatchObject({ ok: false, message: expect.stringContaining('no sign-in') });
-    expect(parsePairing('pocketgate://connect?k=x')).toMatchObject({ ok: false, message: expect.stringContaining('no server') });
+    expect(parsePairing('pocketgate://connect?k=x')).toMatchObject({ ok: false, message: expect.stringContaining('no gateway') });
     expect(parsePairing('pocketgate://connect?url=%E0%A4%A&k=x').ok).toBe(false);
   });
 

@@ -17,7 +17,7 @@
 import { HermesError, type FetchLike, type FetchResponseLike } from './hermesClient';
 
 export const REDIRECT_MESSAGE =
-  'The server answered with a redirect, so Pocketgate stopped before sending anything there. A proxy or sign-in page is probably in front of Hermes. Use the final https:// address of the gateway itself.';
+  'The gateway answered with a redirect, so Pocketgate stopped before sending anything there. A proxy or sign-in page is probably in front of Hermes. Use the final https:// address of the gateway itself.';
 
 function isRedirectRefusal(e: unknown): boolean {
   return e instanceof Error && /redirect/i.test(e.message) && !(e instanceof HermesError);

@@ -63,7 +63,7 @@ export function QrScanner({ visible, onScan, onClose }: { visible: boolean; onSc
         ) : null}
         <SafeAreaView style={styles.overlay} pointerEvents="box-none">
           <Text accessibilityRole="header" style={styles.title}>
-            Scan the code on your server
+            Scan the code on your gateway
           </Text>
           <View style={styles.frame} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />
           {denied ? (

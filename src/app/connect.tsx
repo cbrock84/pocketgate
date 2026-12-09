@@ -113,7 +113,7 @@ export default function Connect() {
       if (!detected.ok) return setMessage(detected.message);
       if (p.kind === 'key') {
         if (detected.transport === 'dashboard' && detected.signIn) {
-          return setMessage('This dashboard needs a sign-in code. On the server, run pocketgate-pair without --key.');
+          return setMessage('This dashboard needs a sign-in code. On your gateway, run pocketgate-pair without --key.');
         }
         return finish({ baseUrl: p.baseUrl, secret: p.key, transport: detected.transport }, p.name);
       }
@@ -155,7 +155,7 @@ export default function Connect() {
       // Treated as an empty clipboard.
     }
     const parsed = parsePairing(text);
-    if (!parsed.ok) return setMessage(text.trim() === '' ? 'Nothing to paste. Copy the code from your server first.' : parsed.message);
+    if (!parsed.ok) return setMessage(text.trim() === '' ? 'Nothing to paste. Copy the code from your gateway first.' : parsed.message);
     // The code is a sign-in: do not leave it on the clipboard for the next app to read.
     void Clipboard.setStringAsync('').catch(() => undefined);
     setMessage(null);
@@ -223,7 +223,7 @@ export default function Connect() {
           {editing ? `Update ${editing.name}` : 'Connect your gateway'}
         </Text>
         <Text style={styles.lede}>
-          {CAN_SCAN ? 'Scan the code your server shows. Nothing to type.' : 'Copy the code your server shows, then paste it here.'}
+          {CAN_SCAN ? 'Scan the code your gateway shows. Nothing to type.' : 'Copy the code your gateway shows, then paste it here.'}
         </Text>
 
         {pending ? (
@@ -255,8 +255,8 @@ export default function Connect() {
         ) : null}
         <Text style={styles.hint}>
           {CAN_SCAN
-            ? 'On the server, run pocketgate-pair (see “Setting up a new server?” below). Scan its code here, not with the Camera app: the code only works inside Pocketgate.'
-            : 'On the server, run pocketgate-pair --text (see “Setting up a new server?” below), copy the code it prints, and tap Paste a code.'}
+            ? 'On your gateway, run pocketgate-pair (see “Setting up a new gateway?” below). Scan its code here, not with the Camera app: the code only works inside Pocketgate.'
+            : 'On your gateway, run pocketgate-pair --text (see “Setting up a new gateway?” below), copy the code it prints, and tap Paste a code.'}
         </Text>
 
         <Disclosure
@@ -363,7 +363,7 @@ export default function Connect() {
         </Disclosure>
 
         <Disclosure
-          title="Setting up a new server?"
+          title="Setting up a new gateway?"
           open={setup}
           onToggle={() => {
             animate();
@@ -395,8 +395,8 @@ export default function Connect() {
           <Step index={2} current={step} title="Show the code" onOpen={() => go(2)}>
             <Text style={styles.body}>
               {CAN_SCAN
-                ? 'On the server, download the pairing command and run it. It signs in there and shows a QR code that holds this device’s own sign-in, never your password. Run it once for each device, and scan it with Scan QR code above.'
-                : 'On the server, download the pairing command and run it. It signs in there and prints a code that holds this device’s own sign-in, never your password. Run it once for each device, copy the code, and tap Paste a code above.'}
+                ? 'On your gateway, download the pairing command and run it. It signs in there and shows a QR code that holds this device’s own sign-in, never your password. Run it once for each device, and scan it with Scan QR code above.'
+                : 'On your gateway, download the pairing command and run it. It signs in there and prints a code that holds this device’s own sign-in, never your password. Run it once for each device, copy the code, and tap Paste a code above.'}
             </Text>
             <Code>{PAIR_COMMAND}</Code>
             <Text style={styles.body}>
@@ -407,7 +407,7 @@ export default function Connect() {
         </Disclosure>
 
         <Text style={styles.hint}>
-          Your messages go to your own server and from there to the AI model provider you configured. Pocketgate does
+          Your messages go to your own gateway and from there to the AI model provider you configured. Pocketgate does
           not collect or relay them.
         </Text>
       </ScrollView>
@@ -435,9 +435,9 @@ function PairingConfirm({
   return (
     <View style={[styles.step, { borderColor: t.amberOutline, backgroundColor: t.surface }]} accessibilityLiveRegion="polite">
       <Text accessibilityRole="header" style={styles.stepTitle}>
-        Connect to this server?
+        Connect to this gateway?
       </Text>
-      <Text selectable style={[styles.confirmHost, mono]} accessibilityLabel={`Server ${r.host}${r.path}`}>
+      <Text selectable style={[styles.confirmHost, mono]} accessibilityLabel={`Gateway ${r.host}${r.path}`}>
         {r.host}
         {r.path ? <Text style={{ color: t.muted }}>{r.path}</Text> : null}
       </Text>
@@ -448,7 +448,7 @@ function PairingConfirm({
       {r.replaces ? (
         <Text style={[styles.body, { color: t.error }]}>Replaces the sign-in saved for “{r.replaces}”.</Text>
       ) : (
-        <Text style={styles.hint}>New server. It becomes the one Pocketgate uses.</Text>
+        <Text style={styles.hint}>New gateway. It becomes the one Pocketgate uses.</Text>
       )}
       <Text style={styles.hint}>Sign-in: {r.signIn}</Text>
       {r.suggestedName && !r.replaces ? <Text style={styles.hint}>Name suggested by the code: {r.suggestedName}</Text> : null}

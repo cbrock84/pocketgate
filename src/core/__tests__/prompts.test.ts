@@ -300,6 +300,6 @@ describe('models and files', () => {
     if (!done || done.type !== 'tool.completed') throw new Error('no completion');
     expect(done.seconds).toBe(1.5);
     expect(done.output!.startsWith('x'.repeat(20000))).toBe(true);
-    expect(done.output!.endsWith('500 more characters on the server')).toBe(true);
+    expect(done.output!.endsWith('500 more characters on your gateway')).toBe(true);
   });
 });

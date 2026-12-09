@@ -175,7 +175,7 @@ export function toChatEvent(frame: SseFrame): ChatEvent {
     case 'assistant.completed':
       return { type: 'assistant.completed', runId, content: str(p.content) ?? '' };
     case 'error':
-      return { type: 'error', message: str(p.message) ?? 'The server reported an error.' };
+      return { type: 'error', message: str(p.message) ?? 'Your gateway reported an error.' };
     case 'done':
       return { type: 'done' };
     default:

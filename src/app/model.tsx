@@ -74,7 +74,7 @@ export default function Model() {
       <Text accessibilityRole="header" style={styles.title}>
         Model for this chat
       </Text>
-      <Text style={styles.body}>Applies to this chat only. Your server's default stays as it is.</Text>
+      <Text style={styles.body}>Applies to this chat only. Your gateway's default stays as it is.</Text>
       {error ? (
         <View style={styles.block}>
           <Text style={styles.error}>{error}</Text>
@@ -82,7 +82,7 @@ export default function Model() {
         </View>
       ) : null}
       {!list && !error ? <ActivityIndicator style={{ marginTop: 24 }} color={t.accent} /> : null}
-      {list && list.choices.length === 0 ? <Text style={styles.body}>Your server lists no other models it is signed in to.</Text> : null}
+      {list && list.choices.length === 0 ? <Text style={styles.body}>Your gateway lists no other models it is signed in to.</Text> : null}
       {[...groups].map(([provider, choices]) => (
         <View key={provider} style={styles.block}>
           <Text style={styles.label}>{provider}</Text>

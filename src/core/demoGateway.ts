@@ -103,7 +103,7 @@ export class DemoGateway implements Gateway {
   }
 
   async testConnection(): Promise<ConnectionReport> {
-    return { ok: true, features: {}, missing: [], message: 'Demo mode. No server is contacted.' };
+    return { ok: true, features: {}, missing: [], message: 'Demo mode. No gateway is contacted.' };
   }
 
   async listSessions(): Promise<SessionSummary[]> {
@@ -208,7 +208,7 @@ export class DemoGateway implements Gateway {
       try {
         if (files.length > 0) {
           const names = files.map((f) => `**${f.name}**`).join(', ');
-          answer = `I received ${names}. This is demo mode, so ${files.length === 1 ? 'the file' : 'the files'} stayed on this device. On your own server the agent reads what you attach.`;
+          answer = `I received ${names}. This is demo mode, so ${files.length === 1 ? 'the file' : 'the files'} stayed on this device. On your own gateway the agent reads what you attach.`;
         } else if (firstTurn) {
           await streamText('I’ll check disk usage first. ');
           await sleep();
@@ -333,7 +333,7 @@ export class DemoGateway implements Gateway {
   }
 
   async diagnose(): Promise<CheckStep[]> {
-    return [{ id: 'live', label: 'Demo mode', status: 'ok', detail: 'No server is contacted in demo mode.' }];
+    return [{ id: 'live', label: 'Demo mode', status: 'ok', detail: 'No gateway is contacted in demo mode.' }];
   }
 
   private find(id: string): DemoSession {

@@ -247,7 +247,7 @@ export function useChats(): ChatStore {
 /** Host shown in the approval sheet's "Where" row. */
 export function useGatewayLabel(): string {
   const { state } = useGatewayContext();
-  if (state.status !== 'ready' || state.profile.mode === 'demo') return 'Demo (no server)';
+  if (state.status !== 'ready' || state.profile.mode === 'demo') return 'Demo (no gateway)';
   const g = state.profile.gateway;
   const host = hostOf(g.baseUrl);
   return g.name && g.name !== host ? `${g.name} · ${host}` : host;

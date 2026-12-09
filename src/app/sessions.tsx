@@ -163,7 +163,7 @@ export default function Sessions() {
   }
 
   function confirmDelete(s: SessionSummary) {
-    Alert.alert('Delete chat?', 'This deletes it on your server too.', [
+    Alert.alert('Delete chat?', 'This deletes it on your gateway too.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -273,14 +273,14 @@ export default function Sessions() {
               // The list never arrived: "No chats yet" would be untrue. The reason is in the message above.
               <View style={styles.emptyBox}>
                 <Text style={styles.emptyTitle}>Couldn’t load your chats</Text>
-                <Text style={styles.emptyBody}>Check the connection to your server, then try again.</Text>
+                <Text style={styles.emptyBody}>Check the connection to your gateway, then try again.</Text>
                 <Button label="Try again" variant="secondary" compact onPress={() => void load()} style={{ marginTop: 8 }} />
               </View>
             ) : pending.length === 0 ? (
               <View style={styles.emptyBox}>
                 <GateGlyph size={56} />
                 <Text style={styles.emptyTitle}>No chats yet</Text>
-                <Text style={styles.emptyBody}>Start one and your agent gets to work on your server.</Text>
+                <Text style={styles.emptyBody}>Start one and your agent gets to work on your gateway.</Text>
               </View>
             ) : undefined
           }
@@ -332,7 +332,7 @@ export default function Sessions() {
                     state: c.id === appearance ? ('on' as const) : ('off' as const),
                   })),
                 },
-                ...(gateway.server ? [{ id: 'server', title: 'Server', image: 'server.rack' }] : []),
+                ...(gateway.server ? [{ id: 'server', title: 'Gateway', image: 'server.rack' }] : []),
                 { id: 'settings', title: 'Settings', image: 'gearshape' },
               ]}
               onPressAction={({ nativeEvent }) => {

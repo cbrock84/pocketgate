@@ -150,7 +150,7 @@ export function Loading({ label = 'Loading' }: { label?: string }) {
 
 export function DemoNote() {
   const styles = useStyles();
-  return <Text style={styles.small}>Demo data. Connect your own gateway in Settings to see your server.</Text>;
+  return <Text style={styles.small}>Demo data. Connect your own gateway in Settings to see its stats.</Text>;
 }
 
 export function Notice({ title, body }: { title: string; body: string }) {

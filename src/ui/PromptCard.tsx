@@ -200,7 +200,7 @@ function SecretEntry({ prompt, sending, onAnswer }: { prompt: PromptRequest; sen
         </Text>
       ) : null}
       {!sudo && envVar ? <Text style={styles.hint}>Saved on your server as {envVar}.</Text> : null}
-      <Text style={styles.hint}>It goes to your server and nowhere else. This app does not keep it.</Text>
+      <Text style={styles.hint}>It goes to your gateway and nowhere else. This app does not keep it.</Text>
       <TextInput
         value={value}
         onChangeText={setValue}

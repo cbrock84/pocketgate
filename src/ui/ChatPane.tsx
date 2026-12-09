@@ -50,7 +50,7 @@ interface Props {
 /** SF Symbols exist on iOS only; Android menus go without icons. */
 const symbol = (name: string) => (Platform.OS === 'ios' ? name : undefined);
 
-const STARTERS = ['What can you do on this server?', 'How much disk space is free?', 'What ran in the last hour?'];
+const STARTERS = ['What can you do on this computer?', 'How much disk space is free?', 'What ran in the last hour?'];
 
 /**
  * One conversation: transcript, composer and the approval gate. Used full screen
@@ -257,7 +257,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
       {state.reconnecting ? (
         <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.reconnecting}>
           <View style={styles.reconnectingDot} />
-          <Text style={styles.reconnectingText}>Connection lost. Reconnecting… your run keeps going on the server.</Text>
+          <Text style={styles.reconnectingText}>Connection lost. Reconnecting… your run keeps going on your gateway.</Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Stop waiting and unlock the message box"
@@ -281,7 +281,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
           <Text accessibilityRole="header" style={styles.emptyTitle}>
             What should your agent do?
           </Text>
-          <Text style={styles.emptyBody}>It runs on your server. Anything risky waits for you to allow it.</Text>
+          <Text style={styles.emptyBody}>It runs on your gateway. Anything risky waits for you to allow it.</Text>
           <View style={styles.starters}>
             {STARTERS.map((s) => (
               <Pressable
@@ -361,7 +361,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
         />
       )}
       {!following && !empty ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Jump to latest" onPress={jumpToLatest} style={styles.jump}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Jump to latest" hitSlop={6} onPress={jumpToLatest} style={styles.jump}>
           <Text style={styles.jumpText}>↓ Latest</Text>
         </Pressable>
       ) : null}

@@ -80,5 +80,5 @@ export async function confirmKeyChange(): Promise<boolean> {
   } catch {
     return false;
   }
-  return mayAllow(true, authenticate('Save keys to your host'));
+  return mayAllow(true, authenticate('Save keys to your gateway'));
 }

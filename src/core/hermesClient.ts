@@ -168,7 +168,7 @@ async function errorFrom(res: FetchResponseLike, fallback: string): Promise<Herm
     // Non-JSON error body: keep the fallback.
   }
   if (res.status === 401 || res.status === 403) {
-    message = 'The gateway rejected the API key. Check API_SERVER_KEY in ~/.hermes/.env on the server.';
+    message = 'The gateway rejected the API key. Check API_SERVER_KEY in ~/.hermes/.env on the gateway.';
   } else if (res.status === 429) {
     message = 'The gateway is at its concurrent-run limit. Wait for a run to finish, then try again.';
   }
@@ -268,7 +268,7 @@ export class HermesClient implements Gateway {
       message:
         missing.length === 0
           ? 'Connected.'
-          : `Connected, but this Hermes version does not offer: ${missing.join(', ')}. Update Hermes on the server.`,
+          : `Connected, but this Hermes version does not offer: ${missing.join(', ')}. Update Hermes on the gateway.`,
     };
   }
 

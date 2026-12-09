@@ -141,7 +141,7 @@ function reportReply(text: string) {
   haptic.tap();
   Alert.alert(
     'Report this reply?',
-    'Replies come from the model on your own server. Pocketgate will open an email to the developer with this reply quoted. Nothing is sent until you press Send.',
+    'Replies come from the model on your own gateway. Pocketgate will open an email to the developer with this reply quoted. Nothing is sent until you press Send.',
     [
       { text: 'Cancel', style: 'cancel' },
       {

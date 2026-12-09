@@ -40,7 +40,7 @@ export function parsePairing(input: string | Record<string, string | string[] | 
   const version = params.v ?? '1';
   if (version !== '1') return { ok: false, message: 'That code is from a newer Pocketgate. Update the app and scan it again.' };
   const url = params.url;
-  if (url === undefined || url === '') return { ok: false, message: 'That code has no server address.' };
+  if (url === undefined || url === '') return { ok: false, message: 'That code has no gateway address.' };
   const check = normalizeBaseUrl(url);
   if (!check.ok) return check;
   const name = (params.n ?? '').slice(0, 40);

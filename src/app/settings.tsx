@@ -74,8 +74,8 @@ export default function Settings() {
     Alert.alert(
       g.login ? `Sign this device out of ${g.name}?` : `Forget ${g.name}?`,
       g.login
-        ? 'The server ends this device’s sign-in, and it is removed from this device. Chats stay on the server.'
-        : 'Its key is removed from this device. Chats stay on the server.',
+        ? 'The gateway ends this device’s sign-in, and it is removed from this device. Chats stay on the gateway.'
+        : 'Its key is removed from this device. Chats stay on the gateway.',
       [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -188,14 +188,14 @@ export default function Settings() {
           <View style={styles.card}>
             <Pressable
               accessibilityRole="button"
-              accessibilityHint="Opens alert setup for this host"
+              accessibilityHint="Opens alert setup for this gateway"
               onPress={() => router.push('/alerts')}
               style={[styles.row, styles.linkRow]}
             >
               <View style={styles.rowText}>
                 <Text style={styles.value}>When Pocketgate is closed</Text>
                 <Text style={styles.small}>
-                  {gateway.hostAlerts ? 'Through your own ntfy or Pushover, sent by your host.' : 'Needs a dashboard gateway.'}
+                  {gateway.hostAlerts ? 'Through your own ntfy or Pushover, sent by your gateway.' : 'Needs a dashboard gateway.'}
                 </Text>
               </View>
               <Text style={styles.moreDots}>›</Text>
@@ -236,7 +236,7 @@ export default function Settings() {
           <View style={styles.card}>
             {steps === null ? (
               <Text style={[styles.small, styles.cardNote]}>
-                Checks each step between this device and your server, and says which one fails.
+                Checks each step between this device and your gateway, and says which one fails.
               </Text>
             ) : (
               steps.map((step, i) => (
