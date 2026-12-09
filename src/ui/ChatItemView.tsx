@@ -1,9 +1,11 @@
+import Constants from 'expo-constants';
 import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
-import { LayoutAnimation, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { Alert, LayoutAnimation, Linking, Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 
 import type { PromptAnswer } from '../core/events';
 import { revealHidden } from '../core/hiddenText';
+import { reportMailto } from '../core/reportReply';
 import type { Row } from '../core/rows';
 import { haptic } from './haptics';
 import { ClipIcon } from './Icons';
@@ -131,7 +133,31 @@ function Reasoning({ text, streaming }: { text: string; streaming: boolean }) {
   );
 }
 
-/** Copy and Share under a finished reply: visible, so nobody has to discover a long press. */
+/**
+ * D64: flag an offensive or harmful reply. There is no Pocketgate server, so this opens an email
+ * the person reads and sends themselves; nothing is sent from here.
+ */
+function reportReply(text: string) {
+  haptic.tap();
+  Alert.alert(
+    'Report this reply?',
+    'Replies come from the model on your own server. Pocketgate will open an email to the developer with this reply quoted. Nothing is sent until you press Send.',
+    [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Write email',
+        onPress: () => {
+          const url = reportMailto(text, Constants.expoConfig?.version ?? '', Platform.OS);
+          void Linking.openURL(url).catch(() =>
+            Alert.alert('No mail app', 'Send the report to hello@chrisbrockllc.com, or open an issue on GitHub from Settings.'),
+          );
+        },
+      },
+    ],
+  );
+}
+
+/** Copy, Share and Report under a finished reply: visible, so nobody has to discover a long press. */
 function ReplyActions({ text }: { text: string }) {
   const styles = useStyles();
   const [copied, setCopied] = useState(false);
@@ -167,6 +193,15 @@ function ReplyActions({ text }: { text: string }) {
         style={({ pressed }) => [styles.action, pressed && { opacity: 0.6 }]}
       >
         <Text style={styles.actionText}>Share</Text>
+      </Pressable>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Report reply"
+        hitSlop={10}
+        onPress={() => reportReply(text)}
+        style={({ pressed }) => [styles.action, pressed && { opacity: 0.6 }]}
+      >
+        <Text style={styles.actionText}>Report</Text>
       </Pressable>
     </View>
   );

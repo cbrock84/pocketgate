@@ -88,6 +88,7 @@
       ],
       "expo-font",
       "expo-notifications",
+      "./plugins/withAndroidNoMlKit",
       [
         "expo-camera",
         {

@@ -255,3 +255,23 @@ PR 14 left four findings open. A Fable council (product, engineering, store/safe
 - Deferred to 1.1: Android rename for chats and gateways (Rename is hidden off iOS, not broken; a cross-platform input sheet needs a device to verify, D36). Android model formSheet (a verification task, not code; check on an emulator before any Play release).
 
 Rejected: fixing all four now (the Android items cannot be verified here and are outside the iOS review); deferring all four (wrong cost figures under the wrong label should not ship). **Not verified:** not run on a device.
+
+## D63. No Google ML Kit in the Android build; Android pairs by pasting
+
+A store review of the 1.0 AAB (versionCode 12) found ML Kit inside it: expo-camera links ML Kit's barcode and document scanners on Android, and ML Kit sends diagnostics and usage data (device and app info, identifiers, performance metrics) to Google (developers.google.com/ml-kit/android-data-disclosure). Play counts an SDK's transmissions as the app's collection, so the planned Data safety answer "no data collected", the listing's "no analytics", the privacy notice, and this repo's "no telemetry SDKs" rule were all untrue on Android. Found in the dex by static inspection; no packet was captured.
+
+`plugins/withAndroidNoMlKit.js` sets `expo.camera.barcode-scanner-enabled=false` and `expo.camera.document-scanner-enabled=false` in Android's gradle.properties only (seen in a prebuild; the plugin is listed before expo-camera because expo-camera otherwise removes the first key). The connect screen on Android shows **Paste a code** as the main action and no scanner (D52's paste path, with the D31 confirm step). iOS still scans with Apple's own framework.
+
+Rejected: keep ML Kit and declare diagnostics and device IDs in Data safety (keeps scanning but breaks the product's main privacy claim and needs a new notice); a pure-JS QR decoder over camera frames (new code on the camera path that cannot be verified without an Android device; a candidate for 1.1). Cost: Android users copy the code from their terminal instead of scanning it. **Not verified:** the rebuilt AAB is re-inspected for ML Kit strings, but nothing has run on a device.
+
+## D64. Report a reply
+
+Play's AI-generated content policy (support.google.com/googleplay/android-developer/answer/13985936) asks apps whose central feature is an AI chatbot for an in-app way to report offensive output. Whether a client for a self-hosted agent is in scope is arguable, but the title says "AI Agent Client". Every finished reply now has **Report** beside Copy and Share. It explains that replies come from the person's own server and opens an email to hello@chrisbrockllc.com with the reply quoted (cut at 1,500 characters, `src/core/reportReply.ts`); nothing is sent until the person presses Send. Rejected: submit without it and add it if rejected (a first-review rejection costs more than the button); a report endpoint (Pocketgate has no server, D34). Residual: Play may not accept an email hand-off as "in-app". Guards seen failing when disabled (encoding, truncation).
+
+## D65. Dictation needs Android 13 or later
+
+expo-speech-recognition creates its on-device recognizer only on API 33+. Below that it uses the default recognizer with `EXTRA_PREFER_OFFLINE`, a preference that may still send audio to Google, which contradicts D23 and the listing. `dictationAvailable()` now returns false on Android below 13, so there is no mic button there. Rejected: keep it and soften the claim (D23 chose on-device only).
+
+## D66. Google Play audience and content rating answers
+
+Target audience: 18 and over only. Play treats 13-15 and 16-17 as possibly including children in some locales, which brings Families requirements, and the app has no child-specific reason to opt into them. The IARC questionnaire is answered the way App Store Connect was (decision card, 2026-12-01): agent output is unfiltered text from the person's own model, so language and mature themes are answered as possible, not "No". Rejected: 13 and over to mirror iOS (the iOS 13+ rating is computed by Apple from content answers; Play's audience setting is a separate targeting choice). Data safety stays "no data collected, no data shared": chat content goes only to a server the person runs, the developer receives nothing, and with D63 no SDK sends anything. This is a reading of Play's definition, not a stated exemption.

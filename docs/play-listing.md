@@ -10,11 +10,11 @@ Source of truth for the Play Console entries. Mirrors the iOS answers in pocketg
 - Contact email: hello@chrisbrockllc.com. Website: https://chrisbrockllc.com/pocketgate
 - Privacy policy: https://chrisbrockllc.com/privacy/pocketgate
 
-## Short description (80 max)
-Chat with and approve commands for the Hermes Agent gateway you run. (68)
+## Short description (80 max; no closing period on a single sentence)
+Chat with and approve commands for the Hermes Agent gateway you run (67)
 
 ## Full description (4000 max)
-Pocketgate is a free, open-source client for a Hermes Agent gateway that you run yourself. Scan the code your server shows, or enter its HTTPS address, and talk to your agent from anywhere.
+Pocketgate is a free, open-source client for a Hermes Agent gateway that you run yourself. Paste the code your server shows, or enter its HTTPS address, and talk to your agent from anywhere.
 
 SEE WHAT YOUR AGENT DOES
 Replies stream in as they are written. Each turn's tool calls fold into one steps row you can open to see every command and its output.
@@ -26,7 +26,7 @@ NEVER MISS A REQUEST
 Runs keep going when you leave a chat. A chat that is waiting on you appears under "Needs you" on the Chats list, with a Review button. Questions from your agent are answered right in the chat.
 
 ATTACH, DICTATE, SWITCH MODELS
-Attach photos and files, dictate with on-device speech recognition, and change the model for a single chat. Save more than one gateway and switch between them.
+Attach photos and files, dictate with on-device speech recognition (Android 13 and later), and change the model for a single chat. Save more than one gateway and switch between them.
 
 PRIVATE BY DESIGN
 There is no Pocketgate account, server, analytics, or relay. The app talks only to the gateway address you enter, and only over HTTPS. Your sign-in is encrypted with a key held in the Android Keystore.
@@ -48,9 +48,10 @@ Pocketgate is an independent project. It is not affiliated with or endorsed by N
 - Privacy policy: URL above
 - Ads: No
 - App access: All or some functionality is restricted. Instructions: "Pocketgate connects to a self-hosted Hermes Agent gateway, which reviewers won't have. Tap 'Try the demo' on the first screen. No sign-in is needed; demo mode runs scripted chats with a tool call, a command approval, a question, and a multi-step script."
-- Content rating (IARC): category All Other App Types. Violence, sexuality, language, controlled substances, gambling: No. Users interact or exchange content: No (the app talks only to the person's own server). Shares location: No. Digital purchases: No. Matches iOS 13+ answers where IARC asks about unfiltered AI text.
-- Target audience: 13 to 15, 16 to 17, 18 and over. Not designed for children. Appeals to children: No
-- Data safety: No data collected, no data shared. Encrypted in transit: Yes (HTTPS only, D4). Account creation: none, so no deletion URL needed
+- Content rating (IARC): category All Other App Types. Violence, sexuality, gambling, controlled substances: No. Crude language and mature themes: answer as possible, matching App Store Connect's "Infrequent" (agent output is unfiltered text from the person's own model, D66). Users interact or exchange content with other users: No. Shares location: No. Digital purchases: No.
+- Target audience: 18 and over only (D66). Not designed for children. Appeals to children: No
+- AI-generated content: in-app Report on every reply (D64)
+- Data safety: No data collected, no data shared (D66 reading; no SDK sends data since D63). Encrypted in transit: Yes (HTTPS only, D4). Account creation: none, so no deletion URL needed
 - Advertising ID: No
 - Government app: No. Financial features: None. Health: No. News app: No. COVID: No
 - Trader status (EU DSA): account-level, deadline February 2027; held for Chris

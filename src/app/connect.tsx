@@ -2,7 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { KeyboardAvoidingView, LayoutAnimation, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { signIn, type DashboardTokens } from '../core/dashboardAuth';
 import { detectTransport } from '../core/detect';
@@ -14,6 +14,9 @@ import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
 import { useReduceMotion } from '../ui/motion';
 import { QrScanner } from '../ui/QrScanner';
+
+/** D63: Android ships without ML Kit, so it pairs by pasting the code instead of scanning it. */
+const CAN_SCAN = Platform.OS !== 'android';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
 
 type StepIndex = 0 | 1 | 2;
@@ -219,7 +222,9 @@ export default function Connect() {
         <Text accessibilityRole="header" style={styles.title}>
           {editing ? `Update ${editing.name}` : 'Connect your gateway'}
         </Text>
-        <Text style={styles.lede}>Scan the code your server shows. Nothing to type.</Text>
+        <Text style={styles.lede}>
+          {CAN_SCAN ? 'Scan the code your server shows. Nothing to type.' : 'Copy the code your server shows, then paste it here.'}
+        </Text>
 
         {pending ? (
           <PairingConfirm
@@ -233,8 +238,14 @@ export default function Connect() {
           />
         ) : (
           <>
-            <Button label="Scan QR code" variant="amber" busy={busy && !manual} disabled={busy} onPress={() => setScanning(true)} />
-            <Button label="Paste a code" variant="quiet" compact disabled={busy} onPress={() => void onPaste()} />
+            {CAN_SCAN ? (
+              <>
+                <Button label="Scan QR code" variant="amber" busy={busy && !manual} disabled={busy} onPress={() => setScanning(true)} />
+                <Button label="Paste a code" variant="quiet" compact disabled={busy} onPress={() => void onPaste()} />
+              </>
+            ) : (
+              <Button label="Paste a code" variant="amber" busy={busy && !manual} disabled={busy} onPress={() => void onPaste()} />
+            )}
           </>
         )}
         {message && !manual ? (
