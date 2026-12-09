@@ -1,11 +1,11 @@
 {
   "$comment": "Feeds https://chrisbrockllc.com/pocketgate/roadmap. Milestone status: shipped | in-progress | planned | exploring. Item status: done | in-progress | planned. A milestone is shown as shipped automatically once its version is live in the App Store or dated in CHANGELOG.md. Only list work that has been decided; label anything undecided as exploring.",
-  "updated": "2026-12-01",
+  "updated": "2026-12-08",
   "milestones": [
     {
       "version": "1.0",
       "title": "First store release",
-      "status": "in-progress",
+      "status": "shipped",
       "summary": "A dependable gate for the agent you run: see every step, approve on purpose, and get back in after a dropped connection.",
       "items": [
         { "title": "Chat with streaming replies and a steps row for tool calls", "status": "done" },
@@ -13,15 +13,15 @@
         { "title": "QR sign-in from your server", "status": "done" },
         { "title": "Several gateways; dashboard first, API server as fallback", "status": "done" },
         { "title": "Demo mode", "status": "done" },
-        { "title": "Answer the agent's questions, secret and sudo requests inline", "status": "in-progress" },
-        { "title": "Model picker per chat", "status": "in-progress" },
-        { "title": "Photo and file attachments", "status": "in-progress" },
-        { "title": "On-device dictation", "status": "in-progress" },
-        { "title": "Drafts kept per chat", "status": "in-progress" },
-        { "title": "Rename chats, day groups, full tool output, copy and share", "status": "in-progress" },
-        { "title": "Connection check that names the failing step", "status": "in-progress" },
-        { "title": "iPad and foldable layouts; approvals by keyboard and switch control", "status": "in-progress" },
-        { "title": "New Portcullis app icon", "status": "in-progress" }
+        { "title": "Answer the agent's questions, secret and sudo requests inline", "status": "done" },
+        { "title": "Model picker per chat", "status": "done" },
+        { "title": "Photo and file attachments", "status": "done" },
+        { "title": "On-device dictation", "status": "done" },
+        { "title": "Drafts kept per chat", "status": "done" },
+        { "title": "Rename chats, day groups, full tool output, copy and share", "status": "done" },
+        { "title": "Connection check that names the failing step", "status": "done" },
+        { "title": "iPad layouts; approvals by Full Keyboard Access and Switch Control", "status": "done" },
+        { "title": "New Portcullis app icon", "status": "done" }
       ]
     },
     {

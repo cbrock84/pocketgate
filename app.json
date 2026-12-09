@@ -124,7 +124,8 @@
             "com.google.android.as"
           ]
         }
-      ]
+      ],
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": true
