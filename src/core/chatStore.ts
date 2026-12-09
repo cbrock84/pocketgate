@@ -38,7 +38,7 @@ export class ChatStore {
   private readonly loaded = new Set<string>();
   /** Chats the server says are waiting on the person, before this app has attached to them. */
   private waitingElsewhere = new Set<string>();
-  private resyncing: Promise<void> | null = null;
+  private resyncing: Promise<boolean> | null = null;
   private readonly listeners = new Set<() => void>();
   private version = 0;
   private disposed = false;
@@ -127,6 +127,21 @@ export class ChatStore {
     return this.streams.has(sessionId);
   }
 
+  /** Every chat the store holds state for. */
+  sessionIds(): string[] {
+    return [...this.chats.keys()];
+  }
+
+  /**
+   * True while a run is streaming in any chat, or while the app is attached to a
+   * run the server reported live whose first event has not arrived yet.
+   */
+  anyBusy(): boolean {
+    if (this.streams.size > 0) return true;
+    for (const state of this.chats.values()) if (state.busy) return true;
+    return false;
+  }
+
   /** True while any open run's stream is dropped and retrying. */
   anyReconnecting(): boolean {
     for (const state of this.chats.values()) if (state.reconnecting) return true;
@@ -172,23 +187,35 @@ export class ChatStore {
    * finds the approval that was waiting when it was closed: the store starts
    * empty, and without this the chat would look idle until the run timed out.
    */
-  resync(): Promise<void> {
+  /**
+   * Resolves true once the store matches the server (or the gateway cannot
+   * report live runs, so there is nothing more to learn), false when the server
+   * could not be asked. Never rejects.
+   */
+  resync(): Promise<boolean> {
     if (this.resyncing) return this.resyncing;
     const { gateway } = this;
-    if (!gateway.liveSessions || !gateway.attach) return Promise.resolve();
+    if (!gateway.liveSessions || !gateway.attach) return Promise.resolve(true);
     this.resyncing = gateway.liveSessions().then(
       (live) => {
         this.resyncing = null;
-        if (this.disposed) return;
+        if (this.disposed) return false;
         this.waitingElsewhere = new Set(live.filter((l) => l.waiting).map((l) => l.sessionId));
         for (const l of live) this.attach(l.sessionId);
         this.emit();
+        return true;
       },
       () => {
         this.resyncing = null;
+        return false;
       },
     );
     return this.resyncing;
+  }
+
+  /** False once the store has been replaced (gateway switched or signed out). */
+  get alive(): boolean {
+    return !this.disposed;
   }
 
   /** Watch a run on the server that this app is not already watching. */
@@ -307,7 +334,7 @@ export class ChatStore {
   /** Stop watching a run without waiting on the server. Always unlocks the composer. */
   release(sessionId: string): void {
     this.streams.get(sessionId)?.abort();
-    if (this.get(sessionId).busy) this.dispatch(sessionId, { type: 'done' });
+    if (this.get(sessionId).busy) this.dispatch(sessionId, { type: 'local.released' });
   }
 
   async answer(sessionId: string, itemId: string, answer: PromptAnswer): Promise<void> {

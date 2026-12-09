@@ -8,6 +8,9 @@
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptRequest } from './events';
 import type { HistoryMessage } from './gateway';
 
+/** The notice a run ends with when the person stopped it. */
+export const STOPPED_NOTICE = 'Stopped.';
+
 export type ToolStatus = 'running' | 'done' | 'failed';
 export type ApprovalStatus = 'pending' | 'sending' | 'approved' | 'denied' | 'expired';
 
@@ -47,6 +50,12 @@ export interface ChatState {
   reconnecting: boolean;
   /** The server's title for the chat, when it renamed it during a run. */
   title?: string;
+  /**
+   * How the last run ended: `finished` when the server said it was done,
+   * `other` when it was stopped, failed, released by the app, or cut short by a
+   * transcript reload. Unset until a run ends.
+   */
+  ended?: 'finished' | 'other';
   nextId: number;
 }
 
@@ -59,7 +68,9 @@ export type LocalAction =
   | { type: 'local.approvalSending'; itemId: string }
   | { type: 'local.approvalResolved'; itemId: string; choice: ApprovalChoice }
   | { type: 'local.approvalFailed'; itemId: string; message: string }
-  | { type: 'local.failed'; message: string };
+  | { type: 'local.failed'; message: string }
+  /** The app stopped watching the run without the server saying how it ended. */
+  | { type: 'local.released' };
 
 export type ChatAction = ChatEvent | LocalAction;
 
@@ -84,9 +95,10 @@ function findLastIndex(items: ChatItem[], pred: (item: ChatItem) => boolean): nu
   return -1;
 }
 
-function endRun(state: ChatState): ChatState {
+function endRun(state: ChatState, ended: 'finished' | 'other' = 'other'): ChatState {
   return {
     ...state,
+    ended,
     busy: false,
     reconnecting: false,
     runId: undefined,
@@ -283,12 +295,12 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return endRun(state);
 
     case 'run.terminal': {
-      const ended = endRun(state);
+      const ended = endRun(state, action.status === 'completed' ? 'finished' : 'other');
       switch (action.status) {
         case 'completed':
           return ended;
         case 'cancelled':
-          return notice(ended, 'Stopped.', 'info');
+          return notice(ended, STOPPED_NOTICE, 'info');
         case 'interrupted':
           return notice(ended, 'The gateway restarted and interrupted this run.', 'error');
         case 'failed':
@@ -304,6 +316,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return notice(endRun(state), action.message, 'error');
 
     case 'done':
+      return state.busy ? endRun(state, 'finished') : state.reconnecting ? { ...state, reconnecting: false } : state;
+
+    case 'local.released':
       return state.busy ? endRun(state) : state.reconnecting ? { ...state, reconnecting: false } : state;
 
     case 'connection': {
