@@ -402,3 +402,24 @@ Chris chose on 2026-12-09 (card, after a Fable council of three seats, two round
 ## D78. Every consensus roadmap addition from the three teardowns is approved
 
 2026-12-09. Chris chose "Approve all" on the decision card: the additions the Fable councils agreed on in the Hermes Paper, Tailscode and Ares teardowns go on the roadmap as one change (this PR). 1.1: smoother streaming, alerts grouped by chat with a badge, a notice when the host or plugin is out of date, a Tailscale-aware connection check, a low-context warning. 1.2: the thinking-level dial in a redesigned model sheet, Chat options, the model-unavailable notice, tables, the pinned task list, reading comfort, read a reply aloud, What's new. 1.3: chat source labels and filters with richer rows, settings sections, two chats side by side on iPad. The native-alert spike runs after the 1.1 device test, so native alerts stay under Later until it passes. Dropped by the councils and not added: notes, iCloud sync of gateways, direct OpenRouter calls, Allow from the Lock Screen, and Ares's separate Classic/NextGen interfaces. Rejected: approving item by item (each was already argued to consensus).
+
+## D81. Adopt all ten recommendations from the Hermes UI critique
+
+2026-12-09. Chris chose "Adopt all ten" on the decision card, after a Fable council (product, engineering, safety, two rounds) mapped a user's critique of the official Hermes desktop app and WebUI to Pocketgate (https://claude.ai/artifact/DQn2ASahxUXxrdvEvWrabC). Items 1 to 5 ship in a 1.1.x build; 6 to 10 go on the roadmap.
+
+1. Tap targets: every Pressable on every screen reaches 44 points, counting hitSlop. `pnpm check:ui` fails the build otherwise.
+2. A line under a chat's header says when other chats need the person and opens an active-chats sheet, one tap to each. The app asks the gateway what is running every 25 s while in front. No swiping between chats: the swipe already means back, and a chat that needs the person should be chosen on purpose.
+3. Chat rows say Needs you or Working in words, not a bare dot.
+4. One context ring per chat from the gateway's own figures (`session.usage`, or the usage on `message.complete`): how full the chat is, the cache hit rate when the provider reports cache reads, and Compress now behind a confirm. It stays hidden until the chat is 75% full and shows nothing on gateways that send no figures. `session.usage` is asked only for chats this app already resumed, so opening an old chat never resumes it on the gateway. No cost figure: the gateway does not report one. This merges the two 1.1 context items (D78's low-context warning and the context meter).
+5. One word for the computer the agent runs on: gateway. A banned-word check fails the build on "server", "host" or "bot" in app copy, with listed exceptions ("API server", "ntfy server", "localhost"). docs/glossary.md lists the words. Agent vs bot is decided at the start of 1.4 design.
+6. "/" opens a command list in 1.1; "@" file paths in 1.2, limited to the chat's folder, because Hermes 1.0's `/api/fs/list` lists the whole host.
+7. 1.2, after D68: each chat shows the gateway's approval policy (`approvals.mode`). Manual shows nothing; smart shows a quiet note that says some commands run without asking; off is amber; an unreadable policy shows "unknown" and never implies manual.
+8. Orchestration stays opt-in, with no new top-level tabs (see D82).
+9. A compact New chat button (1.2) and one status line under the header, in this order: needs you, approvals off, context low, smart policy.
+10. Acceptance lines on existing items: pins persist and unpinning never deletes (1.2); the iPad chat list can be hidden (1.3); Cmd+1 to Cmd+9 and Cmd+Shift+[ ] come with the 2.0 shortcuts; no "continue on another device" copy until a device run proves it.
+
+Rejected: B, polish items 1 to 5 only (leaves the gaps in 6 to 10 unplanned); C, roadmap only (the tap-target and Needs you fixes are cheap and visible now); D, none. Not run on a device yet: checked with unit tests and a web export in demo mode.
+
+## D82. Trim 1.4: group chats and workstreams move to Later; gateway settings go inside Settings
+
+2026-12-09. Chris chose "Trim + Server in Settings" on the decision card, from the same review. Group chats with your own bots and Workstreams move from 1.4 to Later. The 1.4 Server tab becomes a Gateway section inside Settings, so the app keeps its current tabs. 1.4 is renamed "Bots, tasks and gateway settings". Rejected: B, move the two items but keep a new Server tab (a new top-level tab is the clutter the critique named); C, keep 1.4 as D78 left it.

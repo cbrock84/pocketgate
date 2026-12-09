@@ -12,8 +12,13 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Get an alert when your agent waits for you, even with Pocketgate closed, sent by your own Hermes host through your ntfy topic or Pushover account. Needs the Pocketgate host plugin and the dashboard.
 - Rename chats and gateways on Android.
 - Rate Pocketgate from Settings on iPhone and iPad. After a few good days of use, Pocketgate may ask once for a store rating, never during a run or while something waits on you.
+- See when another chat needs you from inside any chat, and open it with one tap from a sheet of active chats. Pocketgate checks what is running every 25 seconds while it is open.
+- See how full a chat's context is, the gateway's cache hit rate, and compress the chat, from Context in the + menu. A line appears under the chat's header when context runs low. Needs a gateway that reports these figures.
 
 ### Changed
+- Chat rows say Needs you or Working instead of showing a dot.
+- Every button and row is at least 44 points to tap.
+- The app calls the computer your agent runs on "gateway" everywhere, including the Gateway screen (was Server).
 - Drag the model sheet on Android by its handle, and scroll the list inside it.
 
 ## [1.0.0] - 2026-12-08
