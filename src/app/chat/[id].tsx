@@ -24,7 +24,11 @@ export default function Chat() {
   return (
     <>
       <Stack.Screen options={{ title: shown }} />
-      <ChatPane id={id} title={shown} />
+      <ChatPane
+        id={id}
+        title={shown}
+        onOpenChat={(other, otherTitle) => router.replace({ pathname: '/chat/[id]', params: { id: other, title: otherTitle ?? '' } })}
+      />
     </>
   );
 }

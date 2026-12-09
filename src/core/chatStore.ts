@@ -7,8 +7,10 @@
  * The store owns the streams and folds their events through `chatReducer`.
  */
 
+import { BLOCKED_COMMANDS, splitCommand, type SlashCommand } from './slashCommands';
+import { ChatMarks, type MarksStore } from './chatMarks';
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
-import type { Attachment, Gateway, StreamHandle } from './gateway';
+import type { Attachment, CompressResult, Gateway, StreamHandle } from './gateway';
 import { chatReducer, historyToItems, initialChatState, type ChatAction, type ChatState } from './transcript';
 
 export interface PendingApproval {
@@ -23,11 +25,21 @@ export interface PendingPrompt {
   prompt: PromptRequest;
 }
 
+export type ChatStatus = 'needs' | 'working';
+
+export interface ActiveChat {
+  sessionId: string;
+  status: ChatStatus;
+}
+
 /** Where unsent drafts are kept between launches. Text only; never a secret store. */
 export interface DraftStore {
   load(): Promise<Record<string, string>>;
   save(drafts: Record<string, string>): void;
 }
+
+/** A few messages may wait behind a turn; more than that is a new plan, not a queue. */
+export const MAX_QUEUED = 5;
 
 export class ChatStore {
   private readonly chats = new Map<string, ChatState>();
@@ -35,6 +47,8 @@ export class ChatStore {
   private readonly streams = new Map<string, StreamHandle>();
   private readonly drafts = new Map<string, string>();
   private readonly pendingFiles = new Map<string, Attachment[]>();
+  /** Messages typed during a run, sent one at a time as each turn ends. */
+  private readonly queues = new Map<string, string[]>();
   private readonly loaded = new Set<string>();
   /** Chats the server says are waiting on the person, before this app has attached to them. */
   private waitingElsewhere = new Set<string>();
@@ -43,10 +57,15 @@ export class ChatStore {
   private version = 0;
   private disposed = false;
 
+  /** Done and muted chats (D87). Changes to them notify this store's listeners. */
+  readonly marks: ChatMarks;
+
   constructor(
     private readonly gateway: Gateway,
     private readonly draftStore?: DraftStore,
+    marksStore?: MarksStore,
   ) {
+    this.marks = new ChatMarks(() => this.emit(), marksStore);
     // A draft typed before the saved ones arrive wins over the saved copy.
     draftStore?.load().then(
       (saved) => {
@@ -63,6 +82,9 @@ export class ChatStore {
       () => undefined,
     );
   }
+
+  /** A muted chat still counts in the badge and Needs you; it just raises no alert (D87). */
+  isMuted = (sessionId: string): boolean => this.marks.isMuted(sessionId);
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -182,6 +204,47 @@ export class ChatStore {
     return out;
   }
 
+  /** What a chat row shows: waiting on the person, running, or nothing. */
+  statusOf(sessionId: string): ChatStatus | null {
+    if (this.waitingChats().has(sessionId)) return 'needs';
+    if (this.streams.has(sessionId) || this.get(sessionId).busy) return 'working';
+    return null;
+  }
+
+  /** Every chat that needs the person or is running, those that need the person first. */
+  activeChats(): ActiveChat[] {
+    const ids = new Set([...this.waitingChats(), ...this.streams.keys()]);
+    for (const [id, state] of this.chats) if (state.busy) ids.add(id);
+    const out: ActiveChat[] = [];
+    for (const sessionId of ids) {
+      const status = this.statusOf(sessionId);
+      if (status) out.push({ sessionId, status });
+    }
+    return out.sort((x, y) => (x.status === y.status ? 0 : x.status === 'needs' ? -1 : 1));
+  }
+
+  /** Ask the gateway how full this chat's context is. Quietly does nothing on gateways without figures. */
+  async refreshUsage(sessionId: string): Promise<void> {
+    if (!this.gateway.contextUsage) return;
+    try {
+      const usage = await this.gateway.contextUsage(sessionId);
+      if (usage) this.dispatch(sessionId, { type: 'session.usage', usage });
+    } catch {
+      // A dropped connection is reported elsewhere; the ring just stays as it was.
+    }
+  }
+
+  async compress(sessionId: string): Promise<CompressResult> {
+    if (!this.gateway.compress) return { ok: false, message: 'This gateway cannot compress chats.' };
+    try {
+      const result = await this.gateway.compress(sessionId);
+      if (result.ok && result.usage) this.dispatch(sessionId, { type: 'session.usage', usage: result.usage });
+      return result;
+    } catch (e) {
+      return { ok: false, message: (e as Error).message };
+    }
+  }
+
   /**
    * Ask the server what is running and attach to it. This is how a reopened app
    * finds the approval that was waiting when it was closed: the store starts
@@ -241,16 +304,99 @@ export class ChatStore {
       this.waitingElsewhere.delete(sessionId);
       if (this.disposed) return;
       this.emit();
-      // Events were missed while away: the stored transcript has what happened.
-      if (needsReload()) void this.load(sessionId);
+      // The stream is finished, so nothing late from it can land on the next turn.
+      const next = () => {
+        if (!this.disposed && !this.get(sessionId).busy) this.sendQueued(sessionId);
+      };
+      // Events were missed while away: the stored transcript has what happened. Queued messages go after it.
+      if (needsReload()) void this.load(sessionId).then(next);
+      else next();
     };
     handle.done.then(release, release);
   }
 
   dispatch(sessionId: string, action: ChatAction): void {
     if (this.disposed) return;
+    const wasBusy = this.get(sessionId).busy;
     this.chats.set(sessionId, chatReducer(this.get(sessionId), action));
     this.emit();
+    // A turn this app was not streaming ended. One it streams sends its queue when the stream closes (own()).
+    if (wasBusy && !this.get(sessionId).busy && !this.streams.has(sessionId) && this.queued(sessionId).length > 0) {
+      setTimeout(() => this.sendQueued(sessionId), 0);
+    }
+  }
+
+  /** What waits to be sent after the running turn, oldest first. */
+  queued(sessionId: string): readonly string[] {
+    return this.queues.get(sessionId) ?? [];
+  }
+
+  /** Hold a message until the running turn ends. Sends at once when nothing is running. */
+  queue(sessionId: string, text: string): boolean {
+    const trimmed = text.trim();
+    if (trimmed === '' || this.disposed) return false;
+    if (!this.get(sessionId).busy) return this.send(sessionId, trimmed);
+    const list = this.queued(sessionId);
+    if (list.length >= MAX_QUEUED) return false;
+    this.queues.set(sessionId, [...list, trimmed]);
+    this.setDraft(sessionId, '');
+    this.emit();
+    return true;
+  }
+
+  /** Take a queued message back; it returns to the message box when that is empty. */
+  unqueue(sessionId: string, index: number): string | undefined {
+    const list = [...this.queued(sessionId)];
+    const [taken] = list.splice(index, 1);
+    if (taken === undefined) return undefined;
+    if (list.length === 0) this.queues.delete(sessionId);
+    else this.queues.set(sessionId, list);
+    this.emit();
+    return taken;
+  }
+
+  private sendQueued(sessionId: string): void {
+    const [next, ...rest] = this.queued(sessionId);
+    if (next === undefined || this.get(sessionId).busy || this.disposed) return;
+    if (rest.length === 0) this.queues.delete(sessionId);
+    else this.queues.set(sessionId, rest);
+    // send() keeps a draft typed meanwhile: it only clears the draft for a message from the box.
+    const draft = this.draft(sessionId);
+    const files = this.pendingFiles.get(sessionId);
+    this.pendingFiles.delete(sessionId);
+    if (!this.send(sessionId, next)) this.queues.set(sessionId, [next, ...rest]);
+    if (draft !== '') this.setDraft(sessionId, draft);
+    if (files) this.pendingFiles.set(sessionId, files);
+  }
+
+  get canSteer(): boolean {
+    return typeof this.gateway.steer === 'function';
+  }
+
+  /**
+   * Add a note to the running turn without stopping it. If the turn ended first, the note
+   * goes as the next message. Throws a sentence to show when the gateway refuses.
+   */
+  async steer(sessionId: string, text: string): Promise<void> {
+    const trimmed = text.trim();
+    const state = this.get(sessionId);
+    if (trimmed === '' || this.disposed) return;
+    const blocked = this.blockedIn(trimmed);
+    if (blocked) throw new Error(`Pocketgate doesn’t run /${blocked.name}. Approvals stay a press and hold.`);
+    if (!state.busy || !state.runId || !this.gateway.steer) {
+      this.queue(sessionId, trimmed);
+      return;
+    }
+    const result = await this.gateway.steer(state.runId, trimmed);
+    if (result === 'ended') {
+      this.queue(sessionId, trimmed);
+      return;
+    }
+    this.setDraft(sessionId, '');
+    this.dispatch(sessionId, { type: 'local.steered', text: trimmed });
+    if (result === 'unknown') {
+      this.dispatch(sessionId, { type: 'local.note', text: 'Your gateway didn’t confirm the agent saw that note. It was not sent again.' });
+    }
   }
 
   /** Read the stored transcript, unless a live run already owns this chat's state. */
@@ -295,15 +441,81 @@ export class ChatStore {
     await this.resync();
   }
 
-  send(sessionId: string, text: string): boolean {
+  /** The gateway's "/" commands, read once per connection (null until read, [] when it has none). */
+  private commandList: SlashCommand[] | null = null;
+  private commandsLoading: Promise<void> | null = null;
+
+  commands(): readonly SlashCommand[] {
+    return this.commandList ?? [];
+  }
+
+  loadCommands(): Promise<void> {
+    if (this.commandList !== null || !this.gateway.commands) return Promise.resolve();
+    this.commandsLoading ??= this.gateway.commands().then(
+      (list) => {
+        this.commandList = list;
+        this.emit();
+      },
+      () => {
+        this.commandsLoading = null; // try again next time
+      },
+    );
+    return this.commandsLoading;
+  }
+
+  /** A blocked command typed by hand, or null. */
+  private blockedIn(text: string): { name: string; arg: string } | null {
+    const cmd = splitCommand(text);
+    return cmd && BLOCKED_COMMANDS.has(cmd.name) ? cmd : null;
+  }
+
+  /** A known command, or a blocked one typed by hand (refused, never sent as text). */
+  private commandIn(text: string): { name: string; arg: string } | null {
+    const cmd = splitCommand(text);
+    if (!cmd || !this.gateway.runCommand) return null;
+    if (BLOCKED_COMMANDS.has(cmd.name) || this.commands().some((c) => c.name === cmd.name)) return cmd;
+    return null;
+  }
+
+  /** Run a "/" command: its output shows in the chat; one that becomes a prompt is sent. */
+  async runCommand(sessionId: string, name: string, arg: string): Promise<void> {
+    const typed = arg ? `/${name} ${arg}` : `/${name}`;
+    this.setDraft(sessionId, '');
+    this.loaded.add(sessionId);
+    this.dispatch(sessionId, { type: 'local.command', text: typed });
+    try {
+      if (BLOCKED_COMMANDS.has(name)) throw new Error(`Pocketgate doesn’t run /${name}. Approvals stay a press and hold.`);
+      const result = await this.gateway.runCommand!(sessionId, name, arg);
+      if (result.kind === 'output') {
+        // Command output is laid out for a terminal: keep its lines and columns.
+        const text = result.text.includes('\n') ? '```\n' + result.text.replace(/```/g, 'ˋˋˋ') + '\n```' : result.text;
+        this.dispatch(sessionId, { type: 'local.commandOutput', text });
+      }
+      else if (result.kind === 'prefill') {
+        this.setDraft(sessionId, result.message);
+        this.emit();
+      } else if (result.kind === 'send') this.send(sessionId, result.message, result.display);
+      else this.dispatch(sessionId, { type: 'local.note', text: `${typed} ran.` });
+    } catch (e) {
+      this.dispatch(sessionId, { type: 'local.note', text: (e as Error).message, tone: 'error' });
+    }
+  }
+
+  send(sessionId: string, text: string, display?: string): boolean {
     const trimmed = text.trim();
     const files = this.files(sessionId);
     if ((trimmed === '' && files.length === 0) || this.get(sessionId).busy || this.disposed) return false;
+    // A blocked command is refused even with a file attached: it must never reach the agent as text.
+    const command = display !== undefined ? null : files.length === 0 ? this.commandIn(trimmed) : this.blockedIn(trimmed);
+    if (command) {
+      void this.runCommand(sessionId, command.name, command.arg);
+      return true;
+    }
     this.drafts.delete(sessionId);
     this.draftStore?.save(Object.fromEntries(this.drafts));
     this.pendingFiles.delete(sessionId);
     this.loaded.add(sessionId);
-    this.dispatch(sessionId, { type: 'local.send', text: trimmed, attachments: files.map((f) => f.name) });
+    this.dispatch(sessionId, { type: 'local.send', text: display ?? trimmed, attachments: files.map((f) => f.name) });
     let reload = false;
     const handle = this.gateway.sendMessage(
       sessionId,
@@ -319,6 +531,13 @@ export class ChatStore {
   }
 
   async stop(sessionId: string): Promise<void> {
+    // Stop means stop: queued messages go back to the message box instead of starting the next turn.
+    const held = this.queued(sessionId);
+    if (held.length > 0) {
+      this.queues.delete(sessionId);
+      this.setDraft(sessionId, [...held, this.draft(sessionId)].filter((t) => t !== '').join('\n\n'));
+      this.emit();
+    }
     const state = this.get(sessionId);
     const runId = state.runId;
     // With the connection down there is nobody to ask: stop watching, so the composer unlocks now.

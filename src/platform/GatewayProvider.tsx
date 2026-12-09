@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { ChatStore } from '../core/chatStore';
 import { DashboardLogin, revokeSession, type DashboardTokens, type PkceTools } from '../core/dashboardAuth';
 import { DashboardClient } from '../core/dashboardClient';
+import { startBackgroundResync } from '../core/resyncTimer';
 import { DemoGateway } from '../core/demoGateway';
 import type { Gateway } from '../core/gateway';
 import {
@@ -31,6 +32,7 @@ import { loadAllowLock } from './allowLock';
 import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
 import { clearCookies } from './cookies';
 import { clearDrafts, draftStoreFor } from './draftStore';
+import { clearMarks, marksStoreFor } from './marksStore';
 import { loadBook, saveBook } from './profileStore';
 
 // expo/fetch streams response bodies on iOS and Android; the global fetch does not.
@@ -89,12 +91,12 @@ type OnRenew = (id: string, tokens: DashboardTokens) => void;
 function stateFor(book: GatewayBook, onRenew: OnRenew): GatewayState {
   if (book.demo) {
     const gateway = new DemoGateway();
-    return { status: 'ready', profile: { mode: 'demo' }, gateway, chats: new ChatStore(gateway, draftStoreFor('demo')) };
+    return { status: 'ready', profile: { mode: 'demo' }, gateway, chats: new ChatStore(gateway, draftStoreFor('demo'), marksStoreFor('demo')) };
   }
   const saved = activeGateway(book);
   if (!saved) return { status: 'signedOut' };
   const gateway = gatewayFor(saved, (tokens) => onRenew(saved.id, tokens));
-  return { status: 'ready', profile: { mode: 'hermes', gateway: saved }, gateway, chats: new ChatStore(gateway, draftStoreFor(saved.id)) };
+  return { status: 'ready', profile: { mode: 'hermes', gateway: saved }, gateway, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id)) };
 }
 
 /** Same gateway in use: keep its open streams. */
@@ -153,7 +155,16 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       chats.wakeAll();
       void chats.resync();
     });
-    return () => sub.remove();
+    // A chat that starts waiting elsewhere shows without a pull to refresh (D81).
+    const stopTimer = startBackgroundResync({
+      resync: () => void chats.resync(),
+      isActive: () => AppState.currentState === 'active',
+      timers: { setInterval: (fn, ms) => setInterval(fn, ms), clearInterval: (h) => clearInterval(h as ReturnType<typeof setInterval>) },
+    });
+    return () => {
+      sub.remove();
+      stopTimer();
+    };
   }, [chats]);
 
   // A run waiting on an approval alerts the person once they leave the app (D12).
@@ -212,6 +223,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
           void revokeSession({ baseUrl: g.baseUrl, fetch: streamingFetch, tokens });
         }
         clearDrafts(id);
+        clearMarks(id);
         return commit(forgetGateway(bookRef.current, id));
       },
       enterDemo: () => commit(enterDemo(bookRef.current)),
@@ -247,7 +259,7 @@ export function useChats(): ChatStore {
 /** Host shown in the approval sheet's "Where" row. */
 export function useGatewayLabel(): string {
   const { state } = useGatewayContext();
-  if (state.status !== 'ready' || state.profile.mode === 'demo') return 'Demo (no server)';
+  if (state.status !== 'ready' || state.profile.mode === 'demo') return 'Demo (no gateway)';
   const g = state.profile.gateway;
   const host = hostOf(g.baseUrl);
   return g.name && g.name !== host ? `${g.name} · ${host}` : host;

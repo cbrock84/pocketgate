@@ -1,0 +1,25 @@
+# Words Pocketgate uses
+
+One word for each thing, in the app, on the site and in store copy (D81).
+`pnpm check:ui` fails when a banned word appears in text people read
+(`src/core/sourceRules.ts`). That check reads string literals and JSX text,
+not comments or code.
+
+| Say | Means | Don't say |
+| --- | --- | --- |
+| **Chat** | One conversation with your agent. Hermes calls it a session. | session, thread, conversation (in labels) |
+| **Agent** | What you talk to: your Hermes Agent, and later each of its profiles. | bot, assistant |
+| **Gateway** | The computer running Hermes, and the address Pocketgate connects to. The Gateway screen shows its stats. | server, host, instance, box |
+| **Needs you** | A chat waiting on your answer or approval. | needs input, blocked, pending |
+| **Working** | A chat whose agent is running now. | live, busy, running (in labels) |
+| **Approval** | A command the agent may run only after you hold Allow. | permission, request |
+| **Task** | An item on the Hermes Kanban board (1.4). Scheduled work is a filter in Tasks, not a second noun. | job, routine, cron (in labels) |
+| **Project** | Chats grouped by folder (1.3). | workspace, folder group |
+| **Files** | What your agent made (1.2). | artifacts, library |
+
+Allowed phrases that keep the banned words: "API server" (Hermes's own name for
+its Basic mode), "no Pocketgate server", "ntfy server", "speech server", and
+"host name" in address errors.
+
+Not yet decided: whether profiles appear as "agents" by name in 1.4. A card
+comes when 1.4 design starts; until then no new "bot" text ships.

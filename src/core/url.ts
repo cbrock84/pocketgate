@@ -21,7 +21,7 @@ export function normalizeBaseUrl(input: string): UrlCheck {
   if (protocol === 'http') {
     return {
       ok: false,
-      message: 'Pocketgate needs an https:// address so your key is encrypted. On the server, run: tailscale serve 8642',
+      message: 'Pocketgate needs an https:// address so your key is encrypted. On your gateway, run: tailscale serve 8642',
     };
   }
   if (protocol !== 'https') return { ok: false, message: 'Use an https:// address.' };
@@ -37,8 +37,8 @@ export function normalizeBaseUrl(input: string): UrlCheck {
   if (/@/.test(host)) return { ok: false, message: 'Put the API key in the key field, not in the address.' };
   // Only characters every URL parser agrees on: a backslash, `?`, `#` or an
   // escape in the host can make iOS, Android and the person read different hosts.
-  if (!HOST.test(host)) return { ok: false, message: 'That address has characters a server name cannot have.' };
-  if (/[?#\\\s]/.test(path)) return { ok: false, message: 'Use the server address only, without ? or # parts.' };
+  if (!HOST.test(host)) return { ok: false, message: 'That address has characters a web address cannot have.' };
+  if (/[?#\\\s]/.test(path)) return { ok: false, message: 'Use the gateway address only, without ? or # parts.' };
   value = `https://${host.toLowerCase()}${path}`;
   return { ok: true, baseUrl: value };
 }

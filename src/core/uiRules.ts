@@ -53,8 +53,15 @@ export function gaugeSize(available: number, count: number, max = 96, min = 56, 
  * What a screen reader says for a Chats row. The running dot and the Draft tag
  * are drawn, not text a reader would find, so they are spelled out here.
  */
-export function sessionRowLabel(row: { title: string | null; live: boolean; draft: boolean; when: string; preview: string | null }): string {
-  return [row.title || 'Untitled chat', row.live ? 'running' : null, row.draft ? 'has a draft' : null, row.when || null, row.preview || null]
+export function sessionRowLabel(row: {
+  title: string | null;
+  status: 'needs' | 'working' | null;
+  draft: boolean;
+  when: string;
+  preview: string | null;
+}): string {
+  const status = row.status === 'needs' ? 'needs you' : row.status === 'working' ? 'working' : null;
+  return [row.title || 'Untitled chat', status, row.draft ? 'has a draft' : null, row.when || null, row.preview || null]
     .filter((part): part is string => !!part)
     .join(', ');
 }

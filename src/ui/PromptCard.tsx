@@ -199,8 +199,8 @@ function SecretEntry({ prompt, sending, onAnswer }: { prompt: PromptRequest; sen
           This request contains hidden characters, shown as ⟨U+…⟩. They can make it look different from what it is. Skip unless you expected them.
         </Text>
       ) : null}
-      {!sudo && envVar ? <Text style={styles.hint}>Saved on your server as {envVar}.</Text> : null}
-      <Text style={styles.hint}>It goes to your server and nowhere else. This app does not keep it.</Text>
+      {!sudo && envVar ? <Text style={styles.hint}>Saved on your gateway as {envVar}.</Text> : null}
+      <Text style={styles.hint}>It goes to your gateway and nowhere else. This app does not keep it.</Text>
       <TextInput
         value={value}
         onChangeText={setValue}

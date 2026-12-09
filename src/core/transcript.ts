@@ -5,6 +5,7 @@
  * apps-v1 keeps its core testable without a simulator.
  */
 
+import type { ContextUsage } from './contextUsage';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptRequest } from './events';
 import type { HistoryMessage } from './gateway';
 
@@ -17,7 +18,7 @@ export type ApprovalStatus = 'pending' | 'sending' | 'approved' | 'denied' | 'ex
 export type PromptStatus = 'pending' | 'sending' | 'answered' | 'skipped' | 'expired';
 
 export type ChatItem =
-  | { kind: 'user'; id: string; text: string; attachments?: string[] }
+  | { kind: 'user'; id: string; text: string; attachments?: string[]; /** Sent into a running turn (steer), not as a new message. */ steer?: true }
   | { kind: 'assistant'; id: string; text: string; streaming: boolean; runId?: string }
   /** The model's reasoning before a reply, shown folded. */
   | { kind: 'reasoning'; id: string; text: string; streaming: boolean }
@@ -56,11 +57,19 @@ export interface ChatState {
    * transcript reload. Unset until a run ends.
    */
   ended?: 'finished' | 'other';
+  /** How full the model's context is, when the gateway reports it (D81). */
+  usage?: ContextUsage;
+  /** Why a running turn is quiet: "Rate limited, retrying in 30s". Cleared when output resumes. */
+  waitLine?: string;
   nextId: number;
 }
 
 export type LocalAction =
   | { type: 'local.send'; text: string; attachments?: string[] }
+  | { type: 'local.steered'; text: string }
+  | { type: 'local.note'; text: string; tone?: 'info' | 'error' }
+  | { type: 'local.command'; text: string }
+  | { type: 'local.commandOutput'; text: string }
   | { type: 'local.promptSending'; itemId: string }
   | { type: 'local.promptResolved'; itemId: string; outcome: 'answered' | 'skipped' }
   | { type: 'local.promptFailed'; itemId: string; message: string }
@@ -102,6 +111,7 @@ function endRun(state: ChatState, ended: 'finished' | 'other' = 'other'): ChatSt
     busy: false,
     reconnecting: false,
     runId: undefined,
+    waitLine: undefined,
     items: state.items.map((item) => {
       if ((item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming) return { ...item, streaming: false };
       if (item.kind === 'prompt' && (item.status === 'pending' || item.status === 'sending')) {
@@ -114,6 +124,11 @@ function endRun(state: ChatState, ended: 'finished' | 'other' = 'other'): ChatSt
       return item;
     }),
   };
+}
+
+/** Output resumed: the reason it was quiet no longer holds. */
+function clearWait(state: ChatState): ChatState {
+  return state.waitLine === undefined ? state : { ...state, waitLine: undefined };
 }
 
 function notice(state: ChatState, text: string, tone: 'info' | 'error'): ChatState {
@@ -133,14 +148,30 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         busy: true,
       };
 
+    case 'local.steered':
+      // A note into the running turn: shown where it was sent, and the run carries on.
+      return withItem(state, (id) => ({ kind: 'user', id, text: action.text, steer: true }));
+
+    case 'local.note':
+      return withItem(state, (id) => ({ kind: 'notice', id, text: action.text, tone: action.tone ?? 'info' }));
+
+    case 'local.command':
+      // A "/" command as typed; it starts no run, so the composer stays free.
+      return withItem(state, (id) => ({ kind: 'user', id, text: action.text }));
+
+    case 'local.commandOutput':
+      // What the gateway printed. Shown on this phone only; Hermes keeps no transcript row for it.
+      return withItem(state, (id) => ({ kind: 'assistant', id, text: action.text, streaming: false }));
+
     case 'local.history':
-      return { ...initialChatState, title: state.title, items: action.items, nextId: action.items.length + 1 };
+      return { ...initialChatState, title: state.title, usage: state.usage, items: action.items, nextId: action.items.length + 1 };
 
     case 'run.started':
       return { ...state, runId: action.runId, busy: true };
 
     case 'assistant.reasoning': {
       if (action.delta === '') return state;
+      state = clearWait(state);
       const last = state.items[state.items.length - 1];
       if (last && last.kind === 'reasoning' && last.streaming) {
         return { ...state, items: replaceAt(state.items, state.items.length - 1, { ...last, text: last.text + action.delta }) };
@@ -150,6 +181,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
 
     case 'assistant.delta': {
       if (action.delta === '') return state;
+      state = clearWait(state);
       const last = state.items[state.items.length - 1];
       if (last && last.kind === 'reasoning' && last.streaming) {
         const settled = replaceAt(state.items, state.items.length - 1, { ...last, streaming: false });
@@ -172,6 +204,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return withItem(state, (id) => ({ kind: 'assistant', id, text: action.text, streaming: false, runId: state.runId }));
 
     case 'tool.started': {
+      state = clearWait(state);
       // A tool call ends the text segment before it; the next delta starts a new bubble.
       const items = state.items.map((item) =>
         (item.kind === 'assistant' || item.kind === 'reasoning') && item.streaming ? { ...item, streaming: false } : item,
@@ -214,6 +247,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
 
     case 'approval.request': {
+      state = clearWait(state);
       // The same approval can arrive twice: live, then replayed after a reconnect or a reopen.
       const requestId = action.approval.requestId;
       if (requestId && state.items.some((i) => i.kind === 'approval' && i.approval.requestId === requestId)) return state;
@@ -239,6 +273,15 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       });
       return changed ? { ...state, items } : state;
     }
+
+    case 'session.usage':
+      return { ...state, usage: action.usage };
+
+    case 'status':
+      // Only a running turn has a reason to wait; a late line after the end changes nothing.
+      if (!state.busy) return state;
+      if (action.line === '') return clearWait(state);
+      return action.line === state.waitLine ? state : { ...state, waitLine: action.line };
 
     case 'session.title':
       return action.title.trim() === '' || action.title === state.title ? state : { ...state, title: action.title };

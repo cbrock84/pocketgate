@@ -4,11 +4,15 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'rea
 import { ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { MUTE_CHOICES, muteSeconds, mutedLabel, type MuteChoice } from '../core/chatMarks';
 import { shortWhen, withDayHeaders, type Grouped } from '../core/dayGroups';
 import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
+import type { ChatStatus } from '../core/chatStore';
 import type { SessionSummary } from '../core/gateway';
 import { revealHidden } from '../core/hiddenText';
 import { SIDEBAR_WIDTH } from '../core/layout';
+import { rowPreview } from '../core/rowPreview';
+import { UpdateNoticeLine, useUpdateNotices } from '../ui/UpdateNotices';
 import { sessionRowLabel } from '../core/uiRules';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
@@ -43,6 +47,7 @@ export default function Sessions() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const gateway = useGateway();
+  const updates = useUpdateNotices(gateway);
   const chats = useChats();
   const focused = useIsFocused();
   const { mode } = useLayout();
@@ -110,19 +115,23 @@ export default function Sessions() {
 
   const load = useCallback(async () => {
     try {
-      setSessions(await gateway.listSessions());
+      const list = await gateway.listSessions();
+      setSessions(list);
+      chats.marks.prune(list);
       setError(null);
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [gateway]);
+  }, [gateway, chats]);
 
   useFocusEffect(
     useCallback(() => {
       void load();
       void chats.resync();
-    }, [load, chats]),
+      void chats.marks.refreshMutes(gateway.hostAlerts);
+    }, [load, chats, gateway]),
   );
+  const [showDone, setShowDone] = useState(false);
 
   // In two-pane mode the list stays on screen: refresh it when the open chat's
   // run starts or ends, so its title and preview follow the conversation.
@@ -163,7 +172,7 @@ export default function Sessions() {
   }
 
   function confirmDelete(s: SessionSummary) {
-    Alert.alert('Delete chat?', 'This deletes it on your server too.', [
+    Alert.alert('Delete chat?', 'This deletes it on your gateway too.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
@@ -202,7 +211,77 @@ export default function Sessions() {
   for (const id of waiting) if (!needs.some((n) => n.sessionId === id)) needs.push({ key: `waiting-${id}`, sessionId: id, detail: 'Is waiting for you', code: false, action: 'Open' });
   const pending = needs;
   const searching = results !== null;
-  const rest = searching ? results : (sessions ?? []).filter((s) => !waiting.has(s.id));
+  const doneChats = searching ? [] : (sessions ?? []).filter((s) => !waiting.has(s.id) && chats.marks.isDone(s, chats.statusOf(s.id) === 'needs'));
+  const rest = searching ? results : (sessions ?? []).filter((s) => !waiting.has(s.id) && !doneChats.includes(s));
+
+  function markDone(s: SessionSummary) {
+    // Needs you outranks Done (D87): a waiting chat is never tidied away.
+    if (chats.statusOf(s.id) === 'needs' || waiting.has(s.id)) {
+      Alert.alert('This chat is waiting on you', 'Answer it first.');
+      return;
+    }
+    haptic.light();
+    chats.marks.markDone(s);
+  }
+
+  function mute(s: SessionSummary, choice: MuteChoice) {
+    if (chats.marks.canMute === false) {
+      Alert.alert('Mute needs phone alerts', 'Set up phone alerts on your gateway, from Settings > Alerts, to use mute.');
+      return;
+    }
+    chats.marks.mute(gateway.hostAlerts, s.id, muteSeconds(choice, new Date())).then(
+      () => haptic.light(),
+      (e: Error) => setError(e.message),
+    );
+  }
+
+  function unmute(s: SessionSummary) {
+    chats.marks.unmute(gateway.hostAlerts, s.id).catch((e: Error) => setError(e.message));
+  }
+
+  const rowFor = (item: SessionSummary, done: boolean) => (
+    <SessionRow
+      item={item}
+      title={titleOf(item.id)}
+      status={chats.statusOf(item.id)}
+      draft={chats.hasDraft(item.id)}
+      preview={rowPreview(item, chats.get(item.id).items)}
+      selected={twoPane && selected?.id === item.id}
+      mutedUntil={chats.marks.mutedUntil(item.id)}
+      done={done}
+      onOpen={() => openChat(item.id, titleOf(item.id))}
+      onRename={() => rename(item)}
+      onDelete={() => confirmDelete(item)}
+      onDone={() => (done ? chats.marks.undo(item.id) : markDone(item))}
+      onMute={(choice) => mute(item, choice)}
+      onUnmute={() => unmute(item)}
+    />
+  );
+
+  const doneFooter =
+    doneChats.length > 0 ? (
+      <View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showDone }}
+          accessibilityLabel={`Done, ${doneChats.length} ${doneChats.length === 1 ? 'chat' : 'chats'}`}
+          onPress={() => setShowDone((v) => !v)}
+          style={styles.doneToggle}
+        >
+          <Text style={styles.sectionLabel}>
+            Done ({doneChats.length}) {showDone ? '▾' : '▸'}
+          </Text>
+        </Pressable>
+        {showDone
+          ? doneChats.map((s, i) => (
+              <View key={s.id}>
+                {i > 0 ? <View style={styles.separator} /> : null}
+                {rowFor(s, true)}
+              </View>
+            ))
+          : null}
+      </View>
+    ) : undefined;
   const rows: Grouped<SessionSummary>[] = searching ? rest.map((item) => ({ kind: 'item', id: item.id, item })) : withDayHeaders(rest, new Date());
 
   const header = (
@@ -228,6 +307,7 @@ export default function Sessions() {
           style={styles.search}
         />
       ) : null}
+      <UpdateNoticeLine notices={updates} onPress={() => router.push('/settings')} />
       {error ? (
         <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.error}>
           {error}
@@ -267,20 +347,22 @@ export default function Sessions() {
             />
           }
           ListEmptyComponent={
-            searching ? (
+            doneChats.length > 0 ? (
+              <Text style={styles.empty}>All caught up.</Text>
+            ) : searching ? (
               <Text style={styles.empty}>No chats match.</Text>
             ) : sessions === null ? (
               // The list never arrived: "No chats yet" would be untrue. The reason is in the message above.
               <View style={styles.emptyBox}>
                 <Text style={styles.emptyTitle}>Couldn’t load your chats</Text>
-                <Text style={styles.emptyBody}>Check the connection to your server, then try again.</Text>
+                <Text style={styles.emptyBody}>Check the connection to your gateway, then try again.</Text>
                 <Button label="Try again" variant="secondary" compact onPress={() => void load()} style={{ marginTop: 8 }} />
               </View>
             ) : pending.length === 0 ? (
               <View style={styles.emptyBox}>
                 <GateGlyph size={56} />
                 <Text style={styles.emptyTitle}>No chats yet</Text>
-                <Text style={styles.emptyBody}>Start one and your agent gets to work on your server.</Text>
+                <Text style={styles.emptyBody}>Start one and your agent gets to work on your gateway.</Text>
               </View>
             ) : undefined
           }
@@ -293,18 +375,10 @@ export default function Sessions() {
                 {row.title}
               </Text>
             ) : (
-              <SessionRow
-                item={row.item}
-                title={titleOf(row.item.id)}
-                live={chats.isLive(row.item.id)}
-                draft={chats.hasDraft(row.item.id)}
-                selected={twoPane && selected?.id === row.item.id}
-                onOpen={() => openChat(row.item.id, titleOf(row.item.id))}
-                onRename={() => rename(row.item)}
-                onDelete={() => confirmDelete(row.item)}
-              />
+              rowFor(row.item, false)
             )
           }
+          ListFooterComponent={doneFooter}
         />
       )}
       <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
@@ -332,7 +406,7 @@ export default function Sessions() {
                     state: c.id === appearance ? ('on' as const) : ('off' as const),
                   })),
                 },
-                ...(gateway.server ? [{ id: 'server', title: 'Server', image: 'server.rack' }] : []),
+                ...(gateway.server ? [{ id: 'server', title: 'Gateway', image: 'server.rack' }] : []),
                 { id: 'settings', title: 'Settings', image: 'gearshape' },
               ]}
               onPressAction={({ nativeEvent }) => {
@@ -357,7 +431,7 @@ export default function Sessions() {
           {listPane}
           <View style={styles.detail}>
             {selected ? (
-              <ChatPane id={selected.id} title={titleOf(selected.id) || selected.title || 'Chat'} showTitleBar />
+              <ChatPane id={selected.id} title={titleOf(selected.id) || selected.title || 'Chat'} showTitleBar onOpenChat={openChat} />
             ) : (
               <View style={styles.detailEmpty}>
                 <GateGlyph size={64} />
@@ -386,31 +460,53 @@ interface Need {
 function SessionRow({
   item,
   title,
-  live,
+  preview,
+  status,
   draft,
   selected,
+  mutedUntil,
+  done,
   onOpen,
   onRename,
   onDelete,
+  onDone,
+  onMute,
+  onUnmute,
 }: {
   item: SessionSummary;
   title: string | null;
-  live: boolean;
+  preview: string | null;
+  status: ChatStatus | null;
   draft: boolean;
   selected: boolean;
+  mutedUntil: Date | null;
+  done: boolean;
   onOpen(): void;
   onRename?(): void;
   onDelete(): void;
+  onDone(): void;
+  onMute(choice: MuteChoice): void;
+  onUnmute(): void;
 }) {
   const styles = useStyles();
   const t = useTheme();
   const [hovered, hover] = useHover();
   const when = shortWhen(item.lastActive, new Date());
+  const muted = mutedUntil ? mutedLabel(mutedUntil) : null;
+  const doneLabel = done ? 'Not done' : 'Mark done';
+  const pick = (id: string) => {
+    if (id === 'delete') onDelete();
+    else if (id === 'rename') onRename?.();
+    else if (id === 'done') onDone();
+    else if (id === 'unmute') onUnmute();
+    else if (id.startsWith('mute.')) onMute(id.slice('mute.'.length) as MuteChoice);
+    else onOpen();
+  };
   return (
     // Swipe left for the quick path. Long press on touch, or a secondary click with a trackpad or mouse, opens a native menu.
     <SwipeRow
       actions={[
-        ...(onRename ? [{ label: 'Rename', onPress: onRename }] : []),
+        { label: done ? 'Not done' : 'Done', onPress: onDone },
         { label: 'Delete', destructive: true, onPress: onDelete },
       ]}
     >
@@ -418,22 +514,34 @@ function SessionRow({
       shouldOpenOnLongPress
       actions={[
         { id: 'open', title: 'Open' },
+        { id: 'done', title: doneLabel, image: 'checkmark.circle' },
+        mutedUntil
+          ? { id: 'unmute', title: 'Unmute alerts', image: 'bell' }
+          : {
+              id: 'mute',
+              title: 'Mute alerts',
+              image: 'bell.slash',
+              subtitle: 'Still shows under Needs you',
+              subactions: MUTE_CHOICES.map((c) => ({ id: `mute.${c.id}`, title: c.label })),
+            },
         ...(onRename ? [{ id: 'rename', title: 'Rename' }] : []),
         { id: 'delete', title: 'Delete', attributes: { destructive: true } },
       ]}
-      onPressAction={({ nativeEvent }) =>
-        nativeEvent.event === 'delete' ? onDelete() : nativeEvent.event === 'rename' ? onRename?.() : onOpen()
-      }
+      onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={sessionRowLabel({ title, live, draft, when, preview: item.preview })}
+        accessibilityLabel={[sessionRowLabel({ title, status, draft, when, preview }), muted].filter(Boolean).join(', ')}
         accessibilityState={{ selected }}
         accessibilityActions={[
+          { name: 'done', label: done ? 'Not done' : 'Mark chat done' },
+          ...(mutedUntil
+            ? [{ name: 'unmute', label: 'Unmute alerts' }]
+            : MUTE_CHOICES.map((c) => ({ name: `mute.${c.id}`, label: `Mute alerts ${c.label.toLowerCase()}` }))),
           ...(onRename ? [{ name: 'rename', label: 'Rename chat' }] : []),
           { name: 'delete', label: 'Delete chat' },
         ]}
-        onAccessibilityAction={(e) => (e.nativeEvent.actionName === 'delete' ? onDelete() : e.nativeEvent.actionName === 'rename' ? onRename?.() : undefined)}
+        onAccessibilityAction={(e) => pick(e.nativeEvent.actionName)}
         onPress={() => (swipeJustHappened() ? undefined : onOpen())}
         {...hover}
         style={({ pressed }) => [
@@ -446,13 +554,22 @@ function SessionRow({
           <Text numberOfLines={1} style={styles.rowTitle}>
             {title || 'Untitled chat'}
           </Text>
-          {live ? <View style={styles.liveDot} /> : null}
+          {status === 'needs' ? (
+            <Text style={[styles.statusChip, styles.statusNeeds]}>Needs you</Text>
+          ) : status === 'working' ? (
+            <Text style={[styles.statusChip, styles.statusWorking]}>Working</Text>
+          ) : null}
           {draft ? <Text style={styles.draft}>Draft</Text> : null}
           <Text style={styles.meta}>{when}</Text>
         </View>
-        {item.preview ? (
+        {muted ? (
+          <Text numberOfLines={1} style={styles.muted}>
+            {muted}
+          </Text>
+        ) : null}
+        {preview ? (
           <Text numberOfLines={2} style={styles.preview}>
-            {item.preview}
+            {preview}
           </Text>
         ) : null}
       </Pressable>
@@ -547,9 +664,13 @@ const useStyles = themed((t) =>
   row: { paddingHorizontal: 20, paddingVertical: 14, gap: 4 },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   rowTitle: { flex: 1, fontFamily: font.semibold, fontSize: 16, color: t.text },
-  liveDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.accent },
+  statusChip: { fontFamily: font.bold, fontSize: 12, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
+  statusNeeds: { color: t.amberText, backgroundColor: t.amberBg },
+  statusWorking: { color: t.accent, borderWidth: 1, borderColor: t.accent, paddingVertical: 1 },
   meta: { fontSize: 13, color: t.muted },
   draft: { fontFamily: font.bold, fontSize: 12, color: t.accent },
+  muted: { fontSize: 13, color: t.muted },
+  doneToggle: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 20, paddingTop: 18 },
   dayHeader: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 4 },
   preview: { fontSize: 14, lineHeight: 20, color: t.muted },
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: t.divider, marginLeft: 20 },

@@ -7,9 +7,11 @@
  * here touches the network. Every reply is labeled as a demo in the UI.
  */
 
+import type { CommandResult, SlashCommand } from './slashCommands';
+import type { ContextUsage } from './contextUsage';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import { demoServer } from './demoServer';
-import type { Attachment, CheckStep, ConnectionReport, Gateway, HistoryMessage, ModelChoice, ModelList, SessionSummary, StreamHandle } from './gateway';
+import type { Attachment, CheckStep, CompressResult, ConnectionReport, Gateway, HistoryMessage, ModelChoice, ModelList, SessionSummary, StreamHandle } from './gateway';
 import type { ServerSource } from './serverStats';
 import { demoHostAlerts } from './demoHostAlerts';
 import type { HostAlertsSource } from './hostAlerts';
@@ -24,6 +26,8 @@ interface DemoSession {
   summary: SessionSummary;
   messages: HistoryMessage[];
   turns: number;
+  /** Message count at the last compression, so the demo ring empties. */
+  compressedAt?: number;
 }
 
 class Cancelled extends Error {}
@@ -103,7 +107,7 @@ export class DemoGateway implements Gateway {
   }
 
   async testConnection(): Promise<ConnectionReport> {
-    return { ok: true, features: {}, missing: [], message: 'Demo mode. No server is contacted.' };
+    return { ok: true, features: {}, missing: [], message: 'Demo mode. No gateway is contacted.' };
   }
 
   async listSessions(): Promise<SessionSummary[]> {
@@ -205,10 +209,14 @@ export class DemoGateway implements Gateway {
     const run = async () => {
       let answer: string;
       onEvent({ type: 'run.started', runId, sessionId });
+      // The wait line a real gateway sends while the model thinks.
+      onEvent({ type: 'status', runId, line: 'Thinking' });
       try {
+        // Inside the try: a Stop during this first pause must still end the run.
+        await sleep();
         if (files.length > 0) {
           const names = files.map((f) => `**${f.name}**`).join(', ');
-          answer = `I received ${names}. This is demo mode, so ${files.length === 1 ? 'the file' : 'the files'} stayed on this device. On your own server the agent reads what you attach.`;
+          answer = `I received ${names}. This is demo mode, so ${files.length === 1 ? 'the file' : 'the files'} stayed on this device. On your own gateway the agent reads what you attach.`;
         } else if (firstTurn) {
           await streamText('I’ll check disk usage first. ');
           await sleep();
@@ -283,6 +291,7 @@ export class DemoGateway implements Gateway {
         onEvent({ type: 'assistant.completed', runId, content: answer });
         session.messages.push({ id: `${sessionId}-${session.messages.length}`, role: 'assistant', content: answer });
         session.summary.messageCount = session.messages.length;
+        onEvent({ type: 'session.usage', runId, usage: this.usageOf(session) });
         onEvent({ type: 'run.terminal', runId, status: 'completed' });
       } catch (e) {
         if (!(e instanceof Cancelled)) throw e;
@@ -300,6 +309,26 @@ export class DemoGateway implements Gateway {
 
   async stopRun(runId: string): Promise<void> {
     this.cancels.get(runId)?.();
+  }
+
+  async commands(): Promise<SlashCommand[]> {
+    return [
+      { name: 'tidy', description: 'Your own command: clear caches older than a week', own: true },
+      { name: 'help', description: 'What this gateway can do', own: false },
+      { name: 'usage', description: 'Tokens and cost for this chat', own: false },
+    ];
+  }
+
+  async runCommand(_sessionId: string, name: string): Promise<CommandResult> {
+    if (name === 'tidy') return { kind: 'send', message: 'Clear caches older than a week.', display: '/tidy' };
+    if (name === 'usage') return { kind: 'output', text: 'Demo mode: no tokens used. On your own gateway this shows the chat’s tokens and cost.' };
+    if (name === 'help') return { kind: 'output', text: 'Demo mode. Type / to see the commands your own gateway accepts.' };
+    throw new Error(`/${name} is not a command on this gateway.`);
+  }
+
+  /** The demo agent takes every note while a reply runs. */
+  async steer(runId: string): Promise<'accepted' | 'ended'> {
+    return this.cancels.has(runId) ? 'accepted' : 'ended';
   }
 
   async resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void> {
@@ -327,13 +356,32 @@ export class DemoGateway implements Gateway {
     return { model: this.model, provider: 'demo', choices };
   }
 
+  /** Scripted context figures: a little fuller with every message, until compressed. */
+  private usageOf(session: DemoSession): ContextUsage {
+    const max = 128000;
+    const used = Math.min(max, 9000 + (session.messages.length - (session.compressedAt ?? 0)) * 4200);
+    return { used, max, percent: Math.round((used / max) * 1000) / 10, cacheHitPct: 71 };
+  }
+
+  async contextUsage(sessionId: string): Promise<ContextUsage | null> {
+    const session = this.sessions.find((s) => s.summary.id === sessionId);
+    return session ? this.usageOf(session) : null;
+  }
+
+  async compress(sessionId: string): Promise<CompressResult> {
+    const session = this.sessions.find((s) => s.summary.id === sessionId);
+    if (!session) return { ok: false, message: 'That chat is gone.' };
+    session.compressedAt = session.messages.length;
+    return { ok: true, usage: this.usageOf(session) };
+  }
+
   async setModel(_sessionId: string, choice: Pick<ModelChoice, 'model' | 'provider'>): Promise<{ needsConfirm?: string; warning?: string }> {
     this.model = choice.model;
     return {};
   }
 
   async diagnose(): Promise<CheckStep[]> {
-    return [{ id: 'live', label: 'Demo mode', status: 'ok', detail: 'No server is contacted in demo mode.' }];
+    return [{ id: 'live', label: 'Demo mode', status: 'ok', detail: 'No gateway is contacted in demo mode.' }];
   }
 
   private find(id: string): DemoSession {

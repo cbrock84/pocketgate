@@ -17,6 +17,14 @@ export interface HostAlertsCapabilities {
   hermesVersion: string | null;
   /** Whether this Hermes has the hooks the plugin needs; null when the host could not say. */
   inputHooks: boolean | null;
+  /** What this plugin version can do: "alerts", and "mute" from 1.1.1 (D87). */
+  features: string[];
+}
+
+/** A chat whose alerts the host holds until `until` (D87). */
+export interface HostMute {
+  sessionId: string;
+  until: Date;
 }
 
 export interface HostAlertsLast {
@@ -42,6 +50,7 @@ export interface HostAlertsView {
   nameChat: boolean;
   delaySeconds: number;
   last: HostAlertsLast | null;
+  mutes: HostMute[];
 }
 
 /** A change to send. Secret fields are sent only when the person typed one. */
@@ -55,6 +64,9 @@ export interface HostAlertsChange {
   label?: string;
   name_chat?: boolean;
   rotate_topic?: boolean;
+  /** Hold this chat's alerts for this many seconds; the host caps it at a day. */
+  mute?: { session_id: string; seconds: number };
+  unmute?: string;
 }
 
 export interface HostAlertsSource {
@@ -79,6 +91,7 @@ export function parseCapabilities(raw: unknown): HostAlertsCapabilities | null {
     version: str(o.version) ?? '0',
     hermesVersion: str(o.hermes_version),
     inputHooks: typeof o.input_hooks === 'boolean' ? o.input_hooks : null,
+    features: Array.isArray(o.features) ? o.features.filter((f): f is string => typeof f === 'string') : ['alerts'],
   };
 }
 
@@ -109,7 +122,20 @@ export function parseAlertsView(raw: unknown): HostAlertsView {
     nameChat: o.name_chat === true,
     delaySeconds: typeof o.delay_seconds === 'number' && Number.isFinite(o.delay_seconds) ? o.delay_seconds : 8,
     last: last ? { at, ok: last.ok === true, error: str(last.error), test: last.test === true } : null,
+    mutes: parseMutes(o.mutes),
   };
+}
+
+function parseMutes(raw: unknown): HostMute[] {
+  if (!Array.isArray(raw)) return [];
+  const out: HostMute[] = [];
+  for (const m of raw) {
+    const o = obj(m);
+    if (typeof o.session_id !== 'string' || !SESSION_ID.test(o.session_id)) continue;
+    if (typeof o.until !== 'number' || !Number.isFinite(o.until)) continue;
+    out.push({ sessionId: o.session_id, until: new Date(o.until * 1000) });
+  }
+  return out;
 }
 
 /** Compare dotted versions; non-numeric parts count as 0. */
@@ -129,7 +155,7 @@ export function versionAtLeast(version: string | null, min: string): boolean | n
  * A "0.0.0" version is a source checkout and says nothing, so the hook flag decides.
  */
 export function hostReadiness(caps: HostAlertsCapabilities | null): string | null {
-  if (!caps) return 'Install the Pocketgate plugin on your Hermes host first.';
+  if (!caps) return 'Install the Pocketgate plugin on your gateway first.';
   if (caps.inputHooks === false) return `This Hermes is too old for alerts. Update it to ${MIN_HERMES} or later.`;
   if (caps.inputHooks === null && versionAtLeast(caps.hermesVersion, MIN_HERMES) === false && caps.hermesVersion !== '0.0.0') {
     return `This Hermes (${caps.hermesVersion}) is too old for alerts. Update it to ${MIN_HERMES} or later.`;
@@ -159,7 +185,7 @@ export function alertLinkTarget(params: Record<string, string | string[] | undef
   const s = one(params.s);
   if (!g || !ALERT_ID.test(g)) return { error: 'This alert link is not one Pocketgate made.' };
   const gateway = book.gateways.find((x) => x.alertId === g);
-  if (!gateway) return { error: 'This alert came from a host that is not saved on this device.' };
+  if (!gateway) return { error: 'This alert came from a gateway that is not saved on this device.' };
   return { gatewayId: gateway.id, sessionId: s && SESSION_ID.test(s) ? s : null };
 }
 

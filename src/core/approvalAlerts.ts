@@ -16,6 +16,8 @@ export interface ApprovalAlert {
   /** Stable per approval, so the platform can replace or clear it. */
   key: string;
   sessionId: string;
+  /** Alerts from one chat stack together (iOS thread, Android group). */
+  thread: string;
   title: string;
   body: string;
 }
@@ -24,6 +26,8 @@ export interface AlertSink {
   show(alert: ApprovalAlert): void;
   /** The approval was answered or its run ended; take its alert down. */
   clear(key: string): void;
+  /** The app icon's badge: how many things wait on the person. 0 clears it. */
+  badge?(count: number): void;
 }
 
 export interface ApprovalSource {
@@ -31,6 +35,8 @@ export interface ApprovalSource {
   /** Questions and input requests alert the same way: the run is just as stuck. */
   pendingPrompts?(): PendingPrompt[];
   subscribe(listener: () => void): () => void;
+  /** Muted chats raise no alert, though they still count in the badge (D87). */
+  isMuted?(sessionId: string): boolean;
 }
 
 export function alertKey(p: { sessionId: string; itemId: string }): string {
@@ -41,6 +47,7 @@ export function alertFor(p: PendingApproval | PendingPrompt): ApprovalAlert {
   return {
     key: alertKey(p),
     sessionId: p.sessionId,
+    thread: `chat:${p.sessionId}`,
     title: 'Your agent is waiting for you',
     body: 'approval' in p ? 'A command needs your approval before it runs.' : 'It has a question it cannot go on without.',
   };
@@ -51,6 +58,8 @@ export class ApprovalAlerts {
   /** Approvals already alerted, so each one alerts at most once. */
   private readonly alerted = new Set<string>();
   private unsubscribe: (() => void) | null = null;
+  /** The badge last set, so it is written only when the count changes. Null until the first sync. */
+  private badgeCount: number | null = null;
 
   constructor(
     private readonly source: ApprovalSource,
@@ -75,6 +84,11 @@ export class ApprovalAlerts {
   private sync(): void {
     const pending: (PendingApproval | PendingPrompt)[] = [...this.source.pendingApprovals(), ...(this.source.pendingPrompts?.() ?? [])];
     const live = new Set(pending.map(alertKey));
+    // The badge counts what waits, in front or not: answering in the app takes it down at once.
+    if (pending.length !== this.badgeCount) {
+      this.badgeCount = pending.length;
+      this.sink.badge?.(pending.length);
+    }
     for (const key of [...this.alerted]) {
       if (!live.has(key)) {
         this.alerted.delete(key);
@@ -85,6 +99,8 @@ export class ApprovalAlerts {
     for (const p of pending) {
       const key = alertKey(p);
       if (this.alerted.has(key)) continue;
+      // Not marked as alerted: when the mute ends while it still waits, it alerts then.
+      if (this.source.isMuted?.(p.sessionId)) continue;
       this.alerted.add(key);
       this.sink.show(alertFor(p));
     }

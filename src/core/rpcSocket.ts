@@ -24,6 +24,8 @@ export interface RpcEvent {
   sessionId: string;
   seq: number | null;
   payload: Record<string, unknown>;
+  /** Hermes 1.0 gateway sessions: the run this event belongs to. */
+  generation?: number;
 }
 
 export interface ServerRequest {
@@ -47,10 +49,28 @@ export class RpcRefused extends Error {
   constructor(readonly code: number) {
     super(
       code === 4401
-        ? 'The dashboard refused the session token. Check HERMES_DASHBOARD_SESSION_TOKEN on the server.'
+        ? 'The dashboard refused the session token. Check HERMES_DASHBOARD_SESSION_TOKEN on the gateway.'
         : 'The dashboard refused this connection.',
     );
     this.name = 'RpcRefused';
+  }
+}
+
+/**
+ * Hermes 1.0 `dashboard.sessions: gateway` relays this socket to the Hermes
+ * gateway. 4513: the dashboard could not reach the gateway, so nothing ran.
+ * 4514: the gateway connection dropped mid-way (hermes_cli/web_server_session_relay.py).
+ */
+export const CLOSE_GATEWAY_UNAVAILABLE = 4513;
+export const CLOSE_GATEWAY_LOST = 4514;
+
+/** The dashboard is up but its Hermes gateway is not (close code 4513). Worth retrying: the gateway may be starting. */
+export class GatewayUnavailable extends Error {
+  constructor() {
+    super(
+      'Your dashboard answered, but it could not reach the Hermes gateway process that runs chats (close code 4513). Start it on your gateway with "hermes gateway", or set dashboard.sessions to legacy in its config. Pocketgate keeps retrying.',
+    );
+    this.name = 'GatewayUnavailable';
   }
 }
 
@@ -115,7 +135,15 @@ export class RpcSocket {
     socket.onclose = (event) => {
       clearTimeout(readyTimer);
       const code = event.code ?? 1006;
-      this.fail(code === 4401 || code === 4403 ? new RpcRefused(code) : new Error('The connection to the dashboard closed.'));
+      this.fail(
+        code === 4401 || code === 4403
+          ? new RpcRefused(code)
+          : code === CLOSE_GATEWAY_UNAVAILABLE
+            ? new GatewayUnavailable()
+            : code === CLOSE_GATEWAY_LOST
+              ? new Error('The dashboard lost its connection to the Hermes gateway (close code 4514). Reconnecting.')
+              : new Error('The connection to the dashboard closed.'),
+      );
     };
     socket.onerror = () => undefined; // onclose follows with the code.
     this.closeListeners.add((e) => failReady(e));
@@ -136,6 +164,7 @@ export class RpcSocket {
         seq: typeof p.seq === 'number' ? p.seq : null,
         payload: asRecord(p.payload),
       };
+      if (typeof p.execution_generation === 'number') event.generation = p.execution_generation;
       for (const l of this.eventListeners) l(event);
       return;
     }

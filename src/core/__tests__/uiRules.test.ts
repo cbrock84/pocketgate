@@ -65,13 +65,17 @@ describe('gaugeSize', () => {
 
 describe('sessionRowLabel', () => {
   it('reads the title, state, time and preview in order', () => {
-    expect(sessionRowLabel({ title: 'Disk check', live: true, draft: true, when: '2h', preview: 'All clear' })).toBe(
-      'Disk check, running, has a draft, 2h, All clear',
+    expect(sessionRowLabel({ title: 'Disk check', status: 'working', draft: true, when: '2h', preview: 'All clear' })).toBe(
+      'Disk check, working, has a draft, 2h, All clear',
     );
   });
 
+  it('says when a chat needs the person', () => {
+    expect(sessionRowLabel({ title: 'Disk check', status: 'needs', draft: false, when: '', preview: null })).toBe('Disk check, needs you');
+  });
+
   it('leaves out what is not there', () => {
-    expect(sessionRowLabel({ title: null, live: false, draft: false, when: '', preview: null })).toBe('Untitled chat');
+    expect(sessionRowLabel({ title: null, status: null, draft: false, when: '', preview: null })).toBe('Untitled chat');
   });
 });
 

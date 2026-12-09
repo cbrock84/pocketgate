@@ -30,9 +30,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-PLUGIN_VERSION = "1.1.0"
+PLUGIN_VERSION = "1.1.1"
 SETTINGS_FILE = "alerts.json"
 STATUS_FILE = "status.json"
+MUTES_FILE = "mutes.json"
+
+# A mute never lasts longer than this (D87): an unanswered approval blocks the agent, so a chat
+# must not go quiet for good. The phone sends a duration; the host computes the end on its own clock.
+MAX_MUTE_SECONDS = 24 * 3600
+# A held alert looks at the mute again this often, so an Unmute releases it within a minute.
+MUTE_RECHECK_SECONDS = 60.0
+MAX_MUTES = 200
 
 # Kinds that put "Needs you" on the phone. Hermes may add kinds later; others are ignored.
 ALERT_KINDS = frozenset({"approval", "clarify", "sudo"})
@@ -287,6 +295,21 @@ class SettingsStore:
     def save(self, s: Settings) -> None:
         write_private_json(self.path, settings_to_json(s))
 
+    def load_mutes(self, now: float) -> dict:
+        """Active mutes, session id to end time (Unix seconds). Expired ones are dropped on read."""
+        try:
+            raw = json.loads((self.folder / MUTES_FILE).read_text("utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return parse_mutes(raw, now)
+
+    def save_mutes(self, mutes: dict) -> None:
+        write_private_json(self.folder / MUTES_FILE, {"version": 1, "mutes": mutes})
+
+    def muted_until(self, session_id: str, now: float) -> float:
+        """When this chat's mute ends, or 0 when it is not muted."""
+        return self.load_mutes(now).get(session_id, 0.0) if session_id else 0.0
+
     def load_status(self) -> dict:
         try:
             raw = json.loads((self.folder / STATUS_FILE).read_text("utf-8"))
@@ -321,6 +344,55 @@ def write_private_json(path: Path, data: dict) -> None:
         except OSError:
             pass
         raise
+
+
+# --- mutes (D87) -------------------------------------------------------------------------------
+
+
+def parse_mutes(raw: Any, now: float) -> dict:
+    """Session ids only, each with an end time no later than now + 24 h; expired or malformed entries dropped."""
+    mutes = raw.get("mutes") if isinstance(raw, dict) else None
+    if not isinstance(mutes, dict):
+        return {}
+    out = {}
+    for sid, until in mutes.items():
+        if not isinstance(sid, str) or not _SESSION_RE.match(sid):
+            continue
+        if not isinstance(until, (int, float)) or isinstance(until, bool) or until != until:
+            continue
+        if until > now:
+            out[sid] = float(min(until, now + MAX_MUTE_SECONDS))
+    return dict(sorted(out.items(), key=lambda kv: kv[1])[-MAX_MUTES:])
+
+
+def apply_mute_change(mutes: dict, change: Any, now: float) -> Optional[dict]:
+    """The mutes after the app's ``mute``/``unmute`` request, or None when the change has neither.
+
+    ``{"mute": {"session_id": "...", "seconds": 3600}}`` mutes for that long (at most 24 h);
+    ``{"unmute": "<session id>"}`` ends it.
+    """
+    if not isinstance(change, dict) or ("mute" not in change and "unmute" not in change):
+        return None
+    out = dict(mutes)
+    if "unmute" in change:
+        sid = change["unmute"]
+        if not isinstance(sid, str) or not _SESSION_RE.match(sid):
+            raise SettingsError("That chat id does not look right.")
+        out.pop(sid, None)
+    if "mute" in change:
+        m = change["mute"]
+        sid = m.get("session_id") if isinstance(m, dict) else None
+        seconds = m.get("seconds") if isinstance(m, dict) else None
+        if not isinstance(sid, str) or not _SESSION_RE.match(sid):
+            raise SettingsError("That chat id does not look right.")
+        if not isinstance(seconds, (int, float)) or isinstance(seconds, bool) or not 0 < seconds:
+            raise SettingsError("A mute needs a length in seconds.")
+        out[sid] = now + float(min(seconds, MAX_MUTE_SECONDS))
+    return parse_mutes({"mutes": out}, now)
+
+
+def public_mutes(mutes: dict) -> list:
+    return [{"session_id": sid, "until": until} for sid, until in mutes.items()]
 
 
 # --- deciding and wording -----------------------------------------------------------------------
@@ -471,6 +543,8 @@ class Notifier:
     _pending: dict = field(default_factory=dict)
     _sent_at: list = field(default_factory=list)
     _done: set = field(default_factory=set)
+    # Taken off the queue and being decided (send, or hold for a mute); an answer meanwhile lands in _done.
+    _inflight: set = field(default_factory=set)
     _cond: threading.Condition = field(default_factory=threading.Condition)
     _thread: Optional[threading.Thread] = None
 
@@ -483,8 +557,8 @@ class Notifier:
             if not should_alert(payload, s):
                 return
             with self._cond:
-                if request_id in self._pending or request_id in self._done:
-                    return  # answered while the settings were read
+                if request_id in self._pending or request_id in self._done or request_id in self._inflight:
+                    return  # answered (or already queued) while the settings were read
                 self._pending[request_id] = _Pending(dict(payload), self.clock() + s.delay_seconds)
                 self._cond.notify()
             self._ensure_worker()
@@ -505,10 +579,31 @@ class Notifier:
             self._done.clear()
             self._done.add(request_id)
 
+    def _muted_for(self, payload: dict) -> float:
+        """Seconds left on this chat's mute, or 0. A store without mutes (or a read error) means not muted."""
+        try:
+            until = self.store.muted_until(str(payload.get("session_id") or ""), self.now())
+        except Exception:  # noqa: BLE001
+            return 0.0
+        return max(0.0, until - self.now())
+
     # Exposed for tests: run whatever is due now, without the thread.
     def run_due(self) -> int:
         sent = 0
         for item in self._take_due():
+            rid = str(item.payload.get("request_id") or "")
+            left = self._muted_for(item.payload)
+            with self._cond:
+                self._inflight.discard(rid)
+                if rid in self._done:
+                    continue  # answered while the mute file was read
+                if left > 0:
+                    # Muted: hold it, then alert if nobody has answered once the mute ends (D87). Look again
+                    # each minute at most, so an Unmute releases it soon instead of at the old end.
+                    self._pending[rid] = _Pending(item.payload, self.clock() + min(left, MUTE_RECHECK_SECONDS))
+                    self._cond.notify()
+                    continue
+                self._remember_done(rid)
             if self._deliver(item.payload):
                 sent += 1
         return sent
@@ -518,8 +613,7 @@ class Notifier:
         with self._cond:
             due = [rid for rid, p in self._pending.items() if p.due <= now]
             items = [self._pending.pop(rid) for rid in due]
-            for rid in due:
-                self._remember_done(rid)
+            self._inflight.update(due)
         return items
 
     def _allowed_by_rate(self) -> bool:

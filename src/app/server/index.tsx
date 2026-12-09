@@ -24,7 +24,7 @@ export default function ServerOverview() {
       <ServerPage>
         <Notice
           title="Not available in Basic mode"
-          body="Server stats come from the Hermes dashboard. Add this gateway again with its dashboard address to see them."
+          body="Gateway stats come from the Hermes dashboard. Add this gateway again with its dashboard address to see them."
         />
       </ServerPage>
     );
@@ -60,8 +60,8 @@ function Overview({ s, demo }: { s: ServerSource; demo: boolean }) {
     <ServerPage onRefresh={() => Promise.all([reloadStats(), reloadStatus(), reloadJobs(), reloadUsage()]).then(() => undefined)}>
       {demo ? <DemoNote /> : null}
       {attention ? <NeedsYou text={attention} /> : null}
-      {starting ? <Loading label="Loading server status" /> : null}
-      {failed && stats.status === 'error' ? <Notice title="Can’t reach the server" body={stats.message} /> : null}
+      {starting ? <Loading label="Loading gateway status" /> : null}
+      {failed && stats.status === 'error' ? <Notice title="Can’t reach the gateway" body={stats.message} /> : null}
       {!failed && stats.status === 'error' ? <Notice title="System stats unavailable" body={stats.message} /> : null}
       {stats.status === 'ok' && stats.staleError ? <Notice title="System stats are out of date" body={stats.staleError} /> : null}
 
@@ -70,7 +70,7 @@ function Overview({ s, demo }: { s: ServerSource; demo: boolean }) {
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: gw?.gatewayRunning === false ? t.error : t.success }} />
             <Text style={[styles.cardTitle, { color: t.text, textTransform: 'none', letterSpacing: 0, fontSize: 17 }]} accessibilityRole="header">
-              {st?.hostname ?? 'Server'}
+              {st?.hostname ?? 'Gateway'}
             </Text>
             <Text style={[styles.small, { marginLeft: 'auto' }]}>
               {gw ? (gw.gatewayRunning ? 'Gateway running' : 'Gateway stopped') : ''}

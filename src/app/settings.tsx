@@ -16,6 +16,7 @@ import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
 import { useTextPrompt } from '../ui/TextPrompt';
+import { UpdateNoticeCards, useUpdateNotices } from '../ui/UpdateNotices';
 import { themed, useTheme, font, radius } from '../ui/theme';
 
 // The privacy policy has to be reachable inside the app, not only on the store page (App Review 5.1.1).
@@ -51,6 +52,7 @@ export default function Settings() {
   const profile = state.status === 'ready' ? state.profile : null;
   const activeId = profile?.mode === 'hermes' ? profile.gateway.id : null;
   const gateway = state.status === 'ready' ? state.gateway : null;
+  const updates = useUpdateNotices(gateway);
   const [steps, setSteps] = useState<CheckStep[] | null>(null);
   const [checking, setChecking] = useState(false);
 
@@ -74,8 +76,8 @@ export default function Settings() {
     Alert.alert(
       g.login ? `Sign this device out of ${g.name}?` : `Forget ${g.name}?`,
       g.login
-        ? 'The server ends this device’s sign-in, and it is removed from this device. Chats stay on the server.'
-        : 'Its key is removed from this device. Chats stay on the server.',
+        ? 'The gateway ends this device’s sign-in, and it is removed from this device. Chats stay on the gateway.'
+        : 'Its key is removed from this device. Chats stay on the gateway.',
       [
       { text: 'Cancel', style: 'cancel' },
       {
@@ -188,14 +190,14 @@ export default function Settings() {
           <View style={styles.card}>
             <Pressable
               accessibilityRole="button"
-              accessibilityHint="Opens alert setup for this host"
+              accessibilityHint="Opens alert setup for this gateway"
               onPress={() => router.push('/alerts')}
               style={[styles.row, styles.linkRow]}
             >
               <View style={styles.rowText}>
                 <Text style={styles.value}>When Pocketgate is closed</Text>
                 <Text style={styles.small}>
-                  {gateway.hostAlerts ? 'Through your own ntfy or Pushover, sent by your host.' : 'Needs a dashboard gateway.'}
+                  {gateway.hostAlerts ? 'Through your own ntfy or Pushover, sent by your gateway.' : 'Needs a dashboard gateway.'}
                 </Text>
               </View>
               <Text style={styles.moreDots}>›</Text>
@@ -228,6 +230,15 @@ export default function Settings() {
         </>
       )}
 
+      {updates.length > 0 ? (
+        <>
+          <Text accessibilityRole="header" style={styles.label}>
+            Updates
+          </Text>
+          <UpdateNoticeCards notices={updates} />
+        </>
+      ) : null}
+
       {gateway?.diagnose ? (
         <>
           <Text accessibilityRole="header" style={styles.label}>
@@ -236,7 +247,7 @@ export default function Settings() {
           <View style={styles.card}>
             {steps === null ? (
               <Text style={[styles.small, styles.cardNote]}>
-                Checks each step between this device and your server, and says which one fails.
+                Checks each step between this device and your gateway, and says which one fails.
               </Text>
             ) : (
               steps.map((step, i) => (

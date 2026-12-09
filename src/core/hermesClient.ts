@@ -15,6 +15,7 @@
  */
 
 import { toChatEvent, type ApprovalChoice, type ApprovalRequest, type ChatEvent, type TerminalStatus } from './events';
+import { tailnetUnreachable } from './tailnet';
 import {
   REQUIRED_FEATURES,
   type ConnectionReport,
@@ -168,7 +169,7 @@ async function errorFrom(res: FetchResponseLike, fallback: string): Promise<Herm
     // Non-JSON error body: keep the fallback.
   }
   if (res.status === 401 || res.status === 403) {
-    message = 'The gateway rejected the API key. Check API_SERVER_KEY in ~/.hermes/.env on the server.';
+    message = 'The gateway rejected the API key. Check API_SERVER_KEY in ~/.hermes/.env on the gateway.';
   } else if (res.status === 429) {
     message = 'The gateway is at its concurrent-run limit. Wait for a run to finish, then try again.';
   }
@@ -229,7 +230,8 @@ export class HermesClient implements Gateway {
       });
     } catch (cause) {
       throw new HermesError(
-        `Could not reach ${this.baseUrl}. Check that the gateway is running and that this device can reach it (for example, over Tailscale).`,
+        tailnetUnreachable(this.baseUrl, false) ??
+          `Could not reach ${this.baseUrl}. Check that the gateway is running and that this device can reach it (for example, over Tailscale).`,
       );
     }
     if (!res.ok) throw await errorFrom(res, `${method} ${path} failed with HTTP ${res.status}.`);
@@ -268,7 +270,7 @@ export class HermesClient implements Gateway {
       message:
         missing.length === 0
           ? 'Connected.'
-          : `Connected, but this Hermes version does not offer: ${missing.join(', ')}. Update Hermes on the server.`,
+          : `Connected, but this Hermes version does not offer: ${missing.join(', ')}. Update Hermes on the gateway.`,
     };
   }
 

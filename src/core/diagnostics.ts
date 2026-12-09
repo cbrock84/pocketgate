@@ -9,6 +9,7 @@
 
 import type { CheckStep } from './gateway';
 import type { FetchLike, FetchResponseLike } from './hermesClient';
+import { tailnetUnreachable } from './tailnet';
 
 export interface DashboardCheck {
   baseUrl: string;
@@ -23,7 +24,7 @@ export interface DashboardCheck {
 
 const LABELS: Record<CheckStep['id'], string> = {
   address: 'Address uses https',
-  reach: 'Server answers',
+  reach: 'Gateway answers',
   hermes: 'It is a Hermes dashboard',
   signin: 'Sign-in accepted',
   live: 'Live connection',
@@ -39,7 +40,7 @@ function hostOf(baseUrl: string): string {
 export function addressProblem(address: string): string | null {
   const value = address.trim();
   if (/^http:\/\//i.test(value)) {
-    return 'This address starts with http://, which sends your sign-in unencrypted, so Pocketgate will not use it. Put the server behind https, for example with "tailscale serve", then use the https:// address.';
+    return 'This address starts with http://, which sends your sign-in unencrypted, so Pocketgate will not use it. Put the gateway behind https, for example with "tailscale serve", then use the https:// address.';
   }
   if (!/^https:\/\//i.test(value)) return 'The address must start with https://.';
   return null;
@@ -106,9 +107,10 @@ export async function checkDashboard(check: DashboardCheck): Promise<CheckStep[]
       ...steps,
       failed(
         'reach',
-        slow
-          ? `${host} did not answer in ${Math.round(timeoutMs / 1000)} seconds. Check that the server is up, and that this device is on the network or VPN that can reach it (Tailscale switched on, for a tailnet address).`
-          : `Could not reach ${host}. Causes, most likely first: this device is off the network or VPN that reaches the server, the server or its proxy is down, the address is misspelled, or its certificate is not trusted by this device.`,
+        tailnetUnreachable(check.baseUrl, slow) ??
+          (slow
+          ? `${host} did not answer in ${Math.round(timeoutMs / 1000)} seconds. Check that the gateway is up, and that this device is on the network or VPN that can reach it (Tailscale switched on, for a tailnet address).`
+          : `Could not reach ${host}. Causes, most likely first: this device is off the network or VPN that reaches the gateway, the gateway or its proxy is down, the address is misspelled, or its certificate is not trusted by this device.`),
       ),
     ]);
   }
@@ -122,7 +124,7 @@ export async function checkDashboard(check: DashboardCheck): Promise<CheckStep[]
         'hermes',
         health.status === 404
           ? `${host} answered, but has no Hermes dashboard at this address (HTTP 404). Check the port and path, and that the reverse proxy forwards /api/ to the dashboard.`
-          : `A proxy at ${host} answered, but the dashboard behind it did not (HTTP ${health.status}). Check that Hermes is running on the server.`,
+          : `A proxy at ${host} answered, but the dashboard behind it did not (HTTP ${health.status}). Check that Hermes is running on the gateway.`,
       ),
     ]);
   }
@@ -142,22 +144,22 @@ export async function checkDashboard(check: DashboardCheck): Promise<CheckStep[]
       sessions = await get('/api/sessions?limit=1', true);
     }
   } catch {
-    return finish([...steps, failed('signin', 'The server stopped answering while checking the sign-in. Try again.')]);
+    return finish([...steps, failed('signin', 'The gateway stopped answering while checking the sign-in. Try again.')]);
   }
   if (sessions.status === 401) {
     return finish([
       ...steps,
-      failed('signin', 'The server refused this sign-in (HTTP 401). The token expired or was changed on the server. Sign in again: Settings, Add a gateway, then scan a new pairing code.'),
+      failed('signin', 'The gateway refused this sign-in (HTTP 401). The token expired or was changed on the gateway. Sign in again: Settings, Add a gateway, then scan a new pairing code.'),
     ]);
   }
   if (sessions.status === 403) {
     return finish([
       ...steps,
-      failed('signin', 'The server accepted the sign-in but blocked the request (HTTP 403). A reverse proxy allowlist is the usual cause: it must allow /api/sessions and /api/ws.'),
+      failed('signin', 'The gateway accepted the sign-in but blocked the request (HTTP 403). A reverse proxy allowlist is the usual cause: it must allow /api/sessions and /api/ws.'),
     ]);
   }
   if (!sessions.ok) {
-    return finish([...steps, failed('signin', `Listing chats failed with HTTP ${sessions.status}. The dashboard log on the server has the reason.`)]);
+    return finish([...steps, failed('signin', `Listing chats failed with HTTP ${sessions.status}. The dashboard log on the gateway has the reason.`)]);
   }
   steps.push(ok('signin'));
 
@@ -166,11 +168,14 @@ export async function checkDashboard(check: DashboardCheck): Promise<CheckStep[]
   } catch (e) {
     const message = (e as Error).message;
     const refused = /refused/i.test(message);
+    const gatewayDown = (e as Error).name === 'GatewayUnavailable';
     return finish([
       ...steps,
       failed(
         'live',
-        refused
+        gatewayDown
+          ? message.replace(' Pocketgate keeps retrying.', '')
+          : refused
           ? `${message} Sign in again from Settings.`
           : 'Pages load, but the live connection (WebSocket at /api/ws) does not open. A reverse proxy must pass the Upgrade and Connection headers for /api/ws, and must not time out idle connections under a minute. Chats will not stream until it does.',
       ),

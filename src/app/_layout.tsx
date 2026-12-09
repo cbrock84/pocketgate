@@ -84,7 +84,7 @@ function RootStack() {
             name="model"
             options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}
           />
-          <Stack.Screen name="server/index" options={{ title: 'Server' }} />
+          <Stack.Screen name="server/index" options={{ title: 'Gateway' }} />
           <Stack.Screen name="server/usage" options={{ title: 'Usage' }} />
           <Stack.Screen name="server/activity" options={{ title: 'Activity' }} />
         </Stack.Protected>

@@ -59,8 +59,15 @@ describe('parsing what the host says', () => {
       version: '1.1.0',
       hermesVersion: '1.0.0',
       inputHooks: true,
+      features: ['alerts'],
     });
+    expect(parseCapabilities({ plugin: 'pocketgate', version: '1.1.1', features: ['alerts', 'mute', 3] })?.features).toEqual(['alerts', 'mute']);
     expect(parseCapabilities({ plugin: 'conduit_push' })).toBeNull();
+  });
+  it('reads mutes, dropping malformed ones', () => {
+    const view = parseAlertsView({ mutes: [{ session_id: 's1', until: 100 }, { session_id: '../x', until: 5 }, { session_id: 's2' }] });
+    expect(view.mutes).toEqual([{ sessionId: 's1', until: new Date(100_000) }]);
+    expect(parseAlertsView({}).mutes).toEqual([]);
   });
   it('reads the alerts view and only an https subscribe address', () => {
     const v = parseAlertsView({
@@ -84,10 +91,10 @@ describe('parsing what the host says', () => {
 describe('host readiness', () => {
   it('asks for the plugin, then for a new enough Hermes', () => {
     expect(hostReadiness(null)).toMatch(/Install the Pocketgate plugin/);
-    expect(hostReadiness({ version: '1.1.0', hermesVersion: '0.21.1', inputHooks: false })).toMatch(/too old/);
-    expect(hostReadiness({ version: '1.1.0', hermesVersion: '0.21.1', inputHooks: null })).toMatch(/0\.21\.1/);
-    expect(hostReadiness({ version: '1.1.0', hermesVersion: '1.0.0', inputHooks: true })).toBeNull();
-    expect(hostReadiness({ version: '1.1.0', hermesVersion: '0.0.0', inputHooks: null })).toBeNull();
+    expect(hostReadiness({ version: '1.1.0', hermesVersion: '0.21.1', inputHooks: false, features: ['alerts'] })).toMatch(/too old/);
+    expect(hostReadiness({ version: '1.1.0', hermesVersion: '0.21.1', inputHooks: null, features: ['alerts'] })).toMatch(/0\.21\.1/);
+    expect(hostReadiness({ version: '1.1.0', hermesVersion: '1.0.0', inputHooks: true, features: ['alerts'] })).toBeNull();
+    expect(hostReadiness({ version: '1.1.0', hermesVersion: '0.0.0', inputHooks: null, features: ['alerts'] })).toBeNull();
   });
   it('compares versions', () => {
     expect(versionAtLeast('0.21.6', '0.21.6')).toBe(true);

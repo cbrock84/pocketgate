@@ -23,6 +23,9 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { MAX_QUEUED } from '../core/chatStore';
+import { suggestions } from '../core/slashCommands';
+import { statusSlot } from '../core/contextUsage';
 import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
 import { sizeLabel } from '../core/attachmentRules';
 import { finalReplyIds, toRows } from '../core/rows';
@@ -35,6 +38,7 @@ import { useChats, useGateway, useGatewayLabel } from '../platform/GatewayProvid
 import { ApprovalSheet } from './ApprovalSheet';
 import { Button } from './Button';
 import { ChatItemView } from './ChatItemView';
+import { ActiveChatsSheet, ContextSheet, StatusSlotBar } from './ChatStatus';
 import { haptic } from './haptics';
 import { MicIcon, PlusIcon, StopIcon } from './Icons';
 import { useScreenReader } from './motion';
@@ -45,19 +49,21 @@ interface Props {
   title: string;
   /** Two-pane mode draws its own title bar; the stack header does it otherwise. */
   showTitleBar?: boolean;
+  /** Open another chat from the active-chats sheet. */
+  onOpenChat?(id: string, title: string | null): void;
 }
 
 /** SF Symbols exist on iOS only; Android menus go without icons. */
 const symbol = (name: string) => (Platform.OS === 'ios' ? name : undefined);
 
-const STARTERS = ['What can you do on this server?', 'How much disk space is free?', 'What ran in the last hour?'];
+const STARTERS = ['What can you do on this computer?', 'How much disk space is free?', 'What ran in the last hour?'];
 
 /**
  * One conversation: transcript, composer and the approval gate. Used full screen
  * on phones and as the right-hand pane on wide windows (D15), so everything it
  * keeps across a fold or resize lives in the ChatStore, not here.
  */
-export function ChatPane({ id, title, showTitleBar }: Props) {
+export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -77,6 +83,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
   const readerScrolling = useRef(Platform.OS === 'web');
   const [refreshing, setRefreshing] = useState(false);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<'active' | 'context' | null>(null);
   const dictation = useDictation();
   const canDictate = useMemo(dictationAvailable, []);
   const canAttach = gateway.attachments === true;
@@ -116,6 +123,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
   // shows under "Needs you" on the Chats list instead of being interrupted.
   useEffect(() => {
     void chats.load(id);
+    void chats.refreshUsage(id);
   }, [chats, id]);
 
   const state = chats.get(id);
@@ -128,6 +136,8 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
   );
   const pendingApproval = pending?.kind === 'approval' ? pending : null;
   const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) ? pendingApproval : null;
+  const othersNeeding = [...chats.waitingChats()].filter((other) => other !== id).length;
+  const slot = statusSlot({ othersNeeding, usage: state.usage });
 
   // Tell a screen reader when a reply finishes, once, not on every token.
   const wasBusy = useRef(state.busy);
@@ -197,6 +207,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
         ]
       : []),
     ...(canPickModel ? [{ id: 'model', title: 'Change model', image: symbol('cpu') }] : []),
+    ...(state.usage || gateway.compress ? [{ id: 'context', title: 'Context', image: symbol('gauge.with.needle') }] : []),
     { id: 'share', title: 'Share chat', image: symbol('square.and.arrow.up') },
   ];
   const onMenu = (action: string) => {
@@ -204,10 +215,11 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
     else if (action === 'file') void attach(pickFile);
     else if (action === 'model') router.push({ pathname: '/model', params: { id } });
     else if (action === 'share') shareChat();
+    else if (action === 'context') setSheet('context');
   };
 
   useKeyCommands([
-    { input: 'enter', modifiers: ['cmd'], title: 'Send', run: () => send() },
+    { input: 'enter', modifiers: ['cmd'], title: 'Send', run: () => (chats.get(id).busy ? queueDraft() : send()) },
     { input: '.', modifiers: ['cmd'], title: 'Stop the run', run: () => void chats.stop(id) },
     { input: 'l', modifiers: ['cmd'], title: 'Focus message', run: () => input.current?.focus() },
   ]);
@@ -222,7 +234,58 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
 
   const stop = () => {
     haptic.light();
-    void chats.stop(id);
+    // Stop hands queued messages back to the message box.
+    void chats.stop(id).then(() => setDraftState(chats.draft(id)));
+    setDraftState(chats.draft(id));
+  };
+
+  const queued = chats.queued(id);
+
+  // "/" commands: read once per connection, offered while the first word is typed.
+  useEffect(() => {
+    void chats.loadCommands();
+  }, [chats]);
+  const offered = state.busy ? [] : suggestions(draft, chats.commands());
+  const pickCommand = (name: string) => {
+    haptic.tap();
+    setDraft(`/${name} `);
+    input.current?.focus();
+  };
+  // A command that fills the box (Hermes "prefill") lands in the store's draft.
+  const storeDraft = chats.draft(id);
+  useEffect(() => {
+    if (storeDraft !== '' && storeDraft !== draft) setDraftState(storeDraft);
+    // Only a change made in the store should pull the box along.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeDraft]);
+  const [steerError, setSteerError] = useState<string | null>(null);
+  const queueDraft = () => {
+    if (!chats.queue(id, draft)) {
+      haptic.error();
+      setSteerError(`Up to ${MAX_QUEUED} messages can wait. Send one or take one back first.`);
+      return;
+    }
+    haptic.light();
+    setSteerError(null);
+    setDraftState('');
+  };
+  const steerDraft = () => {
+    const text = draft;
+    haptic.light();
+    setDraftState('');
+    chats.steer(id, text).then(
+      () => setSteerError(null),
+      (e: Error) => {
+        haptic.error();
+        setSteerError(e.message);
+        setDraftState(text);
+      },
+    );
+  };
+  const takeBack = (index: number) => {
+    haptic.tap();
+    const text = chats.unqueue(id, index);
+    if (text !== undefined && draft.trim() === '') setDraft(text);
   };
 
   const jumpToLatest = () => {
@@ -257,7 +320,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
       {state.reconnecting ? (
         <View accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.reconnecting}>
           <View style={styles.reconnectingDot} />
-          <Text style={styles.reconnectingText}>Connection lost. Reconnecting… your run keeps going on the server.</Text>
+          <Text style={styles.reconnectingText}>Connection lost. Reconnecting… your run keeps going on your gateway.</Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Stop waiting and unlock the message box"
@@ -269,6 +332,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
           </Pressable>
         </View>
       ) : null}
+      {slot ? <StatusSlotBar slot={slot} onPress={() => setSheet(slot.kind === 'needs' ? 'active' : 'context')} /> : null}
       {/* The list's own box, so "Latest" sits just above the composer whatever its height and with the keyboard up. */}
       <View style={styles.body}>
       {empty ? (
@@ -281,7 +345,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
           <Text accessibilityRole="header" style={styles.emptyTitle}>
             What should your agent do?
           </Text>
-          <Text style={styles.emptyBody}>It runs on your server. Anything risky waits for you to allow it.</Text>
+          <Text style={styles.emptyBody}>It runs on your gateway. Anything risky waits for you to allow it.</Text>
           <View style={styles.starters}>
             {STARTERS.map((s) => (
               <Pressable
@@ -339,6 +403,17 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
           onLayout={() => {
             if (followingRef.current) list.current?.scrollToEnd({ animated: false });
           }}
+          // Why a running turn is quiet: rate limited, retrying, compacting, thinking.
+          ListFooterComponent={
+            state.busy && state.waitLine ? (
+              <View accessibilityLiveRegion="polite" style={styles.waitLine}>
+                <ActivityIndicator size="small" color={t.muted} />
+                <Text numberOfLines={2} style={styles.waitLineText}>
+                  {state.waitLine}
+                </Text>
+              </View>
+            ) : undefined
+          }
           ListHeaderComponent={loadError ? <Text style={[styles.banner, { color: t.error }]}>{loadError}</Text> : undefined}
           // A chat that is still being read from the server says so instead of showing a blank screen.
           ListEmptyComponent={
@@ -361,7 +436,7 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
         />
       )}
       {!following && !empty ? (
-        <Pressable accessibilityRole="button" accessibilityLabel="Jump to latest" onPress={jumpToLatest} style={styles.jump}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Jump to latest" hitSlop={6} onPress={jumpToLatest} style={styles.jump}>
           <Text style={styles.jumpText}>↓ Latest</Text>
         </Pressable>
       ) : null}
@@ -395,9 +470,69 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
             ))}
           </View>
         ) : null}
+        {offered.length > 0 ? (
+          <View style={styles.commands} accessibilityRole="menu" accessibilityLabel="Commands">
+            {offered.map((c) => (
+              <Pressable
+                key={c.name}
+                accessibilityRole="menuitem"
+                accessibilityLabel={`/${c.name}${c.own ? ', your command' : ''}${c.description ? `, ${c.description}` : ''}`}
+                onPress={() => pickCommand(c.name)}
+                style={({ pressed }) => [styles.command, pressed && { backgroundColor: t.raised }]}
+              >
+                <Text style={styles.commandName}>/{c.name}</Text>
+                <Text numberOfLines={1} style={styles.commandDesc}>
+                  {c.description}
+                </Text>
+                {c.own ? <Text style={styles.commandOwn}>Yours</Text> : null}
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
+        {queued.length > 0 ? (
+          <View style={styles.queued} accessibilityLabel={`${queued.length} queued`}>
+            {queued.map((q, i) => (
+              <View key={`${i}-${q}`} style={styles.queuedRow}>
+                <Text style={styles.queuedLabel}>Queued</Text>
+                <Text numberOfLines={1} style={styles.queuedText}>
+                  {q}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Take back queued message: ${q}`}
+                  hitSlop={12}
+                  onPress={() => takeBack(i)}
+                  style={styles.queuedRemove}
+                >
+                  <Text style={styles.fileRemove}>✕</Text>
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        ) : null}
+        {steerError ? (
+          <Text accessibilityRole="alert" style={styles.composerError}>
+            {steerError}
+          </Text>
+        ) : null}
+        {state.busy && canSend ? (
+          <View style={styles.busyActions}>
+            <Text style={styles.busyHint}>While it works</Text>
+            {chats.canSteer ? (
+              <Button
+                label="Steer"
+                variant="secondary"
+                compact
+                onPress={steerDraft}
+                accessibilityLabel="Steer: add this to the running turn without stopping it"
+              />
+            ) : null}
+            <Button label="Queue" compact onPress={queueDraft} accessibilityLabel="Queue: send after this turn" />
+          </View>
+        ) : null}
         <View style={styles.composer}>
           <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
-            <View accessible accessibilityRole="button" accessibilityLabel="Attach, model and share" style={styles.more}>
+            <View accessible accessibilityRole="button" accessibilityLabel="Attach, model, context and share" style={styles.more}>
               <PlusIcon color={t.text} />
             </View>
           </MenuView>
@@ -459,6 +594,13 @@ export function ChatPane({ id, title, showTitleBar }: Props) {
         }}
         onDismiss={() => sheetItem && setDismissed((d) => new Set(d).add(sheetItem.id))}
       />
+      <ActiveChatsSheet
+        visible={sheet === 'active'}
+        currentId={id}
+        onClose={() => setSheet(null)}
+        onOpen={(other, otherTitle) => onOpenChat?.(other, otherTitle)}
+      />
+      <ContextSheet id={id} visible={sheet === 'context'} onClose={() => setSheet(null)} />
     </KeyboardAvoidingView>
   );
 }
@@ -487,6 +629,8 @@ const useStyles = themed((t) =>
       borderRadius: 12,
       backgroundColor: t.raised,
     },
+    waitLine: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, paddingHorizontal: 4 },
+    waitLineText: { flex: 1, fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: t.muted },
     reconnectingDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.amberOutline },
     reconnectingText: { flex: 1, fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: t.text },
     body: { flex: 1 },
@@ -526,6 +670,18 @@ const useStyles = themed((t) =>
       borderTopColor: t.divider,
     },
     composer: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
+    busyActions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8 },
+    busyHint: { flex: 1, fontSize: 13, color: t.muted },
+    commands: { borderRadius: radius.card, backgroundColor: t.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.divider, overflow: 'hidden' },
+    command: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 44, paddingHorizontal: 14 },
+    commandName: { fontFamily: font.semibold, fontSize: 15, color: t.text },
+    commandDesc: { flex: 1, fontSize: 13, color: t.muted },
+    commandOwn: { fontFamily: font.bold, fontSize: 11, color: t.accent },
+    queued: { gap: 6 },
+    queuedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingLeft: 12, paddingRight: 4, borderRadius: 18, backgroundColor: t.chipBg },
+    queuedLabel: { fontFamily: font.bold, fontSize: 12, color: t.muted },
+    queuedText: { flex: 1, fontSize: 13, color: t.text },
+    queuedRemove: { minWidth: 44, minHeight: 36, alignItems: 'center', justifyContent: 'center' },
     composerError: { fontSize: 13, lineHeight: 18, color: t.error, paddingHorizontal: 4 },
     files: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
     file: {
