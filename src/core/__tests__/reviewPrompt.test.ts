@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
-import type { ChatItem } from '../transcript';
+import { chatReducer, initialChatState, type ChatAction, type ChatItem } from '../transcript';
 import {
   ASK_GAP_DAYS,
+  endedRuns,
   GOOD_DAYS_NEEDED,
   MIN_DAYS_INSTALLED,
   judgeRun,
@@ -14,6 +15,7 @@ import {
   writeReviewUrl,
   type AskContext,
   type ReviewState,
+  type RunSnapshot,
 } from '../reviewPrompt';
 
 const user = (id: string): ChatItem => ({ kind: 'user', id, text: 'hi' });
@@ -138,7 +140,57 @@ describe('parseReviewState', () => {
 describe('writeReviewUrl', () => {
   it('opens the write-a-review page for each store', () => {
     expect(writeReviewUrl('ios')).toBe('https://apps.apple.com/app/id6841056278?action=write-review');
-    expect(writeReviewUrl('android')).toBe('https://play.google.com/store/apps/details?id=com.chrisbrockllc.pocketgate&showAllReviews=true');
+    expect(writeReviewUrl('android')).toBeNull();
     expect(writeReviewUrl('web')).toBeNull();
+  });
+});
+
+describe('judgeRun on real reducer output', () => {
+  const run = (...actions: ChatAction[]) => actions.reduce(chatReducer, initialChatState).items;
+  const start: ChatAction[] = [{ type: 'local.send', text: 'hi' }, { type: 'run.started', runId: 'r1' }, { type: 'assistant.delta', runId: 'r1', delta: 'Partial answer' }];
+
+  it('counts a completed run', () => {
+    expect(judgeRun(run(...start, { type: 'run.terminal', runId: 'r1', status: 'completed' }))).toBe('good');
+  });
+
+  it('does not count a run the person stopped', () => {
+    expect(judgeRun(run(...start, { type: 'run.terminal', runId: 'r1', status: 'cancelled' }))).toBe('none');
+  });
+
+  it('marks failed and interrupted runs bad', () => {
+    expect(judgeRun(run(...start, { type: 'run.terminal', runId: 'r1', status: 'failed' }))).toBe('bad');
+    expect(judgeRun(run(...start, { type: 'run.terminal', runId: 'r1', status: 'interrupted' }))).toBe('bad');
+  });
+});
+
+describe('endedRuns', () => {
+  const snap = (busy: boolean, reconnecting = false): RunSnapshot => ({ busy, reconnecting });
+
+  it('reports a chat that went from busy to idle, once', () => {
+    let prev = new Map<string, RunSnapshot>();
+    let r = endedRuns(prev, [['a', snap(true)]]);
+    expect(r.ended).toEqual([]);
+    r = endedRuns(r.next, [['a', snap(false)]]);
+    expect(r.ended).toEqual(['a']);
+    r = endedRuns(r.next, [['a', snap(false)]]);
+    expect(r.ended).toEqual([]);
+    prev = r.next;
+    expect(prev.get('a')).toEqual(snap(false));
+  });
+
+  it('ignores a run let go while the connection was down', () => {
+    const r1 = endedRuns(new Map(), [['a', snap(true, true)]]);
+    expect(endedRuns(r1.next, [['a', snap(false)]]).ended).toEqual([]);
+  });
+
+  it('does not report a chat first seen idle', () => {
+    expect(endedRuns(new Map(), [['a', snap(false)]]).ended).toEqual([]);
+  });
+});
+
+describe('writeReviewUrl before the Play listing', () => {
+  it('offers no Android link until Pocketgate is on Google Play', () => {
+    expect(writeReviewUrl('android', { onPlay: false })).toBeNull();
+    expect(writeReviewUrl('android', { onPlay: true })).toBe('https://play.google.com/store/apps/details?id=com.chrisbrockllc.pocketgate');
   });
 });

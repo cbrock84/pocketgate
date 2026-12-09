@@ -8,6 +8,9 @@
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptRequest } from './events';
 import type { HistoryMessage } from './gateway';
 
+/** The notice a run ends with when the person stopped it. */
+export const STOPPED_NOTICE = 'Stopped.';
+
 export type ToolStatus = 'running' | 'done' | 'failed';
 export type ApprovalStatus = 'pending' | 'sending' | 'approved' | 'denied' | 'expired';
 
@@ -288,7 +291,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         case 'completed':
           return ended;
         case 'cancelled':
-          return notice(ended, 'Stopped.', 'info');
+          return notice(ended, STOPPED_NOTICE, 'info');
         case 'interrupted':
           return notice(ended, 'The gateway restarted and interrupted this run.', 'error');
         case 'failed':

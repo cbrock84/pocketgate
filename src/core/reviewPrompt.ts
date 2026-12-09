@@ -8,7 +8,7 @@
  * kept on the phone; nothing is reported anywhere.
  */
 
-import type { ChatItem } from './transcript';
+import { STOPPED_NOTICE, type ChatItem } from './transcript';
 
 export const GOOD_DAYS_NEEDED = 3;
 export const MIN_DAYS_INSTALLED = 4;
@@ -57,6 +57,8 @@ export function judgeRun(items: readonly ChatItem[]): RunOutcome {
   let replied = false;
   for (const item of items.slice(start + 1)) {
     if (item.kind === 'notice' && item.tone === 'error') return 'bad';
+    // A run the person stopped says nothing about how well the app works.
+    if (item.kind === 'notice' && item.text === STOPPED_NOTICE) return 'none';
     if (item.kind === 'approval' && (item.status === 'denied' || item.status === 'expired')) return 'bad';
     if (item.kind === 'assistant') {
       if (item.streaming) return 'none';
@@ -117,11 +119,41 @@ export function parseReviewState(raw: string | null, today: string): ReviewState
   return out;
 }
 
-/** The store page for writing a review, for the "Rate Pocketgate" row in Settings. */
-export function writeReviewUrl(platform: string): string | null {
+/**
+ * The store page for writing a review, for the "Rate Pocketgate" row in Settings.
+ * Android has no link until Pocketgate is listed on Google Play: a link to a
+ * listing that does not exist yet is a dead end.
+ */
+export function writeReviewUrl(platform: string, opts: { onPlay?: boolean } = {}): string | null {
   if (platform === 'ios') return `https://apps.apple.com/app/id${APP_STORE_ID}?action=write-review`;
-  if (platform === 'android') return `https://play.google.com/store/apps/details?id=${PLAY_ID}&showAllReviews=true`;
+  if (platform === 'android' && opts.onPlay) return `https://play.google.com/store/apps/details?id=${PLAY_ID}`;
   return null;
+}
+
+/** What the run detector needs to know about one chat at a moment. */
+export interface RunSnapshot {
+  busy: boolean;
+  /** The connection dropped while this run was open; its end may be a release, not a finish. */
+  reconnecting: boolean;
+}
+
+/**
+ * Chats whose run ended between two looks: busy before, idle now. A run that was
+ * open while the connection was down is skipped, because the app may have let it
+ * go rather than seen it finish.
+ */
+export function endedRuns(
+  prev: ReadonlyMap<string, RunSnapshot>,
+  now: Iterable<readonly [string, RunSnapshot]>,
+): { ended: string[]; next: Map<string, RunSnapshot> } {
+  const ended: string[] = [];
+  const next = new Map<string, RunSnapshot>();
+  for (const [id, snap] of now) {
+    const before = prev.get(id);
+    if (before?.busy && !snap.busy && !before.reconnecting && !snap.reconnecting) ended.push(id);
+    next.set(id, { busy: snap.busy, reconnecting: snap.reconnecting });
+  }
+  return { ended, next };
 }
 
 /** Local calendar day for a Date. */

@@ -9,6 +9,7 @@ import type { CheckStep } from '../core/gateway';
 import { hostOf, type SavedGateway } from '../core/gatewayBook';
 import { READABLE_WIDTH } from '../core/layout';
 import { writeReviewUrl } from '../core/reviewPrompt';
+import { noteRateOpened } from '../platform/reviewPrompt';
 import { ALLOW_LOCK_HINT, setAllowLock, useAllowLock } from '../platform/allowLock';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { useGatewayContext } from '../platform/GatewayProvider';
@@ -25,7 +26,8 @@ const LINKS = [
 ]
 
 // D56: always offered, with neutral wording and no question before it (App Review 5.6.1).
-const RATE_URL = writeReviewUrl(Platform.OS);
+// Android gets the row once Pocketgate is listed on Google Play.
+const RATE_URL = writeReviewUrl(Platform.OS, { onPlay: false });
 const ABOUT_LINKS = RATE_URL ? [{ label: 'Rate Pocketgate', url: RATE_URL }, ...LINKS] : LINKS;
 
 export default function Settings() {
@@ -255,7 +257,10 @@ export default function Settings() {
             key={link.url}
             accessibilityRole="link"
             // No browser, or a managed device that blocks the link: say so instead of doing nothing.
-            onPress={() => void Linking.openURL(link.url).catch(() => Alert.alert('Couldn’t open the link', link.url))}
+            onPress={() => {
+              if (link.url === RATE_URL) noteRateOpened();
+              void Linking.openURL(link.url).catch(() => Alert.alert('Couldn’t open the link', link.url));
+            }}
             style={({ pressed }) => [styles.row, i > 0 && styles.rowDivider, styles.linkRow, pressed && { opacity: 0.6 }]}
           >
             <Text style={styles.value}>{link.label}</Text>
