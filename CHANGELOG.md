@@ -12,9 +12,15 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Get an alert when your agent waits for you, even with Pocketgate closed, sent by your own Hermes host through your ntfy topic or Pushover account. Needs the Pocketgate host plugin and the dashboard.
 - Rename chats and gateways on Android.
 - Rate Pocketgate from Settings on iPhone and iPad. After a few good days of use, Pocketgate may ask once for a store rating, never during a run or while something waits on you.
+- Report a reply that offends you: Pocketgate opens an email with the reply quoted, and nothing is sent until you press Send.
 
 ### Changed
 - Drag the model sheet on Android by its handle, and scroll the list inside it.
+- Sign in on Android by pasting the pairing code from your server; scanning stays on iPhone and iPad, so the Android app carries no Google scanner library.
+- Dictate on Android 13 or later only, where speech recognition runs on the device.
+
+### Fixed
+- Replies with a code block no longer grow to fill the screen and freeze the chat on Android.
 
 ## [1.0.0] - 2026-12-08
 
@@ -25,6 +31,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Find chats waiting on you under "Needs you", with a local alert that never shows the command on the lock screen.
 - Sign in by scanning a QR code from your server, so your password never reaches the phone.
 - Save several gateways and switch between them.
+- Rename a saved gateway, or change its address or key, from its menu.
 - Connect through the Hermes dashboard when your server runs one, or the API server otherwise.
 - Read agent replies with Markdown formatting.
 - Stop a run that is in progress.
@@ -39,6 +46,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Keep an unsent draft in each chat.
 - Answer the agent's questions, and its requests for a secret or the sudo password, inside the chat when you connect through the Hermes dashboard.
 - Rename a chat on iPhone and iPad.
+- Swipe a chat to rename or delete it.
 - Browse chats by day.
 - Open a tool call's full output.
 - Copy or share a reply.
@@ -46,6 +54,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Watch your server's load and token usage on the Server tab when you connect through the Hermes dashboard, with a notice when figures are stale or could not be read.
 - Choose light, dark or system appearance.
 - Use two-pane layouts on iPad.
+- Use keyboard shortcuts with a hardware keyboard on iPad: new chat, search, settings, refresh, send, stop and focus the message box.
 - Approve with Full Keyboard Access or Switch Control by activating Allow twice.
 
 ### Security
