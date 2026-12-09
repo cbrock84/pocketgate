@@ -8,6 +8,13 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 
 ## [Unreleased]
 
+### Added
+- Get an alert when your agent waits for you, even with Pocketgate closed, sent by your own Hermes host through your ntfy topic or Pushover account. Needs the Pocketgate host plugin and the dashboard.
+- Rename chats and gateways on Android.
+
+### Changed
+- Drag the model sheet on Android by its handle, and scroll the list inside it.
+
 ## [1.0.0] - 2026-12-08
 
 ### Added
