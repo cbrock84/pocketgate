@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { gaugeSize, latestOnly, pollFailed, sessionRowLabel, shareOf } from '../uiRules';
+import { gaugeSize, latestOnly, MAX_NAME_LENGTH, pollFailed, renameValue, sessionRowLabel, shareOf } from '../uiRules';
 
 describe('latestOnly', () => {
   it('lets a lone request write', () => {
@@ -82,5 +82,29 @@ describe('pollFailed (D54)', () => {
   it('reports the error when nothing has loaded yet', () => {
     expect(pollFailed({ status: 'loading' }, 'timeout')).toEqual({ status: 'error', message: 'timeout' });
     expect(pollFailed({ status: 'error', message: 'old' }, 'new')).toEqual({ status: 'error', message: 'new' });
+  });
+});
+
+describe('renameValue', () => {
+  it('returns the trimmed new name', () => {
+    expect(renameValue('  Weekly report  ', 'Old')).toBe('Weekly report');
+  });
+  it('ignores empty input and input of only spaces', () => {
+    expect(renameValue('', 'Old')).toBeNull();
+    expect(renameValue('   ', 'Old')).toBeNull();
+    expect(renameValue(undefined, 'Old')).toBeNull();
+  });
+  it('ignores a name equal to the current one', () => {
+    expect(renameValue(' Old ', 'Old')).toBeNull();
+  });
+  it('accepts a name when there is no current one', () => {
+    expect(renameValue('First', null)).toBe('First');
+  });
+  it('collapses pasted newlines and runs of spaces', () => {
+    expect(renameValue('a\n\n  b\tc', 'x')).toBe('a b c');
+  });
+  it('cuts a long name to the limit', () => {
+    const got = renameValue('x'.repeat(500), 'y');
+    expect(got).toHaveLength(MAX_NAME_LENGTH);
   });
 });

@@ -17,6 +17,7 @@ import { Button } from '../ui/Button';
 import { ChatPane } from '../ui/ChatPane';
 import { GateGlyph } from '../ui/GateGlyph';
 import { haptic } from '../ui/haptics';
+import { useTextPrompt } from '../ui/TextPrompt';
 import { closeSwipeRows, SwipeRow, swipeJustHappened } from '../ui/SwipeRow';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
 import { useHover } from '../ui/useHover';
@@ -152,25 +153,13 @@ export default function Sessions() {
     }
   }
 
+  const [renamePrompt, askName] = useTextPrompt();
   function rename(s: SessionSummary) {
-    // Alert.prompt is iOS only; Android keeps the server's title until it has a native prompt.
-    Alert.prompt(
-      'Rename chat',
-      undefined,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Save',
-          onPress: (text?: string) => {
-            const title = text?.trim();
-            if (!title || title === s.title) return;
-            gateway.renameSession(s.id, title).then(load, (e: Error) => setError(e.message));
-          },
-        },
-      ],
-      'plain-text',
-      s.title ?? '',
-    );
+    askName({
+      title: 'Rename chat',
+      value: s.title ?? '',
+      onSave: (title) => gateway.renameSession(s.id, title).then(load, (e: Error) => setError(e.message)),
+    });
   }
 
   function confirmDelete(s: SessionSummary) {
@@ -311,7 +300,7 @@ export default function Sessions() {
                 draft={chats.hasDraft(row.item.id)}
                 selected={twoPane && selected?.id === row.item.id}
                 onOpen={() => openChat(row.item.id, titleOf(row.item.id))}
-                onRename={Platform.OS === 'ios' ? () => rename(row.item) : undefined}
+                onRename={() => rename(row.item)}
                 onDelete={() => confirmDelete(row.item)}
               />
             )
@@ -326,6 +315,7 @@ export default function Sessions() {
 
   return (
     <View style={styles.screen}>
+      {renamePrompt}
       <Stack.Screen
         options={{
           headerRight: () => (

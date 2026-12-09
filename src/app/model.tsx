@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ModelChoice, ModelList } from '../core/gateway';
@@ -67,7 +67,10 @@ export default function Model() {
   for (const c of list?.choices ?? []) groups.set(c.providerName, [...(groups.get(c.providerName) ?? []), c]);
 
   return (
-    <ScrollView style={styles.flex} contentContainerStyle={[styles.screen, { paddingBottom: insets.bottom + 24 }]}>
+    // nestedScrollEnabled lets Android's bottom sheet hand a drag to the list once the sheet is fully open (D58).
+    <ScrollView nestedScrollEnabled style={styles.flex} contentContainerStyle={[styles.screen, { paddingBottom: insets.bottom + 24 }]}>
+      {/* iOS draws the sheet's grabber itself (sheetGrabberVisible); Android's sheet has none, so draw the Material drag handle. */}
+      {Platform.OS === 'android' ? <View importantForAccessibility="no" style={styles.handle} /> : null}
       <Text accessibilityRole="header" style={styles.title}>
         Model for this chat
       </Text>
@@ -115,6 +118,7 @@ const useStyles = themed((t) =>
   StyleSheet.create({
     flex: { flex: 1, backgroundColor: t.bg },
     screen: { padding: 20, paddingTop: 24, gap: 14 },
+    handle: { alignSelf: 'center', width: 32, height: 4, borderRadius: 2, backgroundColor: t.controlBorder, marginTop: -8, marginBottom: 2 },
     title: { fontFamily: font.heavy, fontSize: 22, lineHeight: 27, letterSpacing: -0.4, color: t.text },
     body: { fontSize: 15, lineHeight: 22, color: t.muted },
     block: { gap: 8 },

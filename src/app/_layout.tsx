@@ -73,11 +73,13 @@ function RootStack() {
       >
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="connect" options={{ title: '' }} />
+        <Stack.Screen name="alert" options={{ headerShown: false, animation: 'none' }} />
         {/* Signed out, these redirect to the welcome screen instead of throwing. */}
         <Stack.Protected guard={state.status === 'ready'}>
           <Stack.Screen name="sessions" options={{ title: '', headerBackVisible: false }} />
           <Stack.Screen name="chat/[id]" options={{ title: 'Chat' }} />
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
+          <Stack.Screen name="alerts" options={{ title: 'Alerts' }} />
           <Stack.Screen
             name="model"
             options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}

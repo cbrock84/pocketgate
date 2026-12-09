@@ -15,6 +15,7 @@
  */
 
 import { checkDashboard } from './diagnostics';
+import { parseAlertsView, parseCapabilities, type HostAlertsSource } from './hostAlerts';
 import type {
   ApprovalChoice,
   ApprovalRequest,
@@ -333,6 +334,14 @@ export class DashboardClient implements Gateway {
       this.optional(`/api/analytics/usage?days=${Math.min(365, Math.max(1, Math.round(days)))}`, parseUsage),
     getCronJobs: () => this.optional('/api/cron/jobs', parseCronJobs),
     getStatus: () => this.optional('/api/status', parseStatus),
+  };
+
+  /** The Pocketgate plugin's routes (D59). Behind the same sign-in as every other dashboard call. */
+  readonly hostAlerts: HostAlertsSource = {
+    capabilities: () => this.optional('/api/plugins/pocketgate/capabilities', parseCapabilities),
+    get: async () => parseAlertsView(await this.request('GET', '/api/plugins/pocketgate/alerts')),
+    update: async (change) => parseAlertsView(await this.request('PUT', '/api/plugins/pocketgate/alerts', change)),
+    sendTest: async () => parseAlertsView(await this.request('POST', '/api/plugins/pocketgate/alerts/test', {})),
   };
 
   async testConnection(): Promise<ConnectionReport> {

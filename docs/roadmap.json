@@ -31,7 +31,7 @@
       "status": "in-progress",
       "summary": "Know the moment your agent waits for you, even when Pocketgate is closed, without a Pocketgate server. Then stay in charge of a turn while it runs.",
       "items": [
-        { "title": "Approval alerts through your own ntfy or Pushover, naming the chat and opening straight to the approval", "status": "in-progress" },
+        { "title": "Approval alerts through your own ntfy or Pushover, optionally naming the chat, and opening straight to the approval", "status": "in-progress" },
         { "title": "A small Pocketgate plugin for your Hermes host that sends those alerts; nothing passes through us", "status": "in-progress" },
         { "title": "Mark a chat Done, or mute its alerts", "status": "planned" },
         { "title": "Stop, steer or queue a message while a turn runs", "status": "planned" },
