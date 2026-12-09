@@ -15,10 +15,10 @@ export const RELEASE_NOTES: ReleaseNotes[] = [
     version: '1.2.0',
     items: [
       'Tables in replies are real grids. Scroll sideways, or copy one into a spreadsheet.',
-      'Checklists in replies show as checkboxes.',
       'Choose reply text size, line spacing and a true-black dark mode in Settings.',
       'Tap Read under a reply to hear it in your device’s voice.',
-      'Export a chat as a file from the + menu.',
+      'Pick a model with search and favorites, and choose how hard it thinks for each chat.',
+      'Chat options in one sheet, from the + menu. A notice appears if your model goes away.',
     ],
   },
   {

@@ -1,0 +1,127 @@
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useState } from 'react';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import type { ModelList } from '../core/gateway';
+import { modelNotice } from '../core/modelPicker';
+import { useChats, useGateway } from '../platform/GatewayProvider';
+import { exportChatRecord, exportChatText, shareChat } from '../ui/chatActions';
+import { EffortDial } from '../ui/EffortDial';
+import { haptic } from '../ui/haptics';
+import { font, mono, radius, themed } from '../ui/theme';
+
+/**
+ * Chat options (1.2): everything about one chat in one sheet. The model, how
+ * hard it thinks, and the ways to take the chat elsewhere.
+ */
+export default function ChatOptions() {
+  const styles = useStyles();
+  const insets = useSafeAreaInsets();
+  const { id, title } = useLocalSearchParams<{ id: string; title?: string }>();
+  const gateway = useGateway();
+  const chats = useChats();
+  const state = chats.get(id);
+  const name = state.title || title || 'Chat';
+  const canPickModel = typeof gateway.listModels === 'function' && typeof gateway.setModel === 'function';
+  const [models, setModels] = useState<ModelList | null>(null);
+
+  // Read again on coming back from the model list, so a switch shows at once.
+  useFocusEffect(
+    useCallback(() => {
+      if (!canPickModel) return;
+      let live = true;
+      gateway.listModels!(id).then(
+        (got) => live && setModels(got),
+        () => undefined,
+      );
+      return () => {
+        live = false;
+      };
+    }, [gateway, id, canPickModel]),
+  );
+
+  const notice = models ? modelNotice(models) : null;
+  const act = (run: () => void) => () => {
+    haptic.tap();
+    run();
+  };
+
+  return (
+    <ScrollView nestedScrollEnabled style={styles.flex} contentContainerStyle={[styles.screen, { paddingBottom: insets.bottom + 24 }]}>
+      {Platform.OS === 'android' ? <View importantForAccessibility="no" style={styles.handle} /> : null}
+      <Text accessibilityRole="header" numberOfLines={2} style={styles.title}>
+        {name}
+      </Text>
+
+      {canPickModel ? (
+        <View style={styles.block}>
+          <Text style={styles.label}>Model</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityHint="Opens the model list for this chat"
+            onPress={act(() => router.push({ pathname: '/model', params: { id } }))}
+            style={({ pressed }) => [styles.card, styles.row, pressed && { opacity: 0.6 }]}
+          >
+            <View style={styles.rowText}>
+              <Text numberOfLines={1} style={[styles.value, mono]}>
+                {models ? models.model || 'Gateway default' : 'Loading…'}
+              </Text>
+              {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+            </View>
+            <Text style={styles.chevron}>›</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <EffortDial gateway={gateway} sessionId={id} />
+
+      <View style={styles.block}>
+        <Text style={styles.label}>Take it elsewhere</Text>
+        <View style={styles.card}>
+          <Row label="Share as text" onPress={act(() => shareChat(name, state.items))} />
+          <Row label="Export as file" divider onPress={act(() => exportChatText(name, state.items))} />
+          {gateway.exportSession ? (
+            <Row label="Export full record" hint="Everything the gateway stored, as JSON" divider onPress={act(() => exportChatRecord(gateway, id, name))} />
+          ) : null}
+        </View>
+      </View>
+    </ScrollView>
+  );
+}
+
+function Row({ label, hint, divider, onPress }: { label: string; hint?: string; divider?: boolean; onPress: () => void }) {
+  const styles = useStyles();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityHint={hint}
+      onPress={onPress}
+      style={({ pressed }) => [styles.row, divider && styles.divider, pressed && { opacity: 0.6 }]}
+    >
+      <View style={styles.rowText}>
+        <Text style={styles.value}>{label}</Text>
+        {hint ? <Text style={styles.small}>{hint}</Text> : null}
+      </View>
+    </Pressable>
+  );
+}
+
+const useStyles = themed((t) =>
+  StyleSheet.create({
+    flex: { flex: 1, backgroundColor: t.bg },
+    screen: { padding: 20, paddingTop: 24, gap: 18 },
+    handle: { alignSelf: 'center', width: 32, height: 4, borderRadius: 2, backgroundColor: t.controlBorder, marginTop: -8, marginBottom: 2 },
+    title: { fontFamily: font.heavy, fontSize: 22, lineHeight: 27, letterSpacing: -0.4, color: t.text },
+    block: { gap: 8 },
+    label: { fontFamily: font.bold, fontSize: 13, color: t.muted, textTransform: 'uppercase', letterSpacing: 1 },
+    card: { backgroundColor: t.surface, borderRadius: radius.card, paddingHorizontal: 16 },
+    row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 52, paddingVertical: 10 },
+    divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.divider },
+    rowText: { flex: 1, gap: 2 },
+    value: { fontSize: 16, lineHeight: 22, color: t.text, fontFamily: font.medium },
+    small: { fontSize: 13, lineHeight: 19, color: t.muted },
+    notice: { fontSize: 13, lineHeight: 19, color: t.error },
+    chevron: { fontSize: 20, color: t.muted },
+  }),
+);

@@ -14,6 +14,7 @@
  * stored transcript is reloaded when the turn ends (as D9 does).
  */
 
+import { parseEffort, type Effort } from './modelPicker';
 import { parseContextUsage, type ContextUsage } from './contextUsage';
 import { checkDashboard } from './diagnostics';
 import { parseAlertsView, parseCapabilities, type HostAlertsSource } from './hostAlerts';
@@ -395,6 +396,23 @@ export class DashboardClient implements Gateway {
 
   async deleteSession(id: string): Promise<void> {
     await this.request('DELETE', `/api/sessions/${encodeURIComponent(id)}`);
+  }
+
+  async getEffort(sessionId: string): Promise<Effort | null> {
+    const socket = await this.connection();
+    try {
+      const body = obj(await socket.call('config.get', { key: 'reasoning', session_id: await this.runtime(socket, sessionId) }));
+      return parseEffort(body.value);
+    } catch (e) {
+      if (e instanceof RpcError) return null; // An older Hermes without session reasoning.
+      throw e;
+    }
+  }
+
+  /** Session-scoped by default on the server: a pick here never rewrites config.yaml. */
+  async setEffort(sessionId: string, effort: Effort): Promise<void> {
+    const socket = await this.connection();
+    await socket.call('config.set', { key: 'reasoning', value: effort, session_id: await this.runtime(socket, sessionId) });
   }
 
   async exportSession(sessionId: string): Promise<string> {

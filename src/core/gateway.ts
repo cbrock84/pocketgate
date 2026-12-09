@@ -6,6 +6,7 @@
  * Screens only see this interface, so demo mode exercises the same UI paths.
  */
 
+import type { Effort } from './modelPicker';
 import type { ContextUsage } from './contextUsage';
 import type { HostAlertsSource } from './hostAlerts';
 
@@ -103,6 +104,10 @@ export interface Gateway {
   resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void>;
   /** Close any open connection. Called when the person switches gateways or signs out. */
   dispose?(): void;
+  /** How hard the agent thinks in this chat (Hermes `reasoning`), or null when the gateway can't say. Dashboard and demo only. */
+  getEffort?(sessionId: string): Promise<Effort | null>;
+  /** Set this chat's reasoning level; never the gateway's default. */
+  setEffort?(sessionId: string, effort: Effort): Promise<void>;
   /** The full stored record of one chat as JSON text (1.2 export). Dashboard and demo only. */
   exportSession?(sessionId: string): Promise<string>;
   /** Full-text search of stored sessions. Only the dashboard offers it (D11). */

@@ -18,7 +18,10 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - See checklists in replies as checkboxes.
 - Choose reply text size, line spacing and a true-black dark mode under Settings > Reading.
 - Hear a reply read aloud with your device's own voice: tap Read under it. Code and tables are named, not read out.
-- Export a chat as a Markdown file from the + menu. On a dashboard gateway, export the full record Hermes keeps as JSON, after a warning that it holds every command's output.
+- Search models, star favorites, and choose how hard the agent thinks for each chat, from 1.2's redesigned model sheet. Needs a dashboard gateway that reports reasoning levels.
+- Open Chat options from the + menu: model, thinking, share and export in one sheet.
+- See a line under the chat header when your gateway no longer offers the chat's model, with a shortcut to pick another.
+- Export a chat as a Markdown file from Chat options. On a dashboard gateway, export the full record Hermes keeps as JSON, after a warning that it holds every command's output.
 - See what changed after each update, once, and again any time from Settings > What's new.
 
 ### Changed

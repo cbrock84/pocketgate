@@ -20,21 +20,29 @@ export function StatusSlotBar({ slot, onPress }: { slot: StatusSlot; onPress(): 
   const needs = slot.kind === 'needs';
   const label = needs
     ? `${slot.count} other ${slot.count === 1 ? 'chat needs' : 'chats need'} you`
-    : slot.level === 'full'
+    : slot.kind === 'model'
+      ? `${slot.model} isn’t available · Change model`
+      : slot.level === 'full'
       ? `Context ${slot.percent}% full · Compress now`
       : `Context ${slot.percent}% full`;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityHint={needs ? 'Shows the chats that are waiting or working' : 'Shows context details'}
+      accessibilityHint={needs ? 'Shows the chats that are waiting or working' : slot.kind === 'model' ? 'Opens chat options to pick another model' : 'Shows context details'}
       onPress={() => {
         haptic.tap();
         onPress();
       }}
       style={({ pressed }) => [styles.slot, needs ? styles.slotNeeds : styles.slotContext, pressed && { opacity: 0.8 }]}
     >
-      {needs ? <View style={styles.slotDot} /> : <ContextRing usage={{ used: slot.percent, max: 100, percent: slot.percent }} size={18} stroke={3} />}
+      {needs ? (
+        <View style={styles.slotDot} />
+      ) : slot.kind === 'model' ? (
+        <View style={styles.slotWarn} />
+      ) : (
+        <ContextRing usage={{ used: slot.percent, max: 100, percent: slot.percent }} size={18} stroke={3} />
+      )}
       <Text numberOfLines={1} style={[styles.slotText, { color: needs ? t.amberText : t.text }]}>
         {label}
       </Text>
@@ -267,6 +275,7 @@ const useStyles = themed((t) =>
     slotNeeds: { backgroundColor: t.amberBg, borderColor: t.amberBorder },
     slotContext: { backgroundColor: t.raised, borderColor: t.border },
     slotDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.amberOutline },
+    slotWarn: { width: 10, height: 10, borderRadius: 5, backgroundColor: t.error },
     slotText: { flex: 1, fontFamily: font.semibold, fontSize: 14 },
     sheet: { flex: 1, backgroundColor: t.bg },
     sheetHead: {

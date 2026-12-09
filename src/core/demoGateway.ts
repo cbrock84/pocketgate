@@ -7,6 +7,7 @@
  * here touches the network. Every reply is labeled as a demo in the UI.
  */
 
+import type { Effort } from './modelPicker';
 import type { ContextUsage } from './contextUsage';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import { demoServer } from './demoServer';
@@ -71,6 +72,7 @@ export class DemoGateway implements Gateway {
   readonly kind = 'demo' as const;
   /** Files are accepted and named back; nothing leaves the phone. */
   readonly attachments = true;
+  private readonly efforts = new Map<string, Effort>();
   private readonly stepMs: number;
   private readonly now: () => number;
   private sessions: DemoSession[] = [];
@@ -81,6 +83,7 @@ export class DemoGateway implements Gateway {
   readonly hostAlerts: HostAlertsSource;
   private asked = new Map<string, (answer: PromptAnswer) => void>();
   private model = 'demo-large';
+  private provider = 'demo';
 
   constructor(options: DemoOptions = {}) {
     this.stepMs = options.stepMs ?? 350;
@@ -329,14 +332,17 @@ export class DemoGateway implements Gateway {
   }
 
   async listModels(): Promise<ModelList> {
-    const choices: ModelChoice[] = ['demo-large', 'demo-small'].map((model) => ({
-      model,
-      provider: 'demo',
-      providerName: 'Demo models',
-      current: model === this.model,
-      price: model === 'demo-small' ? 'Free' : '$3 in · $15 out',
-    }));
-    return { model: this.model, provider: 'demo', choices };
+    const choices: ModelChoice[] = [
+      ...['demo-large', 'demo-small'].map((model) => ({
+        model,
+        provider: 'demo',
+        providerName: 'Demo models',
+        current: model === this.model && this.provider === 'demo',
+        price: model === 'demo-small' ? 'Free' : '$3 in · $15 out',
+      })),
+      { model: 'demo-reasoner', provider: 'demo-two', providerName: 'Second demo provider', current: this.model === 'demo-reasoner', price: '$1 in · $4 out' },
+    ];
+    return { model: this.model, provider: this.provider, choices };
   }
 
   /** Scripted context figures: a little fuller with every message, until compressed. */
@@ -358,8 +364,17 @@ export class DemoGateway implements Gateway {
     return { ok: true, usage: this.usageOf(session) };
   }
 
+  async getEffort(sessionId: string): Promise<Effort | null> {
+    return this.efforts.get(sessionId) ?? 'medium';
+  }
+
+  async setEffort(sessionId: string, effort: Effort): Promise<void> {
+    this.efforts.set(sessionId, effort);
+  }
+
   async setModel(_sessionId: string, choice: Pick<ModelChoice, 'model' | 'provider'>): Promise<{ needsConfirm?: string; warning?: string }> {
     this.model = choice.model;
+    this.provider = choice.provider;
     return {};
   }
 

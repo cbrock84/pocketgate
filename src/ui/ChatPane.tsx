@@ -8,11 +8,9 @@ import {
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
-  Alert,
   Platform,
   Pressable,
   RefreshControl,
-  Share,
   ScrollView,
   StyleSheet,
   Text,
@@ -28,10 +26,8 @@ import { statusSlot } from '../core/contextUsage';
 import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
 import { sizeLabel } from '../core/attachmentRules';
 import { finalReplyIds, toRows } from '../core/rows';
-import { transcriptMarkdown } from '../core/transcriptText';
-import { EXPORT_RECORD_WARNING, EXPORT_TEXT_NOTE } from '../core/chatExport';
-import { shareExport } from '../platform/exportChat';
 import { stopSpeaking } from '../platform/speech';
+import { modelNotice } from '../core/modelPicker';
 import { confirmAllow } from '../platform/allowLock';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { dictationAvailable, useDictation } from '../platform/dictation';
@@ -89,7 +85,6 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const dictation = useDictation();
   const canDictate = useMemo(dictationAvailable, []);
   const canAttach = gateway.attachments === true;
-  const canPickModel = typeof gateway.listModels === 'function' && typeof gateway.setModel === 'function';
   const files = chats.files(id);
 
   // Switching chats in two-pane mode reuses this component.
@@ -142,7 +137,20 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const pendingApproval = pending?.kind === 'approval' ? pending : null;
   const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) ? pendingApproval : null;
   const othersNeeding = [...chats.waitingChats()].filter((other) => other !== id).length;
-  const slot = statusSlot({ othersNeeding, usage: state.usage });
+  // Say so when the gateway no longer offers this chat's model (1.2). Checked on open and when a run ends; never resumes the chat.
+  const [modelMissing, setModelMissing] = useState<string | null>(null);
+  useEffect(() => {
+    if (!gateway.listModels || state.busy) return;
+    let live = true;
+    gateway.listModels(id).then(
+      (list) => live && setModelMissing(modelNotice(list) ? list.model : null),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [gateway, id, state.busy]);
+  const slot = statusSlot({ othersNeeding, usage: state.usage, modelMissing });
 
   // Tell a screen reader when a reply finishes, once, not on every token.
   const wasBusy = useRef(state.busy);
@@ -202,40 +210,6 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     void dictation.start((text) => setDraft(base + text));
   };
 
-  const shareChat = () =>
-    void Share.share({ message: transcriptMarkdown(state.title || title || 'Chat', state.items) }).catch(() => undefined);
-
-  const chatName = state.title || title || 'Chat';
-  const exportText = () => {
-    const run = () =>
-      void shareExport(chatName, 'md', transcriptMarkdown(chatName, state.items)).catch((e: Error) =>
-        Alert.alert('Couldn’t export the chat', e.message),
-      );
-    if (Platform.OS === 'web') {
-      if (window.confirm(EXPORT_TEXT_NOTE)) run();
-      return;
-    }
-    Alert.alert('Export this chat?', EXPORT_TEXT_NOTE, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Export', onPress: run },
-    ]);
-  };
-  const exportRecord = () => {
-    if (!gateway.exportSession) return;
-    const run = () =>
-      void gateway.exportSession!(id)
-        .then((json) => shareExport(chatName, 'json', json))
-        .catch((e: Error) => Alert.alert('Couldn’t export the full record', e.message));
-    if (Platform.OS === 'web') {
-      if (window.confirm(EXPORT_RECORD_WARNING)) run();
-      return;
-    }
-    Alert.alert('Export the full record?', EXPORT_RECORD_WARNING, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Export', onPress: run },
-    ]);
-  };
-
   const menuActions = [
     ...(canAttach
       ? [
@@ -243,19 +217,13 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           { id: 'file', title: 'File', image: symbol('doc') },
         ]
       : []),
-    ...(canPickModel ? [{ id: 'model', title: 'Change model', image: symbol('cpu') }] : []),
+    { id: 'options', title: 'Chat options', image: symbol('slider.horizontal.3') },
     ...(state.usage || gateway.compress ? [{ id: 'context', title: 'Context', image: symbol('gauge.with.needle') }] : []),
-    { id: 'share', title: 'Share chat', image: symbol('square.and.arrow.up') },
-    { id: 'export', title: 'Export as file', image: symbol('doc.text') },
-    ...(gateway.exportSession ? [{ id: 'record', title: 'Export full record', image: symbol('archivebox') }] : []),
   ];
   const onMenu = (action: string) => {
     if (action === 'photo') void attach(pickPhoto);
     else if (action === 'file') void attach(pickFile);
-    else if (action === 'model') router.push({ pathname: '/model', params: { id } });
-    else if (action === 'share') shareChat();
-    else if (action === 'export') exportText();
-    else if (action === 'record') exportRecord();
+    else if (action === 'options') router.push({ pathname: '/chat-options', params: { id, title: state.title || title || '' } });
     else if (action === 'context') setSheet('context');
   };
 
@@ -322,7 +290,11 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           </Pressable>
         </View>
       ) : null}
-      {slot ? <StatusSlotBar slot={slot} onPress={() => setSheet(slot.kind === 'needs' ? 'active' : 'context')} /> : null}
+      {slot ? <StatusSlotBar slot={slot} onPress={() =>
+            slot.kind === 'model'
+              ? router.push({ pathname: '/chat-options', params: { id, title: state.title || title || '' } })
+              : setSheet(slot.kind === 'needs' ? 'active' : 'context')
+          } /> : null}
       {/* The list's own box, so "Latest" sits just above the composer whatever its height and with the keyboard up. */}
       <View style={styles.body}>
       {empty ? (

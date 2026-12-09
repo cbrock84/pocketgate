@@ -56,3 +56,12 @@ describe('statusSlot', () => {
     expect(statusSlot({ othersNeeding: 0 })).toBeNull();
   });
 });
+
+describe('statusSlot with a missing model (1.2)', () => {
+  it('ranks a missing model after other chats needing the person and before low context', () => {
+    const usage = { used: 95, max: 100, percent: 95 };
+    expect(statusSlot({ othersNeeding: 1, usage, modelMissing: 'grok-4' })).toEqual({ kind: 'needs', count: 1 });
+    expect(statusSlot({ othersNeeding: 0, usage, modelMissing: 'grok-4' })).toEqual({ kind: 'model', model: 'grok-4' });
+    expect(statusSlot({ othersNeeding: 0, usage })).toMatchObject({ kind: 'context' });
+  });
+});

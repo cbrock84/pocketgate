@@ -57,14 +57,18 @@ export function contextLevel(usage: ContextUsage | undefined): ContextLevel {
 
 export type StatusSlot =
   | { kind: 'needs'; count: number }
-  | { kind: 'context'; level: 'low' | 'full'; percent: number };
+  | { kind: 'context'; level: 'low' | 'full'; percent: number }
+  /** The chat's model is not offered by the gateway any more (1.2). */
+  | { kind: 'model'; model: string };
 
 /**
  * The one status line under a chat's header. Other chats waiting on the person
- * come first; low context second; otherwise nothing.
+ * come first; a missing model second (replies will fail); low context third;
+ * otherwise nothing.
  */
-export function statusSlot(input: { othersNeeding: number; usage?: ContextUsage }): StatusSlot | null {
+export function statusSlot(input: { othersNeeding: number; usage?: ContextUsage; modelMissing?: string | null }): StatusSlot | null {
   if (input.othersNeeding > 0) return { kind: 'needs', count: input.othersNeeding };
+  if (input.modelMissing) return { kind: 'model', model: input.modelMissing };
   const level = contextLevel(input.usage);
   if ((level === 'low' || level === 'full') && input.usage) {
     return { kind: 'context', level, percent: Math.round(input.usage.percent) };
