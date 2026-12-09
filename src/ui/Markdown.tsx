@@ -6,7 +6,9 @@ import { linkPrompt, plainText, reviewLink, type LinkReview } from '../core/link
 import { isSafeLink, parseMarkdown, tableToTsv, type Align, type Block, type Inline } from '../core/markdown';
 import { looksLikeDiff, parseDiff } from '../core/diffs';
 import { pageFromCode } from '../core/sealedPage';
+import { pathInReply } from '../core/chatFiles';
 import { DiffCard } from './DiffCard';
+import { useFileLinks } from './fileLinks';
 import { haptic } from './haptics';
 import { PageCard } from './PageCard';
 import { font, radius, themed, useReadingMetrics, useTheme } from './theme';
@@ -286,6 +288,23 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
 function InlineCode({ text }: { text: string }) {
   const styles = useStyles();
   const m = useReadingMetrics();
+  const links = useFileLinks();
+  const rel = links ? pathInReply(text, links.folder) : null;
+  if (links && rel !== null) {
+    return (
+      <Text
+        accessibilityRole="link"
+        accessibilityHint="Opens this file from the chat's folder"
+        onPress={() => {
+          haptic.tap();
+          links.open(rel);
+        }}
+        style={[styles.inlineCode, styles.fileLink, { fontSize: Math.round(m.body * 0.875) }]}
+      >
+        {text}
+      </Text>
+    );
+  }
   return <Text style={[styles.inlineCode, { fontSize: Math.round(m.body * 0.875) }]}>{text}</Text>;
 }
 
@@ -342,6 +361,7 @@ const useStyles = themed((t) =>
     em: { fontStyle: 'italic' },
     strike: { textDecorationLine: 'line-through', color: t.muted },
     inlineCode: { fontFamily: font.mono, fontSize: 14, color: t.text, backgroundColor: t.raised },
+    fileLink: { color: t.link, textDecorationLine: 'underline' },
     codeBlock: { backgroundColor: t.codeBg, borderRadius: radius.input, paddingHorizontal: 14, paddingVertical: 12 },
     codeText: { fontFamily: font.mono, fontSize: 13, lineHeight: 20, color: t.codeText },
     codeScroll: { flexGrow: 0 },

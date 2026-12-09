@@ -84,6 +84,17 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
     ],
   },
   {
+    title: 'Write the setup guide',
+    messages: [
+      ['user', 'Write a short setup guide for the project.'],
+      ['tool', '{"path": "/home/demo/project/docs/setup.md", "bytes_written": 214}', 'write_file'],
+      [
+        'assistant',
+        'Done. The guide is in `docs/setup.md`. It covers installing, running and testing. The app starts in `src/app.ts:4` if you want to change the port.',
+      ],
+    ],
+  },
+  {
     title: 'Why is the site slow?',
     messages: [
       ['user', 'The site felt slow this morning. What happened?'],
