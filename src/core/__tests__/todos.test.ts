@@ -55,6 +55,23 @@ describe('reducer', () => {
     s = chatReducer(s, ev(1, 'pending'));
     expect(s.todos).toEqual({ revision: 2, items: [{ id: '1', content: 'A', status: 'in_progress' }] });
   });
+  it('takes an update with the same revision (a replay of the newest list)', () => {
+    let s = chatReducer(initialChatState, ev(2, 'pending'));
+    s = chatReducer(s, ev(2, 'completed'));
+    expect(s.todos?.items[0]?.status).toBe('completed');
+  });
+  it('lets a resume snapshot replace the list even at a lower revision (rebuilt agent)', () => {
+    let s = chatReducer(initialChatState, ev(5, 'in_progress'));
+    s = chatReducer(s, { ...ev(1, 'completed'), snapshot: true });
+    expect(s.todos).toEqual({ revision: 1, items: [{ id: '1', content: 'A', status: 'completed' }] });
+    s = chatReducer(s, ev(2, 'pending'));
+    expect(s.todos?.revision).toBe(2);
+  });
+  it('keeps the list across a history reload', () => {
+    let s = chatReducer(initialChatState, ev(1, 'pending'));
+    s = chatReducer(s, { type: 'local.history', items: [] });
+    expect(s.todos?.revision).toBe(1);
+  });
 });
 
 describe('visibleTodos', () => {
@@ -70,6 +87,7 @@ describe('visibleTodos', () => {
     const done = items.map((i) => ({ ...i, status: 'completed' as const }));
     expect(visibleTodos({ busy: false, todos: { revision: 1, items: done } })).toBe(false);
     expect(visibleTodos({ busy: true, todos: { revision: 1, items: [] } })).toBe(false);
+    expect(visibleTodos({ busy: true, todos: { revision: 1, items: done } })).toBe(true);
     expect(visibleTodos({ busy: true })).toBe(false);
   });
 });

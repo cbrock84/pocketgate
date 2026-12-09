@@ -278,6 +278,8 @@ export class DashboardClient implements Gateway {
   private readonly gatewayPrompts = new Map<string, { sessionId: string; generation: number; kind: 'approval' | 'clarify' }>();
   /** Runtime id to its current execution generation. Only gateway sessions report one. */
   private readonly generations = new Map<string, number>();
+  /** Each chat's working folder, as Hermes reported it when this socket resumed the chat. "@" lists only there. */
+  private readonly sessionCwds = new Map<string, { cwd: string; socket: RpcSocket }>();
   readonly attachments = true;
 
   constructor(private readonly options: DashboardClientOptions) {
@@ -514,9 +516,18 @@ export class DashboardClient implements Gateway {
     const word = completionWord(query);
     if (word === null) return [];
     const known = this.runtimeIds.get(sessionId);
-    if (!known) return null;
-    const socket = await this.connection();
-    return parsePathItems(await socket.call('complete.path', { word, session_id: known }, PATH_TIMEOUT_MS));
+    const where = this.sessionCwds.get(sessionId);
+    // Only a folder Hermes named for this chat on the open socket: after a restart Hermes falls back
+    // to its launch folder for an unknown session, and the phone would list that as the chat's.
+    if (!known || !where || where.socket !== this.socket || where.socket.closed) return null;
+    const body = await where.socket.call('complete.path', { word, session_id: known, cwd: where.cwd, cwd_explicit: true }, PATH_TIMEOUT_MS);
+    return parsePathItems(body);
+  }
+
+  private noteCwd(storedId: string, socket: RpcSocket, resumed: Json): void {
+    const cwd = str(obj(resumed.info).cwd);
+    if (cwd) this.sessionCwds.set(storedId, { cwd, socket });
+    else this.sessionCwds.delete(storedId);
   }
 
   async getApprovalPolicy(): Promise<ApprovalPolicy> {
@@ -755,6 +766,7 @@ export class DashboardClient implements Gateway {
     const known = this.runtimeIds.get(storedId);
     if (known && !fresh) return known;
     const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true, inline_images: false }));
+    this.noteCwd(storedId, socket, resumed);
     const id = str(resumed.session_id) ?? storedId;
     this.runtimeIds.set(storedId, id);
     return id;
@@ -929,7 +941,13 @@ export class DashboardClient implements Gateway {
     try {
       let socket = await this.connection();
       const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true, inline_images: false }));
+      this.noteCwd(storedId, socket, resumed);
       runtimeId = str(resumed.session_id) ?? storedId;
+      const todoState = obj(resumed.todo_state);
+      if (Array.isArray(todoState.todos)) {
+        const revision = typeof todoState.revision === 'number' ? todoState.revision : 0;
+        onEvent({ type: 'todo.updated', todos: parseTodos(todoState.todos), revision, snapshot: true });
+      }
       this.runtimeIds.set(storedId, runtimeId);
       this.noteGeneration(runtimeId, resumed.execution_generation);
       if (!submit) {
@@ -1189,6 +1207,7 @@ export class DashboardClient implements Gateway {
       // Unknown runtime id after a server restart: fall through to re-attach.
     }
     const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true, inline_images: false }));
+    this.noteCwd(storedId, socket, resumed);
     const nextId = str(resumed.session_id) ?? storedId;
     this.noteGeneration(nextId, resumed.execution_generation);
     reopen(resumed.open_requests, nextId);

@@ -15,6 +15,7 @@ describe('parseApprovalPolicy', () => {
   });
   it('never calls smart mode safe, and warns only for off', () => {
     expect(POLICY_COPY.smart.detail).toMatch(/misjudge/);
+    expect(POLICY_COPY.smart.tone).toBe('caution');
     expect(Object.entries(POLICY_COPY).filter(([, c]) => c.tone === 'warn').map(([k]) => k)).toEqual(['off']);
   });
 });

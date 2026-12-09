@@ -21,7 +21,7 @@ export interface PolicyCopy {
   label: string;
   detail: string;
   /** Off runs everything unasked: the one state worth a warning color. */
-  tone: 'calm' | 'warn' | 'muted';
+  tone: 'calm' | 'caution' | 'warn' | 'muted';
 }
 
 export const POLICY_COPY: Record<ApprovalPolicy, PolicyCopy> = {
@@ -33,7 +33,7 @@ export const POLICY_COPY: Record<ApprovalPolicy, PolicyCopy> = {
   smart: {
     label: 'Smart checks',
     detail: 'A second model approves commands it judges safe and asks you about the rest. It can misjudge a command.',
-    tone: 'calm',
+    tone: 'caution',
   },
   off: {
     label: 'Never asks',
@@ -48,4 +48,5 @@ export const POLICY_COPY: Record<ApprovalPolicy, PolicyCopy> = {
 };
 
 /** Where the setting lives, said once under the chip: Pocketgate never changes it. */
-export const POLICY_NOTE = 'Set on the gateway with Hermes. A chat switched to skip approvals on a computer isn’t shown here.';
+export const POLICY_NOTE =
+  'This is the gateway’s saved setting for its current profile. A gateway started with --yolo, or a chat switched to skip approvals on a computer, isn’t shown here.';

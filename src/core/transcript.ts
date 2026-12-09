@@ -281,7 +281,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return { ...state, usage: action.usage };
 
     case 'todo.updated':
-      if (state.todos && action.revision < state.todos.revision) return state;
+      if (!action.snapshot && state.todos && action.revision < state.todos.revision) return state;
       return { ...state, todos: { revision: action.revision, items: action.todos } };
     case 'status':
       // Only a running turn has a reason to wait; a late line after the end changes nothing.

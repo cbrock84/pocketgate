@@ -20,7 +20,8 @@ describe('completionWord', () => {
   });
   it('passes a relative query through', () => {
     expect(completionWord('src/ap')).toBe('@src/ap');
-    expect(completionWord('folder:src/')).toBe('@folder:src/');
+    expect(completionWord('folder:src/')).toBe('@src/');
+    expect(completionWord('file:src/a')).toBe('@src/a');
   });
   it('refuses anything outside the chat folder', () => {
     for (const q of ['/etc', '~/.ssh', '../secrets', 'src/../../x', 'file:/etc/passwd', 'folder:~', 'C:/Windows', '\\\\host']) {
@@ -34,6 +35,7 @@ describe('insideFolder', () => {
     expect(insideFolder('a..b/c')).toBe(true);
     expect(insideFolder('.env.example')).toBe(true);
     expect(insideFolder('a/../b')).toBe(false);
+    expect(insideFolder('a\\..\\b')).toBe(false);
   });
 });
 
@@ -61,6 +63,13 @@ describe('parsePathItems', () => {
   });
   it('drops a path with a space Hermes could not parse back', () => {
     expect(parsePathItems({ items: [{ text: '@file:my notes.md' }] })).toEqual([]);
+  });
+  it('refuses control characters in a query', () => {
+    expect(completionWord('src/\u0007x')).toBeNull();
+  });
+  it('caps the list at 30', () => {
+    const items = Array.from({ length: 40 }, (_, i) => ({ text: `@file:f${i}.ts` }));
+    expect(parsePathItems({ items })).toHaveLength(30);
   });
   it('survives junk', () => {
     expect(parsePathItems(null)).toEqual([]);

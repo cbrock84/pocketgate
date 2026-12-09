@@ -546,9 +546,9 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
             ))}
           </ScrollView>
         ) : paths.kind === 'needs-session' ? (
-          <Text style={styles.pathHint}>Send a message first. Then type @ to pick files from this chat’s folder.</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.pathHint}>Send a message first. Then type @ to pick files from this chat’s folder.</Text>
         ) : paths.kind === 'outside' ? (
-          <Text style={styles.pathHint}>@ lists files inside this chat’s folder only.</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.pathHint}>@ lists files inside this chat’s folder only.</Text>
         ) : null}
         {queued.length > 0 ? (
           <View style={styles.queued} accessibilityLabel={`${queued.length} queued`}>

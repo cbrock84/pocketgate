@@ -55,7 +55,8 @@ export function completionWord(query: string): string | null {
   const q = bareQuery(query);
   if (!insideFolder(q)) return null;
   if (/[\u0000-\u001f]/.test(q)) return null;
-  return q === '' ? '@./' : `@${query}`;
+  // Untagged on purpose: Hermes lists only folders under an explicit `@folder:` and only files under `@file:`.
+  return q === '' ? '@./' : `@${q}`;
 }
 
 type Json = Record<string, unknown>;

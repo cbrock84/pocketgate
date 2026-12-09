@@ -113,7 +113,7 @@ export default function ChatOptions() {
 function PolicyChip({ policy }: { policy: ApprovalPolicy }) {
   const styles = useStyles();
   const copy = POLICY_COPY[policy];
-  const dot = copy.tone === 'warn' ? styles.dotWarn : copy.tone === 'muted' ? styles.dotMuted : styles.dotCalm;
+  const dot = copy.tone === 'warn' ? styles.dotWarn : copy.tone === 'muted' ? styles.dotMuted : copy.tone === 'caution' ? styles.dotCaution : styles.dotCalm;
   return (
     <View style={styles.block}>
       <Text style={styles.label}>Risky commands</Text>
@@ -169,5 +169,7 @@ const useStyles = themed((t) =>
     dotCalm: { backgroundColor: t.accent },
     dotWarn: { backgroundColor: t.error },
     dotMuted: { backgroundColor: t.muted },
+    // Hollow, not amber: amber means something waits on you (D5).
+    dotCaution: { backgroundColor: 'transparent', borderWidth: 2, borderColor: t.text },
   }),
 );
