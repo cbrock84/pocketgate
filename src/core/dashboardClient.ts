@@ -30,7 +30,6 @@ import type {
 import type {
   Attachment,
   CheckStep,
-  CompressResult,
   ConnectionReport,
   Gateway,
   HistoryMessage,
@@ -594,22 +593,10 @@ export class DashboardClient implements Gateway {
     }
   }
 
-  async compress(sessionId: string): Promise<CompressResult> {
-    const socket = await this.connection();
-    try {
-      const body = obj(await socket.call('session.compress', { session_id: await this.runtime(socket, sessionId) }));
-      if (body.compressed === false || body.status === 'aborted') {
-        return { ok: false, message: str(body.message) ?? 'The gateway did not compress this chat.' };
-      }
-      const usage = parseContextUsage(body.usage);
-      return usage ? { ok: true, usage } : { ok: true };
-    } catch (e) {
-      if (e instanceof RpcError) {
-        return { ok: false, message: 'The gateway could not compress this chat now. Try again when the agent is idle.' };
-      }
-      throw e;
-    }
-  }
+  // No compress() yet: Hermes gives the chat a new session id when it compresses
+  // (tui_gateway/session_compression.py, _sync_session_key_after_compress), and
+  // this client keys every chat by the old one. Add it with that re-mapping, tested
+  // on a live gateway (D81).
 
   diagnose(): Promise<CheckStep[]> {
     return checkDashboard({

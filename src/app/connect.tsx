@@ -443,7 +443,7 @@ function PairingConfirm({
       </Text>
       <Text style={styles.body}>
         {source === 'paste' ? 'From the code you pasted.' : 'From the code you scanned.'} Only continue if this is
-        your own server: your messages, files and approvals will go to it.
+        your own gateway: your messages, files and approvals will go to it.
       </Text>
       {r.replaces ? (
         <Text style={[styles.body, { color: t.error }]}>Replaces the sign-in saved for “{r.replaces}”.</Text>

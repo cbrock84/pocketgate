@@ -77,4 +77,7 @@ describe('findBannedWords in plain .ts files and templates', () => {
     expect(findBannedWords('const a = `${host} did not answer`;')).toEqual([]);
     expect(findBannedWords('const a = `Could not reach your server at ${url}`;')).toHaveLength(1);
   });
+  it('reads JSX text that runs into a {value}', () => {
+    expect(findBannedWords('<Text>Saved on your server as {envVar}.</Text>')).toHaveLength(1);
+  });
 });

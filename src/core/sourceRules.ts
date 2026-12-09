@@ -121,8 +121,8 @@ function readableText(source: string, jsxFile: boolean): { text: string; index: 
     out.push({ text: (m[2] ?? '').replace(/\$\{[^}]*\}/g, ' '), index: m.index });
   }
   if (!jsxFile) return out;
-  const jsx = />([^<>{}]*[A-Za-z][^<>{}]*)</g;
-  while ((m = jsx.exec(code))) if (m[1] && !/[;=]/.test(m[1])) out.push({ text: m[1], index: m.index });
+  const jsx = /[>}]([^<>{}]*[A-Za-z][^<>{}]*)[<{]/g;
+  while ((m = jsx.exec(code))) if (m[1] && !/[;=]|\.\.\.|\w\.\w/.test(m[1])) out.push({ text: m[1], index: m.index });
   return out;
 }
 

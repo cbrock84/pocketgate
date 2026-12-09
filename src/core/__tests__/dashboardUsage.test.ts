@@ -49,30 +49,7 @@ describe('dashboard context usage (D81)', () => {
     expect(await c.contextUsage('s1')).toBeNull();
   });
 
-  it('compresses and returns the new figures', async () => {
-    const server = new FakeServer();
-    const asked: unknown[] = [];
-    server.handlers['session.compress'] = (p) => {
-      asked.push(p);
-      return { status: 'compressed', before_tokens: 80000, after_tokens: 20000, usage: { context_used: 20000, context_max: 100000 } };
-    };
-    const result = await client(server).compress('s1');
-    expect(asked).toEqual([{ session_id: 'rt-1' }]);
-    expect(result).toEqual({ ok: true, usage: { used: 20000, max: 100000, percent: 20 } });
-  });
-
-  it('reports a compression the gateway skipped', async () => {
-    const server = new FakeServer();
-    server.handlers['session.compress'] = () => ({ compressed: false, lock_held: true, message: 'Another compression is running.' });
-    expect(await client(server).compress('s1')).toEqual({ ok: false, message: 'Another compression is running.' });
-  });
-
-  it('reports a refused compression in plain words', async () => {
-    const server = new FakeServer();
-    server.handlers['session.compress'] = () => {
-      throw new Error('busy');
-    };
-    const result = await client(server).compress('s1');
-    expect(result.ok).toBe(false);
+  it('does not offer Compress until the new session id is handled', () => {
+    expect((client(new FakeServer()) as { compress?: unknown }).compress).toBeUndefined();
   });
 });

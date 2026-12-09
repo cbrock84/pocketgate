@@ -54,4 +54,16 @@ describe('ChatStore chat status (D81)', () => {
     expect(result.ok).toBe(true);
     expect(store.get(id).usage!.used).toBeLessThan(before!.used);
   });
+
+  it('counts a chat the gateway says is waiting before this app attaches', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const gateway = Object.assign(Object.create(demo) as DemoGateway, {
+      liveSessions: async () => [{ sessionId: 'far', waiting: true }],
+      attach: () => ({ done: new Promise<void>(() => undefined), abort: () => undefined }),
+    });
+    const store = new ChatStore(gateway);
+    await store.resync();
+    expect(store.statusOf('far')).toBe('needs');
+    expect(store.activeChats()).toEqual([{ sessionId: 'far', status: 'needs' }]);
+  });
 });

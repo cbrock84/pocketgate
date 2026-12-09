@@ -164,7 +164,7 @@ export default function Alerts() {
           <Text style={styles.value}>{readiness}</Text>
           {caps === null ? (
             <>
-              <Text style={styles.small}>Run this on your gateway, then restart the Hermes gateway and dashboard:</Text>
+              <Text style={styles.small}>Run this on your gateway, then restart Hermes and its dashboard:</Text>
               <Text selectable style={[styles.code, mono]}>
                 {installCommand(PLUGIN_REF)}
               </Text>

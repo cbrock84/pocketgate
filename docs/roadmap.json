@@ -33,7 +33,7 @@
       "items": [
         { "title": "Approval alerts through your own ntfy or Pushover, optionally naming the chat, and opening straight to the approval", "status": "in-progress" },
         { "title": "A small Pocketgate plugin for your Hermes host that sends those alerts; nothing passes through us", "status": "in-progress" },
-        { "title": "Every button and row big enough to tap: at least 44 points, checked on every screen", "status": "in-progress" },
+        { "title": "Buttons and rows big enough to tap: at least 44 points, checked automatically", "status": "in-progress" },
         { "title": "Chat rows say Needs you or Working; inside any chat, a line shows when another chat needs you, and one tap opens it", "status": "in-progress" },
         { "title": "One word for the computer your agent runs on, gateway, everywhere in the app", "status": "in-progress" },
         { "title": "Mark a chat Done, or mute its alerts", "status": "planned" },
