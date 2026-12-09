@@ -10,6 +10,7 @@
 import type { ApprovalPolicy } from './approvalPolicy';
 import { locateTurn, type EditTarget, type TurnAddress } from './editResend';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
+import { joinFolder, type FileContent, type FolderEntry } from './chatFiles';
 import type { Effort, EffortReading } from './modelPicker';
 import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
@@ -21,7 +22,18 @@ import { demoHostAlerts } from './demoHostAlerts';
 import type { HostAlertsSource } from './hostAlerts';
 
 /** A small project folder for "@" lookups in the demo. */
-const DEMO_TREE = ['README.md', 'package.json', 'src/', 'src/app.ts', 'src/routes/', 'src/routes/home.ts', 'src/routes/settings.ts', 'docs/', 'docs/setup.md'];
+const DEMO_FOLDER = '/home/demo/project';
+/** What the demo's files say. A 1x1 PNG stands in for an image. */
+const DEMO_FILES: Record<string, string> = {
+  'README.md': '# Demo project\n\nA small web app the demo agent looks after.\n\n- `src/app.ts` starts the app\n- `docs/setup.md` says how to run it\n\n| Script | Does |\n|:--|:--|\n| `npm start` | Runs the app |\n| `npm test` | Runs the tests |',
+  'package.json': '{\n  "name": "demo-project",\n  "version": "1.0.0",\n  "scripts": { "start": "node dist/app.js", "test": "vitest" }\n}',
+  'src/app.ts': "import { home } from './routes/home';\nimport { settings } from './routes/settings';\n\nexport function start(port = 8080) {\n  console.log(`Listening on ${port}`);\n  return [home, settings];\n}",
+  'src/routes/home.ts': "export const home = { path: '/', title: 'Home' };",
+  'src/routes/settings.ts': "export const settings = { path: '/settings', title: 'Settings' };",
+  'docs/setup.md': '# Setup\n\n1. Install Node 22.\n2. Run `npm install`.\n3. Run `npm start` and open http://localhost:8080.',
+  'docs/logo.png': 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+};
+const DEMO_TREE = ['README.md', 'package.json', 'src/', 'src/app.ts', 'src/routes/', 'src/routes/home.ts', 'src/routes/settings.ts', 'docs/', 'docs/setup.md', 'docs/logo.png'];
 
 export interface DemoOptions {
   /** Milliseconds between scripted steps. Tests pass 0. */
@@ -195,6 +207,35 @@ export class DemoGateway implements Gateway {
 
   async canReplace(_sessionId: string): Promise<boolean> {
     return true;
+  }
+
+  async chatFolder(sessionId: string): Promise<string | null> {
+    this.find(sessionId);
+    return DEMO_FOLDER;
+  }
+
+  async listFolder(sessionId: string, rel: string): Promise<FolderEntry[]> {
+    this.find(sessionId);
+    if (joinFolder(DEMO_FOLDER, rel) === null) throw new Error('That folder is outside the chat’s folder.');
+    const dir = rel.replace(/\/+$/, '') === '' ? '' : `${rel.replace(/\/+$/, '')}/`;
+    return DEMO_TREE.filter((p) => p.startsWith(dir) && p !== dir && !p.slice(dir.length).replace(/\/$/, '').includes('/'))
+      .map((p) => ({ name: p.slice(dir.length).replace(/\/$/, ''), rel: p.replace(/\/$/, ''), isDir: p.endsWith('/') }))
+      .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
+  }
+
+  async readFile(sessionId: string, rel: string): Promise<FileContent> {
+    this.find(sessionId);
+    const text = DEMO_FILES[rel];
+    if (text === undefined) throw new Error('This file is gone.');
+    if (text.startsWith('data:')) return { kind: 'binary', size: 68, mime: 'image/png' };
+    return { kind: 'text', text, truncated: false, size: text.length, language: rel.endsWith('.md') ? 'markdown' : 'text' };
+  }
+
+  async fileDataUrl(sessionId: string, rel: string): Promise<string> {
+    this.find(sessionId);
+    const text = DEMO_FILES[rel];
+    if (text === undefined) throw new Error('This file is gone.');
+    return text.startsWith('data:') ? text : `data:text/plain;base64,${btoa(unescape(encodeURIComponent(text)))}`;
   }
 
   async completePath(sessionId: string, query: string): Promise<PathItem[] | null> {

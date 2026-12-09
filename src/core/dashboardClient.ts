@@ -23,6 +23,7 @@
 import { locateTurn, parseTranscriptRows, type EditTarget, type TranscriptRow, type TurnAddress } from './editResend';
 import { parseApprovalPolicy, type ApprovalPolicy } from './approvalPolicy';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
+import { joinFolder, parseFileText, parseListing, type FileContent, type FolderEntry } from './chatFiles';
 import { parseTodos } from './todos';
 import { parseEffort, type Effort, type EffortReading } from './modelPicker';
 import { parseContextUsage, type ContextUsage } from './contextUsage';
@@ -529,6 +530,54 @@ export class DashboardClient implements Gateway {
     if (!known || !where || where.socket !== this.socket || where.socket.closed) return null;
     const body = await where.socket.call('complete.path', { word, session_id: known, cwd: where.cwd, cwd_explicit: true }, PATH_TIMEOUT_MS);
     return parsePathItems(body);
+  }
+
+  /**
+   * The chat's folder: the stored session's own cwd (GET /api/sessions/{id}), else the
+   * folder Hermes named when this app last resumed it. Every file route below goes
+   * through joinFolder, so nothing outside this folder is asked for.
+   */
+  async chatFolder(sessionId: string): Promise<string | null> {
+    try {
+      const cwd = str(obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}`)).cwd)?.trim();
+      if (cwd) return cwd;
+    } catch (e) {
+      if (!(e instanceof HermesError) || e.status !== 404) throw e;
+    }
+    return this.sessionCwds.get(sessionId)?.cwd ?? null;
+  }
+
+  private async filePath(sessionId: string, rel: string): Promise<string> {
+    const folder = await this.chatFolder(sessionId);
+    if (!folder) throw new HermesError('Hermes did not say which folder this chat works in.');
+    const path = joinFolder(folder, rel);
+    if (!path) throw new HermesError('That path is outside the chat’s folder.');
+    return path;
+  }
+
+  async listFolder(sessionId: string, rel: string): Promise<FolderEntry[]> {
+    const folder = await this.chatFolder(sessionId);
+    const path = folder ? joinFolder(folder, rel) : null;
+    if (!folder || path === null) throw new HermesError('That folder is outside the chat’s folder.');
+    const raw = obj(await this.request('GET', `/api/fs/list?path=${encodeURIComponent(path)}`));
+    if (str(raw.error)) throw new HermesError(raw.error === 'ENOENT' ? 'This folder is gone.' : `Hermes could not read this folder (${str(raw.error)}).`);
+    return parseListing(raw, folder);
+  }
+
+  async readFile(sessionId: string, rel: string): Promise<FileContent> {
+    const path = await this.filePath(sessionId, rel);
+    const content = parseFileText(
+      await this.request('GET', `/api/fs/read-text?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`),
+    );
+    if (!content) throw new HermesError('Hermes sent this file in a shape Pocketgate does not know.');
+    return content;
+  }
+
+  async fileDataUrl(sessionId: string, rel: string): Promise<string> {
+    const path = await this.filePath(sessionId, rel);
+    const url = str(obj(await this.request('GET', `/api/fs/read-data-url?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`)).dataUrl);
+    if (!url || !/^data:[\w.+-]+\/[\w.+-]+;base64,/.test(url)) throw new HermesError('Hermes did not send this file.');
+    return url;
   }
 
   private noteCwd(storedId: string, socket: RpcSocket, resumed: Json): void {
