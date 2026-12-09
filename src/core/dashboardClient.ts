@@ -14,6 +14,7 @@
  * stored transcript is reloaded when the turn ends (as D9 does).
  */
 
+import { parseTodos } from './todos';
 import { parseEffort, type Effort, type EffortReading } from './modelPicker';
 import { parseContextUsage, type ContextUsage } from './contextUsage';
 import { checkDashboard } from './diagnostics';
@@ -212,6 +213,8 @@ export function toTurnEvent(event: RpcEvent): ChatEvent | null {
       const title = str(p.title);
       return title ? { type: 'session.title', title } : null;
     }
+    case 'todo.updated':
+      return { type: 'todo.updated', todos: parseTodos(p.todos), revision: typeof p.revision === 'number' ? p.revision : 0 };
     case 'request.cancel': {
       const id = str(p.id);
       return id ? { type: 'prompt.cancelled', requestIds: [id] } : null;

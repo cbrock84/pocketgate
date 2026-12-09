@@ -29,6 +29,8 @@ import { finalReplyIds, toRows } from '../core/rows';
 import { stopSpeaking } from '../platform/speech';
 import { modelNotice } from '../core/modelPicker';
 import { cachedModels } from './modelCache';
+import { TaskList } from './TaskList';
+import { visibleTodos } from '../core/todos';
 import { confirmAllow } from '../platform/allowLock';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { dictationAvailable, useDictation } from '../platform/dictation';
@@ -399,6 +401,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
       ) : null}
       </View>
       <View style={[styles.composerWrap, { paddingBottom: keyboardUp ? 10 : Math.max(insets.bottom, 10), paddingHorizontal: composerSide }]}>
+        {visibleTodos(state) ? <TaskList items={state.todos!.items} /> : null}
         {fileError || dictation.error ? (
           <Text accessibilityLiveRegion="polite" style={styles.composerError}>
             {fileError ?? dictation.error}

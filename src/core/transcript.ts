@@ -6,6 +6,7 @@
  */
 
 import type { ContextUsage } from './contextUsage';
+import type { TodoState } from './todos';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptRequest } from './events';
 import type { HistoryMessage } from './gateway';
 
@@ -59,6 +60,8 @@ export interface ChatState {
   ended?: 'finished' | 'other';
   /** How full the model's context is, when the gateway reports it (D81). */
   usage?: ContextUsage;
+  /** The agent's task list, when it keeps one (1.2). */
+  todos?: TodoState;
   nextId: number;
 }
 
@@ -137,7 +140,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       };
 
     case 'local.history':
-      return { ...initialChatState, title: state.title, usage: state.usage, items: action.items, nextId: action.items.length + 1 };
+      return { ...initialChatState, title: state.title, usage: state.usage, todos: state.todos, items: action.items, nextId: action.items.length + 1 };
 
     case 'run.started':
       return { ...state, runId: action.runId, busy: true };
@@ -245,6 +248,10 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
 
     case 'session.usage':
       return { ...state, usage: action.usage };
+
+    case 'todo.updated':
+      if (state.todos && action.revision < state.todos.revision) return state;
+      return { ...state, todos: { revision: action.revision, items: action.todos } };
 
     case 'session.title':
       return action.title.trim() === '' || action.title === state.title ? state : { ...state, title: action.title };
