@@ -9,12 +9,13 @@ import { reportMailto } from '../core/reportReply';
 import type { Row } from '../core/rows';
 import { haptic } from './haptics';
 import { ClipIcon } from './Icons';
+import { speakReply, stopSpeaking, useSpeaking } from '../platform/speech';
 import { Markdown } from './Markdown';
 import { usePacedText } from './usePacedText';
 import { useReduceMotion } from './motion';
 import { PromptCard } from './PromptCard';
 import { StepsChip } from './StepsChip';
-import { themed, useTheme, font, radius } from './theme';
+import { themed, useReadingMetrics, useTheme, font, radius } from './theme';
 
 interface Props {
   row: Row;
@@ -23,18 +24,26 @@ interface Props {
   /** Reopen the approval sheet for this item. */
   onReview(itemId: string): void;
   onAnswer(itemId: string, answer: PromptAnswer): void;
+  /** The chat this row belongs to; keeps read-aloud state per chat. */
+  chatId?: string;
+  /** Edit and resend this message (1.2, D75). Shown as a visible action on the newest message; a long press opens it on any. */
+  onEdit?(itemId: string): void;
+  /** Show the visible Edit action under this message. */
+  editAction?: boolean;
 }
 
-export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props) {
+export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer, onEdit, editAction = false }: Props) {
   const styles = useStyles();
   const t = useTheme();
+  const reading = useReadingMetrics();
   switch (row.kind) {
-    case 'user':
-      return (
-        <View style={[styles.bubble, styles.user]}>
+    case 'user': {
+      const editable = !!onEdit && !row.steer && !row.attachments?.length && row.text.trim() !== '';
+      const bubble = (
+        <View style={[styles.bubble, styles.user, editable && styles.fill]}>
           {row.steer ? <Text style={styles.steerLabel}>Note during the turn</Text> : null}
           {row.text ? (
-            <Text selectable style={[styles.text, { color: t.userText }]}>
+            <Text selectable style={[styles.text, { color: t.userText, fontSize: reading.body, lineHeight: reading.lineHeight }]}>
               {row.text}
             </Text>
           ) : null}
@@ -48,13 +57,43 @@ export function ChatItemView({ row, actions = false, onReview, onAnswer }: Props
           ))}
         </View>
       );
+      if (!editable) return bubble;
+      return (
+        <View style={styles.userWrap}>
+          <Pressable
+            style={styles.userPress}
+            onLongPress={() => {
+              haptic.light();
+              onEdit!(row.id);
+            }}
+            accessibilityActions={[{ name: 'edit', label: 'Edit and resend' }]}
+            onAccessibilityAction={(e) => e.nativeEvent.actionName === 'edit' && onEdit!(row.id)}
+          >
+            {bubble}
+          </Pressable>
+          {editAction ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Edit and resend this message"
+              onPress={() => {
+                haptic.tap();
+                onEdit!(row.id);
+              }}
+              style={({ pressed }) => [styles.editAction, pressed && { opacity: 0.6 }]}
+            >
+              <Text style={styles.actionText}>Edit</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      );
+    }
     case 'assistant':
       return (
         <View style={styles.agentWrap}>
           <View style={[styles.bubble, styles.agent]}>
             <PacedMarkdown text={row.text} streaming={row.streaming} />
           </View>
-          {actions && !row.streaming ? <ReplyActions text={row.text} /> : null}
+          {actions && !row.streaming ? <ReplyActions text={row.text} speakKey={`${chatId ?? ''}:${row.id}`} /> : null}
         </View>
       );
     case 'steps':
@@ -168,8 +207,9 @@ function reportReply(text: string) {
 }
 
 /** Copy, Share and Report under a finished reply: visible, so nobody has to discover a long press. */
-function ReplyActions({ text }: { text: string }) {
+function ReplyActions({ text, speakKey }: { text: string; speakKey: string }) {
   const styles = useStyles();
+  const speaking = useSpeaking(speakKey);
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -195,6 +235,21 @@ function ReplyActions({ text }: { text: string }) {
       >
         <Text style={styles.actionText}>{copied ? 'Copied' : 'Copy'}</Text>
       </Pressable>
+      {Platform.OS === 'web' ? null : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={speaking ? 'Stop reading' : 'Read reply aloud'}
+          hitSlop={10}
+          onPress={() => {
+            haptic.tap();
+            if (speaking) stopSpeaking();
+            else speakReply(speakKey, text);
+          }}
+          style={({ pressed }) => [styles.action, pressed && { opacity: 0.6 }]}
+        >
+          <Text style={styles.actionText}>{speaking ? 'Stop' : 'Read'}</Text>
+        </Pressable>
+      )}
       <Pressable
         accessibilityRole="button"
         accessibilityLabel="Share reply"
@@ -241,6 +296,10 @@ const useStyles = themed((t) =>
   agentWrap: { alignSelf: 'flex-start', maxWidth: '88%' },
   actions: { flexDirection: 'row', gap: 18, paddingHorizontal: 8, marginBottom: 4 },
   action: { minHeight: 28, justifyContent: 'center' },
+  userWrap: { alignItems: 'flex-end' },
+  userPress: { maxWidth: '88%' },
+  fill: { maxWidth: '100%' },
+  editAction: { minHeight: 44, minWidth: 44, paddingHorizontal: 8, justifyContent: 'center', alignItems: 'flex-end', marginTop: -6 },
   actionText: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
   waiting: {
     flexDirection: 'row',

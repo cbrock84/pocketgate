@@ -18,11 +18,15 @@ export type Inline =
   | { type: 'code'; text: string }
   | { type: 'link'; href: string; children: Inline[] };
 
+export type Align = 'left' | 'center' | 'right' | null;
+
 export type Block =
   | { type: 'paragraph'; inline: Inline[] }
   | { type: 'heading'; level: number; inline: Inline[] }
   | { type: 'code'; lang: string; text: string }
-  | { type: 'list'; ordered: boolean; start: number; items: Inline[][] }
+  /** `checks` is present only when at least one item is a task (`- [ ]` / `- [x]`); `null` marks a plain item. */
+  | { type: 'list'; ordered: boolean; start: number; items: Inline[][]; checks?: (boolean | null)[] }
+  | { type: 'table'; align: Align[]; header: Inline[][]; rows: Inline[][][] }
   | { type: 'quote'; blocks: Block[] }
   | { type: 'rule' };
 
@@ -32,6 +36,44 @@ const BULLET = /^ {0,3}[-*+]\s+(.*)$/;
 const ORDERED = /^ {0,3}(\d{1,9})[.)]\s+(.*)$/;
 const QUOTE = /^ {0,3}>\s?(.*)$/;
 const RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
+const TABLE_SEP_CELL = /^\s*:?-{1,}:?\s*$/;
+const TASK = /^\[([ xX])\]\s+/;
+
+/** Split a table row on unescaped pipes, dropping the optional outer ones. */
+function splitRow(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith('|')) s = s.slice(1);
+  if (s.endsWith('|') && !s.endsWith('\\|')) s = s.slice(0, -1);
+  const cells: string[] = [];
+  let cur = '';
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '\\' && s[i + 1] === '|') {
+      cur += '|';
+      i += 1;
+    } else if (s[i] === '|') {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += s[i];
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
+/** The alignment row under a table header, or null when `line` is not one with `count` columns. */
+function separatorRow(line: string, count: number): Align[] | null {
+  if (!line.includes('-')) return null;
+  const cells = splitRow(line);
+  if (cells.length !== count || !cells.every((c) => TABLE_SEP_CELL.test(c))) return null;
+  // A bare `---` under one column is a rule, not a table, unless the row carries a pipe.
+  if (!line.includes('|')) return null;
+  return cells.map((c) => {
+    const l = c.startsWith(':');
+    const r = c.endsWith(':');
+    return l && r ? 'center' : r ? 'right' : l ? 'left' : null;
+  });
+}
 
 export function parseMarkdown(source: string): Block[] {
   return parseBlocks(source.replace(/\r\n?/g, '\n').split('\n'));
@@ -63,6 +105,21 @@ function parseBlocks(lines: string[]): Block[] {
       flush();
       i += 1;
       continue;
+    }
+    if (line.includes('|') && i + 1 < lines.length) {
+      const header = splitRow(line);
+      const align = separatorRow(lines[i + 1]!, header.length);
+      if (align) {
+        flush();
+        i += 2;
+        const rows: Inline[][][] = [];
+        while (i < lines.length && lines[i]!.includes('|') && lines[i]!.trim() !== '') {
+          const cells = splitRow(lines[i++]!);
+          rows.push(header.map((_, c) => (cells[c] ? parseInline(cells[c]) : [])));
+        }
+        blocks.push({ type: 'table', align, header: header.map((h) => parseInline(h)), rows });
+        continue;
+      }
     }
     if (RULE.test(line)) {
       flush();
@@ -102,11 +159,18 @@ function parseBlocks(lines: string[]): Block[] {
         }
         i += 1;
       }
+      const checks = items.map((parts) => {
+        const task = TASK.exec(parts[0]!);
+        if (!task) return null;
+        parts[0] = parts[0]!.slice(task[0].length);
+        return task[1] !== ' ';
+      });
       blocks.push({
         type: 'list',
         ordered: isOrdered,
         start: isOrdered ? Number(ordered![1]) : 1,
         items: items.map((parts) => parseInline(parts.join('\n'))),
+        ...(checks.some((c) => c !== null) ? { checks } : {}),
       });
       continue;
     }
@@ -205,4 +269,22 @@ function findClose(text: string, from: number, marker: string): number {
 /** Links open only on schemes that cannot run anything. */
 export function isSafeLink(href: string): boolean {
   return /^(https?:|mailto:)/i.test(href);
+}
+
+function inlineText(nodes: readonly Inline[]): string {
+  return nodes.map((n) => ('text' in n ? n.text : inlineText(n.children))).join('');
+}
+
+/**
+ * A table as tab-separated text for pasting into a spreadsheet. A cell that
+ * starts with = + - or @ would run as a formula there, so it gets a leading
+ * apostrophe, which spreadsheets read as "this is text".
+ */
+export function tableToTsv(table: Extract<Block, { type: 'table' }>): string {
+  const cell = (nodes: Inline[]) => {
+    const text = inlineText(nodes).replace(/[\t\r\n]+/g, ' ');
+    if (/^-\d[\d.,]*%?$/.test(text)) return text; // a plain negative number, not a formula
+    return /^[=+\-@]/.test(text) ? `'${text}` : text;
+  };
+  return [table.header, ...table.rows].map((row) => row.map(cell).join('\t')).join('\n');
 }

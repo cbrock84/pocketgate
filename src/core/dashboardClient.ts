@@ -20,9 +20,14 @@
  * Read from hermes-agent main c8187f24 (canonical_sessions.py), not run live.
  */
 
+import { locateTurn, parseTranscriptRows, type EditTarget, type TranscriptRow, type TurnAddress } from './editResend';
+import { parseApprovalPolicy, type ApprovalPolicy } from './approvalPolicy';
+import { completionWord, parsePathItems, type PathItem } from './atPaths';
+import { parseTodos } from './todos';
+import { parseEffort, type Effort, type EffortReading } from './modelPicker';
 import { parseContextUsage, type ContextUsage } from './contextUsage';
 import { checkDashboard } from './diagnostics';
-import { parseAlertsView, parseCapabilities, type HostAlertsSource } from './hostAlerts';
+import { parseAlertsView, parseCapabilities, versionAtLeast, type HostAlertsSource } from './hostAlerts';
 import type {
   ApprovalChoice,
   ApprovalRequest,
@@ -82,6 +87,8 @@ const APPROVAL_CHOICES: readonly ApprovalChoice[] = ['once', 'session', 'always'
 const DETAIL_LIMIT = 20000;
 /** Uploads ride the socket as base64; a slow phone link needs longer than a normal call. */
 const UPLOAD_TIMEOUT_MS = 120000;
+/** A folder listing is advisory: give up quickly rather than hold the list open. */
+const PATH_TIMEOUT_MS = 4000;
 const PROMPT_KINDS: Readonly<Record<string, PromptKind>> = { clarify: 'clarify', secret: 'secret', sudo: 'sudo' };
 
 type Json = Record<string, unknown>;
@@ -229,6 +236,8 @@ export function toTurnEvent(event: RpcEvent): ChatEvent | null {
       const line = waitLineFor('thinking', str(p.text) ?? '');
       return line === null ? null : { type: 'status', runId: event.sessionId, line };
     }
+    case 'todo.updated':
+      return { type: 'todo.updated', todos: parseTodos(p.todos), revision: typeof p.revision === 'number' ? p.revision : 0 };
     case 'request.cancel': {
       const id = str(p.id);
       return id ? { type: 'prompt.cancelled', requestIds: [id] } : null;
@@ -245,6 +254,8 @@ export function toTurnEvent(event: RpcEvent): ChatEvent | null {
 interface Submit {
   text: string;
   attachments: readonly Attachment[];
+  /** Replace from here: Hermes cuts the chat before this stored user row (destructive; confirmed by the person). */
+  truncateBeforeRowId?: number;
 }
 
 export class DashboardClient implements Gateway {
@@ -270,6 +281,8 @@ export class DashboardClient implements Gateway {
   private readonly gatewayPrompts = new Map<string, { sessionId: string; generation: number; kind: 'approval' | 'clarify' }>();
   /** Runtime id to its current execution generation. Only gateway sessions report one. */
   private readonly generations = new Map<string, number>();
+  /** Each chat's working folder, as Hermes reported it when this socket resumed the chat. "@" lists only there. */
+  private readonly sessionCwds = new Map<string, { cwd: string; socket: RpcSocket }>();
   /** Where catalog names lead (aliases), read with the catalog. */
   private routes: CommandRoutes | null = null;
   /** Gateway sessions whose owner accepts `hold_queue` (owners that predate it refuse the key). */
@@ -465,6 +478,128 @@ export class DashboardClient implements Gateway {
 
   async deleteSession(id: string): Promise<void> {
     await this.request('DELETE', `/api/sessions/${encodeURIComponent(id)}`);
+  }
+
+  /**
+   * Never resumes a chat just to read: resuming builds an agent, can evict idle
+   * sessions and can auto-continue an interrupted turn. A chat this app has not
+   * opened live shows the gateway's default until a level is picked.
+   */
+  async getEffort(sessionId: string): Promise<EffortReading | null> {
+    const socket = await this.connection();
+    const known = this.runtimeIds.get(sessionId);
+    try {
+      const body = obj(await socket.call('config.get', known ? { key: 'reasoning', session_id: known } : { key: 'reasoning' }));
+      const level = parseEffort(body.value);
+      return level ? { level, scope: known ? 'chat' : 'default' } : null;
+    } catch (e) {
+      if (e instanceof RpcError) return null; // An older Hermes without session reasoning.
+      throw e;
+    }
+  }
+
+  /** Session-scoped on the server: a pick here never rewrites config.yaml. */
+  async setEffort(sessionId: string, effort: Effort): Promise<void> {
+    const socket = await this.connection();
+    const set = async (fresh: boolean) => {
+      const id = await this.runtime(socket, sessionId, fresh);
+      // An empty session id makes Hermes write the global default: refuse rather than send it.
+      if (!id) throw new HermesError('This chat has no live session on the gateway yet. Send a message, then try again.');
+      await socket.call('config.set', { key: 'reasoning', value: effort, session_id: id });
+    };
+    try {
+      await set(false);
+    } catch (e) {
+      if (!(e instanceof RpcError) || !this.runtimeIds.has(sessionId)) throw e;
+      await set(true); // The server restarted and forgot the runtime id.
+    }
+  }
+
+  /**
+   * "@" lookups in the chat's own folder. Uses only a runtime id this app already
+   * holds: resuming just to list files could auto-continue an interrupted turn.
+   */
+  async completePath(sessionId: string, query: string): Promise<PathItem[] | null> {
+    const word = completionWord(query);
+    if (word === null) return [];
+    const known = this.runtimeIds.get(sessionId);
+    const where = this.sessionCwds.get(sessionId);
+    // Only a folder Hermes named for this chat on the open socket: after a restart Hermes falls back
+    // to its launch folder for an unknown session, and the phone would list that as the chat's.
+    if (!known || !where || where.socket !== this.socket || where.socket.closed) return null;
+    const body = await where.socket.call('complete.path', { word, session_id: known, cwd: where.cwd, cwd_explicit: true }, PATH_TIMEOUT_MS);
+    return parsePathItems(body);
+  }
+
+  private noteCwd(storedId: string, socket: RpcSocket, resumed: Json): void {
+    const cwd = str(obj(resumed.info).cwd);
+    if (cwd) this.sessionCwds.set(storedId, { cwd, socket });
+    else this.sessionCwds.delete(storedId);
+  }
+
+  async locateTurn(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null> {
+    // The display transcript with compacted turns, oldest first: what session.branch counts over.
+    const rows: TranscriptRow[] = [];
+    const page = 500;
+    for (let offset = 0; offset < page * 40; offset += page) {
+      const body = await this.request(
+        'GET',
+        `/api/sessions/${encodeURIComponent(sessionId)}/messages?include_compacted=true&order=oldest&inline_images=false&limit=${page}&offset=${offset}`,
+      );
+      const got = parseTranscriptRows(body);
+      rows.push(...got);
+      if (got.length < page) break;
+    }
+    return locateTurn(rows, target, text);
+  }
+
+  async forkChat(sessionId: string, count: number): Promise<{ sessionId: string; title: string }> {
+    const socket = await this.connection();
+    // Resuming here is what the next send would do anyway: the person has asked to act on this chat.
+    const runtimeId = await this.runtime(socket, sessionId);
+    if (this.generations.has(runtimeId)) {
+      // Gateway sessions (Hermes 1.0's default) branch through session.mutate, which needs the
+      // session's revision; not built until it can be tried on a live 1.0 gateway.
+      throw new HermesError('Edit as a new chat isn’t available on this gateway’s session setup yet. Copy the message into a new chat instead.');
+    }
+    const body = obj(await socket.call('session.branch', { session_id: runtimeId, count }));
+    const stored = str(body.stored_session_id);
+    const runtime = str(body.session_id);
+    if (!stored || !runtime) throw new HermesError('The gateway did not say which chat it made. Pull to refresh the chat list.');
+    this.runtimeIds.set(stored, runtime);
+    this.noteCwd(stored, socket, body);
+    return { sessionId: stored, title: str(body.title) ?? 'Edited chat' };
+  }
+
+  async canReplace(sessionId: string): Promise<boolean> {
+    // A gateway session refuses submit parameters it does not know (gateway/session_controls.py).
+    const known = this.runtimeIds.get(sessionId);
+    if (known && this.generations.has(known)) return false;
+    const v = await this.versions().catch(() => null);
+    return !!v?.hermes && v.hermes !== '0.0.0' && versionAtLeast(v.hermes, '1.0.0') === true;
+  }
+
+  async getApprovalPolicy(): Promise<ApprovalPolicy> {
+    const socket = await this.connection();
+    try {
+      return parseApprovalPolicy(obj(await socket.call('config.get', { key: 'approvals.mode' })).value);
+    } catch (e) {
+      if (e instanceof RpcError) return 'unknown'; // An older Hermes without this key.
+      throw e;
+    }
+  }
+
+  async exportSession(sessionId: string): Promise<string> {
+    try {
+      const body = await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}/export`);
+      return JSON.stringify(body, null, 2);
+    } catch (e) {
+      // FastAPI's own answer for a route it does not have is exactly "Not Found"; a missing chat says "Session not found".
+      if (e instanceof HermesError && ((e.status === 404 && e.message === 'Not Found') || e.status === 405)) {
+        throw new HermesError('This gateway’s Hermes is too old to export a full record. Export as text instead, or update Hermes.', e.status);
+      }
+      throw e;
+    }
   }
 
   async getMessages(sessionId: string): Promise<HistoryMessage[]> {
@@ -694,6 +829,7 @@ export class DashboardClient implements Gateway {
     const known = this.runtimeIds.get(storedId);
     if (known && !fresh) return known;
     const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true }));
+    this.noteCwd(storedId, socket, resumed);
     const id = str(resumed.session_id) ?? storedId;
     this.runtimeIds.set(storedId, id);
     this.noteSnapshot(id, resumed);
@@ -707,9 +843,12 @@ export class DashboardClient implements Gateway {
     const choices: ModelChoice[] = [];
     const current = str(body.model) ?? '';
     const currentProvider = str(body.provider) ?? '';
+    let catalogUnknown = false;
     for (const raw of Array.isArray(body.providers) ? body.providers : []) {
       const p = obj(raw);
       const provider = str(p.slug);
+      // A cold catalog cache lists the provider with no models: unknown, not "your model is gone".
+      if (provider === currentProvider && (!Array.isArray(p.models) || p.models.length === 0)) catalogUnknown = true;
       // A provider nobody signed in to cannot run a turn; leave it out rather than offer a dead end.
       if (!provider || p.authenticated === false) continue;
       const pricing = obj(p.pricing);
@@ -723,7 +862,7 @@ export class DashboardClient implements Gateway {
         choices.push(choice);
       }
     }
-    return { model: current, provider: currentProvider, choices };
+    return { model: current, provider: currentProvider, choices, forChat: !!known, ...(catalogUnknown ? { catalogUnknown } : {}) };
   }
 
   /**
@@ -790,8 +929,14 @@ export class DashboardClient implements Gateway {
     });
   }
 
-  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void, attachments?: readonly Attachment[]): StreamHandle {
-    return this.watchTurn(sessionId, { text, attachments: attachments ?? [] }, onEvent);
+  sendMessage(
+    sessionId: string,
+    text: string,
+    onEvent: (event: ChatEvent) => void,
+    attachments?: readonly Attachment[],
+    options?: { truncateBeforeRowId?: number },
+  ): StreamHandle {
+    return this.watchTurn(sessionId, { text, attachments: attachments ?? [], truncateBeforeRowId: options?.truncateBeforeRowId }, onEvent);
   }
 
   /** Watch a run this app did not start, or lost when it was closed. Ends at once when nothing is running. */
@@ -866,7 +1011,13 @@ export class DashboardClient implements Gateway {
     try {
       let socket = await this.connection();
       const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true }));
+      this.noteCwd(storedId, socket, resumed);
       runtimeId = str(resumed.session_id) ?? storedId;
+      const todoState = obj(resumed.todo_state);
+      if (Array.isArray(todoState.todos)) {
+        const revision = typeof todoState.revision === 'number' ? todoState.revision : 0;
+        onEvent({ type: 'todo.updated', todos: parseTodos(todoState.todos), revision, snapshot: true });
+      }
       this.runtimeIds.set(storedId, runtimeId);
       this.noteSnapshot(runtimeId, resumed);
       if (!submit) {
@@ -924,7 +1075,12 @@ export class DashboardClient implements Gateway {
       if (submit) {
         const refs = await this.upload(socket, runtimeId, submit.attachments);
         const text = refs.length > 0 ? [submit.text, ...refs].filter((part) => part !== '').join('\n') : submit.text;
-        await socket.call('prompt.submit', { session_id: runtimeId, text });
+        if (submit.truncateBeforeRowId !== undefined && this.generations.has(runtimeId)) {
+          throw new HermesError('Replace from here isn’t available on this gateway’s session setup. Send the edit as a new chat instead.');
+        }
+        const cut =
+          submit.truncateBeforeRowId !== undefined ? { truncate_before_row_id: submit.truncateBeforeRowId, confirm_truncate: true } : {};
+        await socket.call('prompt.submit', { session_id: runtimeId, text, ...cut });
       } else {
         const partial = str(obj(resumed.inflight).assistant);
         if (partial) onEvent({ type: 'assistant.delta', runId: runtimeId, delta: partial });
@@ -1132,6 +1288,7 @@ export class DashboardClient implements Gateway {
       // Unknown runtime id after a server restart: fall through to re-attach.
     }
     const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true }));
+    this.noteCwd(storedId, socket, resumed);
     const nextId = str(resumed.session_id) ?? storedId;
     this.noteSnapshot(nextId, resumed);
     reopen(resumed.open_requests, nextId);

@@ -10,6 +10,7 @@
  * Hermes that adds events does not break an older app.
  */
 
+import type { TodoItem } from './todos';
 import type { ContextUsage } from './contextUsage';
 import type { SseFrame } from './sse';
 
@@ -82,6 +83,9 @@ export type ChatEvent =
   | { type: 'status'; runId?: string; line: string }
   /** How full the model's context is after the turn (D81). Only newer gateways send it. */
   | { type: 'session.usage'; runId?: string; usage: ContextUsage }
+  /** The agent's whole task list, newest revision wins (1.2). */
+  /** `snapshot`: the server's whole current list (from a resume), kept whatever its revision: a rebuilt agent counts from 1 again. */
+  | { type: 'todo.updated'; todos: TodoItem[]; revision: number; snapshot?: true }
   | { type: 'assistant.completed'; runId?: string; content: string }
   | { type: 'run.terminal'; runId?: string; status: TerminalStatus; error?: string; reason?: string }
   | { type: 'error'; message: string }

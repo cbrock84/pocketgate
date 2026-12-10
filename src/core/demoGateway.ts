@@ -7,6 +7,10 @@
  * here touches the network. Every reply is labeled as a demo in the UI.
  */
 
+import type { ApprovalPolicy } from './approvalPolicy';
+import { locateTurn, type EditTarget, type TurnAddress } from './editResend';
+import { completionWord, parsePathItems, type PathItem } from './atPaths';
+import type { Effort, EffortReading } from './modelPicker';
 import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
@@ -15,6 +19,9 @@ import type { Attachment, CheckStep, CompressResult, ConnectionReport, Gateway, 
 import type { ServerSource } from './serverStats';
 import { demoHostAlerts } from './demoHostAlerts';
 import type { HostAlertsSource } from './hostAlerts';
+
+/** A small project folder for "@" lookups in the demo. */
+const DEMO_TREE = ['README.md', 'package.json', 'src/', 'src/app.ts', 'src/routes/', 'src/routes/home.ts', 'src/routes/settings.ts', 'docs/', 'docs/setup.md'];
 
 export interface DemoOptions {
   /** Milliseconds between scripted steps. Tests pass 0. */
@@ -38,7 +45,10 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
     messages: [
       ['user', 'Did last night’s backup finish?'],
       ['tool', 'restic snapshots --latest 1\n2026-11-28 03:00  host=homelab  1.2 GiB', 'terminal'],
-      ['assistant', 'Yes. The latest snapshot finished at 3:00 AM and is 1.2 GiB.'],
+      [
+        'assistant',
+        'Yes. The latest snapshot finished at 3:00 AM and is 1.2 GiB.\n\n| Night | Finished | Size | Status |\n|:--|:--|--:|:--|\n| Nov 28 | 3:00 AM | 1.2 GiB | OK |\n| Nov 27 | 3:01 AM | 1.2 GiB | OK |\n| Nov 26 | 3:04 AM | 1.1 GiB | OK |\n\nSize over the last week:\n\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 292 156"><title>Backup size, last 7 nights</title><rect x="12" y="40" width="28" height="90" rx="4" fill="#7B6CF6"/><rect x="52" y="35" width="28" height="94" rx="4" fill="#7B6CF6"/><rect x="92" y="30" width="28" height="99" rx="4" fill="#7B6CF6"/><rect x="132" y="30" width="28" height="99" rx="4" fill="#7B6CF6"/><rect x="172" y="26" width="28" height="103" rx="4" fill="#7B6CF6"/><rect x="212" y="22" width="28" height="108" rx="4" fill="#7B6CF6"/><rect x="252" y="22" width="28" height="108" rx="4" fill="#7B6CF6"/><text x="26" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">22</text><text x="66" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">23</text><text x="106" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">24</text><text x="146" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">25</text><text x="186" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">26</text><text x="226" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">27</text><text x="266" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">28</text></svg>\n```',
+      ],
     ],
   },
   {
@@ -47,7 +57,7 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
       ['user', 'Summarize my open pull requests.'],
       [
         'assistant',
-        'You have **two** open pull requests, and neither has failing checks:\n\n1. **Bump `expo` to 58.1**: dependency update, ready to merge.\n2. **Fix README typos**: waiting on review.',
+        'You have **two** open pull requests, and neither has failing checks:\n\n1. **Bump `expo` to 58.1**: dependency update, ready to merge.\n2. **Fix README typos**: waiting on review.\n\nBefore the Expo bump merges:\n\n- [x] Checks pass\n- [x] Changelog entry added\n- [ ] Tested on a device',
       ],
     ],
   },
@@ -69,6 +79,7 @@ export class DemoGateway implements Gateway {
   readonly kind = 'demo' as const;
   /** Files are accepted and named back; nothing leaves the phone. */
   readonly attachments = true;
+  private readonly efforts = new Map<string, Effort>();
   private readonly stepMs: number;
   private readonly now: () => number;
   private sessions: DemoSession[] = [];
@@ -79,6 +90,7 @@ export class DemoGateway implements Gateway {
   readonly hostAlerts: HostAlertsSource;
   private asked = new Map<string, (answer: PromptAnswer) => void>();
   private model = 'demo-large';
+  private provider = 'demo';
 
   constructor(options: DemoOptions = {}) {
     this.stepMs = options.stepMs ?? 350;
@@ -147,12 +159,71 @@ export class DemoGateway implements Gateway {
     this.sessions = this.sessions.filter((s) => s.summary.id !== id);
   }
 
+  async locateTurn(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null> {
+    const rows = this.find(sessionId).messages.map((m, i) => ({ rowId: i + 1, role: m.role, text: m.content }));
+    return locateTurn(rows, target, text);
+  }
+
+  async forkChat(sessionId: string, count: number): Promise<{ sessionId: string; title: string }> {
+    const source = this.find(sessionId);
+    const kept: HistoryMessage[] = [];
+    let visible = 0;
+    for (const m of source.messages) {
+      const shown = (m.role === 'user' || m.role === 'assistant') && m.content.trim() !== '';
+      if (shown && visible >= count) break;
+      if (shown) visible += 1;
+      kept.push({ ...m });
+    }
+    const title = `${source.summary.title ?? 'Chat'} (edited)`;
+    const created = await this.createSession(title);
+    const session = this.find(created.id);
+    session.messages = kept;
+    session.turns = source.turns;
+    session.summary.messageCount = kept.length;
+    return { sessionId: created.id, title };
+  }
+
+  async canReplace(_sessionId: string): Promise<boolean> {
+    return true;
+  }
+
+  async completePath(sessionId: string, query: string): Promise<PathItem[] | null> {
+    this.find(sessionId);
+    const word = completionWord(query);
+    if (word === null) return [];
+    const q = word === '@./' ? '' : word.slice(1).replace(/^(file|folder):/, '');
+    const dir = q.includes('/') ? q.slice(0, q.lastIndexOf('/') + 1) : '';
+    const rest = q.slice(dir.length).toLowerCase();
+    const items = DEMO_TREE.filter((p) => p.startsWith(dir) && p !== dir)
+      .filter((p) => !p.slice(dir.length).replace(/\/$/, '').includes('/'))
+      .filter((p) => p.slice(dir.length).toLowerCase().startsWith(rest))
+      .map((p) => ({ text: `@${p.endsWith('/') ? 'folder' : 'file'}:${p}` }));
+    return parsePathItems({ items });
+  }
+
+  async getApprovalPolicy(): Promise<ApprovalPolicy> {
+    return 'manual';
+  }
+
+  async exportSession(sessionId: string): Promise<string> {
+    const s = this.find(sessionId);
+    return JSON.stringify({ id: s.summary.id, title: s.summary.title, source: 'demo', messages: s.messages }, null, 2);
+  }
+
   async getMessages(sessionId: string): Promise<HistoryMessage[]> {
     return this.find(sessionId).messages.map((m) => ({ ...m }));
   }
 
-  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void, attachments?: readonly Attachment[]): StreamHandle {
+  sendMessage(
+    sessionId: string,
+    text: string,
+    onEvent: (event: ChatEvent) => void,
+    attachments?: readonly Attachment[],
+    options?: { truncateBeforeRowId?: number },
+  ): StreamHandle {
     const session = this.find(sessionId);
+    // Demo row ids are 1-based message positions (see locateTurn above).
+    if (options?.truncateBeforeRowId !== undefined) session.messages = session.messages.slice(0, options.truncateBeforeRowId - 1);
     const runId = `demo-run-${this.nextId++}`;
     let cancelled = false;
     let wake: (() => void) | undefined;
@@ -277,10 +348,23 @@ export class DemoGateway implements Gateway {
             await sleep();
             onEvent({ type: 'tool.completed', runId, tool, toolId, preview: output.split('\n')[0] ?? '', output, seconds, failed: false });
           };
+          // The task list a real agent keeps with its todo tool (1.2 pinned list).
+          const plan = ['Read the schedule', 'Write the cleanup script', 'Check the script'];
+          const todos = (done: number) => {
+            onEvent({
+              type: 'todo.updated',
+              revision: done + 1,
+              todos: plan.map((content, i) => ({ id: `t${i}`, content, status: i < done ? 'completed' : i === done ? 'in_progress' : 'pending' })),
+            });
+          };
+          todos(0);
           await step('terminal', 1, 'crontab -l', '0 3 * * * restic backup /srv', 0.1);
+          todos(1);
           await step('read_file', 2, '~/bin/cleanup.sh', 'No such file', 0.1);
           await step('write_file', 3, '~/bin/cleanup.sh', 'Wrote 4 lines', 0.2);
+          todos(2);
           await step('terminal', 4, 'sh -n ~/bin/cleanup.sh', 'Syntax OK', 0.1);
+          todos(3);
           answer =
             'Here is the cleanup script. It checks out clean and sits next to your nightly backup:\n\n```sh\n#!/bin/sh\n# Weekly cleanup: caches and logs older than 14 days\nrm -rf ~/.cache/pip\nfind /var/log -name "*.gz" -mtime +14 -delete\n```\n\nThis is demo mode, so no file was written.';
         } else {
@@ -346,14 +430,17 @@ export class DemoGateway implements Gateway {
   }
 
   async listModels(): Promise<ModelList> {
-    const choices: ModelChoice[] = ['demo-large', 'demo-small'].map((model) => ({
-      model,
-      provider: 'demo',
-      providerName: 'Demo models',
-      current: model === this.model,
-      price: model === 'demo-small' ? 'Free' : '$3 in · $15 out',
-    }));
-    return { model: this.model, provider: 'demo', choices };
+    const choices: ModelChoice[] = [
+      ...['demo-large', 'demo-small'].map((model) => ({
+        model,
+        provider: 'demo',
+        providerName: 'Demo models',
+        current: model === this.model && this.provider === 'demo',
+        price: model === 'demo-small' ? 'Free' : '$3 in · $15 out',
+      })),
+      { model: 'demo-reasoner', provider: 'demo-two', providerName: 'Second demo provider', current: this.model === 'demo-reasoner', price: '$1 in · $4 out' },
+    ];
+    return { model: this.model, provider: this.provider, choices, forChat: true };
   }
 
   /** Scripted context figures: a little fuller with every message, until compressed. */
@@ -375,8 +462,18 @@ export class DemoGateway implements Gateway {
     return { ok: true, usage: this.usageOf(session) };
   }
 
+  async getEffort(sessionId: string): Promise<EffortReading | null> {
+    const own = this.efforts.get(sessionId);
+    return own ? { level: own, scope: 'chat' } : { level: 'medium', scope: 'default' };
+  }
+
+  async setEffort(sessionId: string, effort: Effort): Promise<void> {
+    this.efforts.set(sessionId, effort);
+  }
+
   async setModel(_sessionId: string, choice: Pick<ModelChoice, 'model' | 'provider'>): Promise<{ needsConfirm?: string; warning?: string }> {
     this.model = choice.model;
+    this.provider = choice.provider;
     return {};
   }
 

@@ -1,18 +1,23 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import type { ModelChoice, ModelList } from '../core/gateway';
+import { modelKey, modelNotice, modelSections } from '../core/modelPicker';
+import { toggleFavorite, useModelFavorites } from '../platform/modelFavorites';
+import { EffortDial } from '../ui/EffortDial';
+import { forgetCachedModels } from '../ui/modelCache';
 import { useGateway } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
 import { themed, useTheme, font, mono, radius } from '../ui/theme';
 
 /**
- * Pick the model for one chat (D20). A native sheet, so drag, detents and
- * dismissal are the system's. Switching here never touches the server's
- * default model: that is an admin change, and the phone makes none.
+ * Pick the model for one chat (D20), redesigned in 1.2 with search, favorites
+ * and how hard it thinks. A native sheet, so drag, detents and dismissal are
+ * the system's. Switching here never touches the server's default model: that
+ * is an admin change, and the phone makes none.
  */
 export default function Model() {
   const styles = useStyles();
@@ -24,6 +29,8 @@ export default function Model() {
   const [error, setError] = useState<string | null>(null);
   const [switching, setSwitching] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [query, setQuery] = useState('');
+  const favorites = useModelFavorites();
 
   useEffect(() => {
     let live = true;
@@ -37,7 +44,7 @@ export default function Model() {
     };
   }, [gateway, id, attempt]);
 
-  const keyOf = (c: Pick<ModelChoice, 'model' | 'provider'>) => `${c.provider}/${c.model}`;
+  const keyOf = modelKey;
 
   async function choose(choice: ModelChoice, confirmed = false) {
     if (choice.current || switching) return;
@@ -54,6 +61,7 @@ export default function Model() {
         return;
       }
       haptic.success();
+      forgetCachedModels(gateway);
       if (result.warning) Alert.alert('Switched', result.warning, [{ text: 'OK', onPress: () => router.back() }]);
       else router.back();
     } catch (e) {
@@ -63,8 +71,8 @@ export default function Model() {
     }
   }
 
-  const groups = new Map<string, ModelChoice[]>();
-  for (const c of list?.choices ?? []) groups.set(c.providerName, [...(groups.get(c.providerName) ?? []), c]);
+  const sections = list ? modelSections(list.choices, query, favorites) : [];
+  const notice = list ? modelNotice(list) : null;
 
   return (
     // nestedScrollEnabled lets Android's bottom sheet hand a drag to the list once the sheet is fully open (D58).
@@ -75,6 +83,25 @@ export default function Model() {
         Model for this chat
       </Text>
       <Text style={styles.body}>Applies to this chat only. Your gateway's default stays as it is.</Text>
+      {notice ? (
+        <View accessibilityRole="alert" style={styles.notice}>
+          <Text style={styles.noticeText}>{notice}</Text>
+        </View>
+      ) : null}
+      <EffortDial gateway={gateway} sessionId={id} />
+      {list && list.choices.length > 6 ? (
+        <TextInput
+          value={query}
+          onChangeText={setQuery}
+          placeholder="Search models"
+          placeholderTextColor={t.muted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+          accessibilityLabel="Search models"
+          style={styles.search}
+        />
+      ) : null}
       {error ? (
         <View style={styles.block}>
           <Text style={styles.error}>{error}</Text>
@@ -83,28 +110,44 @@ export default function Model() {
       ) : null}
       {!list && !error ? <ActivityIndicator style={{ marginTop: 24 }} color={t.accent} /> : null}
       {list && list.choices.length === 0 ? <Text style={styles.body}>Your gateway lists no other models it is signed in to.</Text> : null}
-      {[...groups].map(([provider, choices]) => (
+      {list && list.choices.length > 0 && sections.length === 0 ? <Text style={styles.body}>No model matches “{query}”.</Text> : null}
+      {sections.map(({ title: provider, choices }) => (
         <View key={provider} style={styles.block}>
           <Text style={styles.label}>{provider}</Text>
           <View accessibilityRole="radiogroup" accessibilityLabel={provider} style={styles.card}>
             {choices.map((c, i) => {
               const busy = switching === keyOf(c);
+              const fav = favorites.has(keyOf(c));
               return (
+                <View key={keyOf(c)} style={[styles.rowWrap, i > 0 && styles.rowDivider]}>
                 <Pressable
-                  key={keyOf(c)}
                   accessibilityRole="radio"
                   accessibilityState={{ checked: c.current, busy, disabled: !!switching }}
                   accessibilityLabel={`${c.model}${c.price ? `, ${c.price}` : ''}${c.current ? ', in use' : ''}`}
                   disabled={!!switching}
                   onPress={() => void choose(c)}
-                  style={({ pressed }) => [styles.row, i > 0 && styles.rowDivider, pressed && { opacity: 0.6 }]}
+                  style={({ pressed }) => [styles.row, pressed && { opacity: 0.6 }]}
                 >
                   <View style={styles.rowText}>
                     <Text style={[styles.model, mono]}>{c.model}</Text>
-                    {c.price ? <Text style={styles.price}>{c.price}</Text> : null}
+                    {c.price || provider === 'Favorites' ? (
+                      <Text style={styles.price}>{[provider === 'Favorites' ? c.providerName : null, c.price].filter(Boolean).join(' · ')}</Text>
+                    ) : null}
                   </View>
                   {busy ? <ActivityIndicator color={t.accent} /> : c.current ? <Text style={styles.current}>In use</Text> : null}
                 </Pressable>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={fav ? `Remove ${c.model} from favorites` : `Add ${c.model} to favorites`}
+                  onPress={() => {
+                    haptic.tap();
+                    toggleFavorite(keyOf(c));
+                  }}
+                  style={({ pressed }) => [styles.star, pressed && { opacity: 0.6 }]}
+                >
+                  <Text style={[styles.starText, fav && { color: t.accent }]}>{fav ? '★' : '☆'}</Text>
+                </Pressable>
+                </View>
               );
             })}
           </View>
@@ -124,7 +167,13 @@ const useStyles = themed((t) =>
     block: { gap: 8 },
     label: { fontFamily: font.bold, fontSize: 13, color: t.muted, textTransform: 'uppercase', letterSpacing: 1 },
     card: { backgroundColor: t.surface, borderRadius: radius.card, paddingHorizontal: 16 },
-    row: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 10 },
+    rowWrap: { flexDirection: 'row', alignItems: 'center' },
+    row: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 56, paddingVertical: 10 },
+    star: { width: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', marginRight: -10 },
+    starText: { fontSize: 20, color: t.muted },
+    search: { minHeight: 44, borderRadius: radius.input, borderWidth: 1, borderColor: t.controlBorder, backgroundColor: t.fieldBg, paddingHorizontal: 14, fontSize: 16, color: t.text, fontFamily: font.regular },
+    notice: { backgroundColor: t.raised, borderColor: t.border, borderWidth: 1, borderRadius: radius.input, padding: 12 },
+    noticeText: { fontSize: 14, lineHeight: 20, color: t.text },
     rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.divider },
     rowText: { flex: 1, gap: 2 },
     model: { fontSize: 15, lineHeight: 21, color: t.text },

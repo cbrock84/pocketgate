@@ -23,6 +23,21 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Type while your agent works: Queue sends your message when the turn ends, and Steer adds it to the running turn without stopping it (dashboard gateways). Take back a queued message with its ✕. Stop puts queued messages back in the message box.
 - Type / for your gateway's commands, your own first. Pocketgate shows only commands your gateway runs for a phone, and never one that approves: approving stays a press and hold. Dashboard gateways.
 - Report a reply that offends you: Pocketgate opens an email with the reply quoted, and nothing is sent until you press Send.
+- See tables in replies as grids that scroll sideways, and copy a table into a spreadsheet with Copy table.
+- See checklists in replies as checkboxes.
+- Choose reply text size, line spacing and a true-black dark mode under Settings > Reading.
+- Hear a reply read aloud with your device's own voice: tap Read under it. Code and tables are named, not read out.
+- Search models, star favorites, and choose how hard the agent thinks for each chat, from 1.2's redesigned model sheet. Needs a dashboard gateway that reports reasoning levels.
+- Open Chat options from the + menu: model, thinking, share and export in one sheet.
+- See a line under the chat header when your gateway no longer offers the chat's model, with a shortcut to pick another.
+- Export a chat as a Markdown file from Chat options. On a dashboard gateway, export the full record Hermes keeps as JSON, after a warning that it holds every command's output.
+- See the agent's task list pinned above the message box while it works, with how many steps are done.
+- Type @ to pick a file or folder from the chat's own folder. Pocketgate never lists anything outside it.
+- See how your gateway handles risky commands (asks first, smart checks, or never asks) in Chat options. Pocketgate shows the setting and never changes it.
+- Edit a message and resend it: tap Edit under your newest message, or long-press any message. By default the edit goes to a new chat that keeps everything before it, and the original stays as it was. On Hermes 1.0 or later you can instead replace the chat from that message on, after a confirm.
+- See what changed after each update, once, and again any time from Settings > What's new.
+- Open pages and charts your agent draws (HTML or SVG in a reply) full screen, in a sealed view with no scripts, links or network access, so charts drawn in SVG or CSS show and nothing in a page can leave it. A page your agent names shows that name and reopens from the reply. Tap Code to see the source.
+- Get "Your agent is done" when a long run finishes, after 5, 15, 30 or 60 minutes, from Settings > Alerts. Off by default; runs you stop yourself never alert, and a muted chat stays quiet. Needs Pocketgate plugin 1.2.0 on your gateway.
 
 ### Changed
 - Chat rows say Needs you or Working instead of showing a dot.
@@ -37,6 +52,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 
 ### Fixed
 - Replies with a code block no longer grow to fill the screen and freeze the chat on Android.
+- Alerts from chats you start in Pocketgate are no longer skipped: Hermes labels dashboard chats as its terminal app, and plugin 1.1 skipped those as already on screen. Fixed in plugin 1.2.0.
 
 ## [1.0.0] - 2026-12-08
 

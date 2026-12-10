@@ -1,7 +1,8 @@
 """Pocketgate plugin for Hermes Agent (docs/decisions.md D59 in the Pocketgate repository).
 
 Sends a short, content-free alert to the owner's own ntfy topic or Pushover
-account when the agent waits for them and nobody answers within a few seconds.
+account when the agent waits for them and nobody answers within a few seconds,
+and (opt-in, D70) when a long run finishes.
 Settings are in <hermes home>/pocketgate/alerts.json, written by the Pocketgate
 app through this plugin's dashboard routes or by hand.
 """
@@ -57,3 +58,11 @@ def register(ctx) -> None:
             ctx.register_hook(name, callback)
         except Exception:  # noqa: BLE001 - a Hermes without this hook: no alerts, nothing else breaks
             logger.warning("Pocketgate: this Hermes has no %s hook; alerts are off. Hermes 0.21.6 or later is needed.", name)
+    for name, callback in (
+        ("pre_llm_call", _notifier.on_turn_start),
+        ("on_session_end", _notifier.on_turn_end),
+    ):
+        try:
+            ctx.register_hook(name, callback)
+        except Exception:  # noqa: BLE001 - no "done" alerts on this Hermes; waiting alerts still work
+            logger.warning("Pocketgate: this Hermes has no %s hook; long-run alerts are off.", name)

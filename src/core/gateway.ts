@@ -6,6 +6,10 @@
  * Screens only see this interface, so demo mode exercises the same UI paths.
  */
 
+import type { Effort, EffortReading } from './modelPicker';
+import type { PathItem } from './atPaths';
+import type { ApprovalPolicy } from './approvalPolicy';
+import type { EditTarget, TurnAddress } from './editResend';
 import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
 import type { HostAlertsSource } from './hostAlerts';
@@ -79,6 +83,10 @@ export interface ModelList {
   model: string;
   provider: string;
   choices: ModelChoice[];
+  /** `model`/`provider` are this chat's own (its live session was asked), not the gateway default. */
+  forChat?: boolean;
+  /** The current provider's model list was not available (cold cache), so "missing" can't be judged. */
+  catalogUnknown?: boolean;
 }
 
 export type CheckStatus = 'ok' | 'failed' | 'skipped';
@@ -104,7 +112,14 @@ export interface Gateway {
   renameSession(id: string, title: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
   getMessages(sessionId: string): Promise<HistoryMessage[]>;
-  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void, attachments?: readonly Attachment[]): StreamHandle;
+  sendMessage(
+    sessionId: string,
+    text: string,
+    onEvent: (event: ChatEvent) => void,
+    attachments?: readonly Attachment[],
+    /** Replace from here (D75): cut the chat before this stored user row, then send. Only when canReplace() said yes. */
+    options?: { truncateBeforeRowId?: number },
+  ): StreamHandle;
   stopRun(runId: string): Promise<void>;
   /**
    * Add a note to the running turn without stopping it (Hermes `session.steer`): the agent
@@ -120,6 +135,26 @@ export interface Gateway {
   resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void>;
   /** Close any open connection. Called when the person switches gateways or signs out. */
   dispose?(): void;
+  /** How hard the agent thinks in this chat (Hermes `reasoning`), or null when the gateway can't say. Dashboard and demo only. */
+  getEffort?(sessionId: string): Promise<EffortReading | null>;
+  /** Set this chat's reasoning level; never the gateway's default. */
+  setEffort?(sessionId: string, effort: Effort): Promise<void>;
+  /**
+   * Files and folders in this chat's working folder that match an "@" query (1.2).
+   * Null when the chat has no live session yet (the folder is not known without one).
+   * Rejects when the gateway has no path completion; the app then stops asking.
+   */
+  completePath?(sessionId: string, query: string): Promise<PathItem[] | null>;
+  /** Where an edited user message sits in the stored chat (1.2 edit and resend), or null when it reads differently there. */
+  locateTurn?(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null>;
+  /** A new chat holding the first `count` visible messages of this one; the original is untouched (D75). */
+  forkChat?(sessionId: string, count: number): Promise<{ sessionId: string; title: string }>;
+  /** Whether this chat can be replaced from a message on (Hermes 1.0 or later, not a gateway-mode session; D75). */
+  canReplace?(sessionId: string): Promise<boolean>;
+  /** How the gateway handles risky commands; read only, never set from the app (D69). */
+  getApprovalPolicy?(): Promise<ApprovalPolicy>;
+  /** The full stored record of one chat as JSON text (1.2 export). Dashboard and demo only. */
+  exportSession?(sessionId: string): Promise<string>;
   /** Full-text search of stored sessions. Only the dashboard offers it (D11). */
   searchSessions?(query: string): Promise<SessionSummary[]>;
   /** Host stats, usage, scheduled jobs and status for the Server tab (D43). Dashboard and demo only. */

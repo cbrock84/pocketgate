@@ -103,3 +103,21 @@ export function contrast(a: string, b: string): number {
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x) as [number, number];
   return (hi + 0.05) / (lo + 0.05);
 }
+
+/**
+ * True dark (1.2 reading comfort): the dark palette on a black page for OLED
+ * screens. Cards sit one step above black so they still read as cards.
+ */
+export const trueDark: Theme = {
+  ...dark,
+  bg: '#000000',
+  surface: '#121022',
+  surfaceBorder: '#1E1A38',
+  raised: '#1E1A38',
+  divider: '#1A1730',
+  fieldBg: '#121022',
+  codeBg: '#000000',
+  chipBg: '#1E1A38',
+  chipBorder: '#1E1A38',
+  amberBg: '#1F180C',
+};

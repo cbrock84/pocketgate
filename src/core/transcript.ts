@@ -6,6 +6,7 @@
  */
 
 import type { ContextUsage } from './contextUsage';
+import type { TodoState } from './todos';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptRequest } from './events';
 import type { HistoryMessage } from './gateway';
 
@@ -59,6 +60,8 @@ export interface ChatState {
   ended?: 'finished' | 'other';
   /** How full the model's context is, when the gateway reports it (D81). */
   usage?: ContextUsage;
+  /** The agent's task list, when it keeps one (1.2). */
+  todos?: TodoState;
   /** Why a running turn is quiet: "Rate limited, retrying in 30s". Cleared when output resumes. */
   waitLine?: string;
   nextId: number;
@@ -74,6 +77,8 @@ export type LocalAction =
   | { type: 'local.promptResolved'; itemId: string; outcome: 'answered' | 'skipped' }
   | { type: 'local.promptFailed'; itemId: string; message: string }
   | { type: 'local.history'; items: ChatItem[] }
+  /** Replace from here: drop this item and everything after it, before the edit is sent. */
+  | { type: 'local.truncate'; itemId: string }
   | { type: 'local.approvalSending'; itemId: string }
   | { type: 'local.approvalResolved'; itemId: string; choice: ApprovalChoice }
   | { type: 'local.approvalFailed'; itemId: string; message: string }
@@ -137,6 +142,11 @@ function notice(state: ChatState, text: string, tone: 'info' | 'error'): ChatSta
 
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   switch (action.type) {
+    case 'local.truncate': {
+      const at = state.items.findIndex((i) => i.id === action.itemId);
+      return at < 0 ? state : { ...state, items: state.items.slice(0, at) };
+    }
+
     case 'local.send':
       return {
         ...withItem(state, (id) => ({
@@ -164,7 +174,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return withItem(state, (id) => ({ kind: 'assistant', id, text: action.text, streaming: false }));
 
     case 'local.history':
-      return { ...initialChatState, title: state.title, usage: state.usage, items: action.items, nextId: action.items.length + 1 };
+      return { ...initialChatState, title: state.title, usage: state.usage, todos: state.todos, items: action.items, nextId: action.items.length + 1 };
 
     case 'run.started':
       return { ...state, runId: action.runId, busy: true };
@@ -277,6 +287,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     case 'session.usage':
       return { ...state, usage: action.usage };
 
+    case 'todo.updated':
+      if (!action.snapshot && state.todos && action.revision < state.todos.revision) return state;
+      return { ...state, todos: { revision: action.revision, items: action.todos } };
     case 'status':
       // Only a running turn has a reason to wait; a late line after the end changes nothing.
       if (!state.busy) return state;

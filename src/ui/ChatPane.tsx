@@ -1,5 +1,5 @@
 import { MenuView } from '@react-native-menu/menu';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
@@ -11,7 +11,6 @@ import {
   Platform,
   Pressable,
   RefreshControl,
-  Share,
   ScrollView,
   StyleSheet,
   Text,
@@ -29,7 +28,11 @@ import { statusSlot } from '../core/contextUsage';
 import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
 import { sizeLabel } from '../core/attachmentRules';
 import { finalReplyIds, toRows } from '../core/rows';
-import { transcriptMarkdown } from '../core/transcriptText';
+import { stopSpeaking } from '../platform/speech';
+import { modelNotice } from '../core/modelPicker';
+import { cachedModels } from './modelCache';
+import { TaskList } from './TaskList';
+import { visibleTodos } from '../core/todos';
 import { confirmAllow } from '../platform/allowLock';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { dictationAvailable, useDictation } from '../platform/dictation';
@@ -42,6 +45,8 @@ import { ActiveChatsSheet, ContextSheet, StatusSlotBar } from './ChatStatus';
 import { haptic } from './haptics';
 import { MicIcon, PlusIcon, StopIcon } from './Icons';
 import { useScreenReader } from './motion';
+import { usePathSuggestions } from './usePathSuggestions';
+import { applyPathItem, type PathItem } from '../core/atPaths';
 import { themed, useTheme, font, radius } from './theme';
 
 interface Props {
@@ -87,11 +92,13 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const dictation = useDictation();
   const canDictate = useMemo(dictationAvailable, []);
   const canAttach = gateway.attachments === true;
-  const canPickModel = typeof gateway.listModels === 'function' && typeof gateway.setModel === 'function';
   const files = chats.files(id);
 
   // Switching chats in two-pane mode reuses this component.
   const cancelDictation = dictation.cancel;
+  // Reading a reply aloud ends when the chat closes or another chat opens here.
+  useEffect(() => () => stopSpeaking(), [id]);
+
   useEffect(() => {
     setDraftState(chats.draft(id));
     setDismissed(new Set());
@@ -130,6 +137,15 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const loadError = chats.loadError(id);
   const rows = useMemo(() => toRows(state.items), [state.items]);
   const finalReplies = useMemo(() => finalReplyIds(rows, state.busy), [rows, state.busy]);
+  // Edit and resend (D75): the newest message gets a visible Edit; any message opens it with a long press.
+  const canEdit = typeof gateway.locateTurn === 'function' && !state.busy;
+  const lastUserId = useMemo(() => {
+    for (let i = state.items.length - 1; i >= 0; i--) {
+      const it = state.items[i]!;
+      if (it.kind === 'user' && !it.steer) return it.id;
+    }
+    return null;
+  }, [state.items]);
 
   const pending = state.items.find(
     (i) => i.kind === 'approval' && (i.status === 'pending' || i.status === 'sending'),
@@ -137,7 +153,24 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const pendingApproval = pending?.kind === 'approval' ? pending : null;
   const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) ? pendingApproval : null;
   const othersNeeding = [...chats.waitingChats()].filter((other) => other !== id).length;
-  const slot = statusSlot({ othersNeeding, usage: state.usage });
+  // Say so when the gateway no longer offers this chat's model (1.2). Checked on open and when a run ends; never resumes the chat.
+  // Only a chat's own model counts (forChat): the gateway default says nothing about this chat.
+  const [modelMissing, setModelMissing] = useState<string | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      setModelMissing(null);
+      if (!gateway.listModels || state.busy) return;
+      let live = true;
+      cachedModels(gateway, id).then(
+        (list) => live && setModelMissing(list.forChat && modelNotice(list) ? list.model : null),
+        () => undefined,
+      );
+      return () => {
+        live = false;
+      };
+    }, [gateway, id, state.busy]),
+  );
+  const slot = statusSlot({ othersNeeding, usage: state.usage, modelMissing });
 
   // Tell a screen reader when a reply finishes, once, not on every token.
   const wasBusy = useRef(state.busy);
@@ -193,11 +226,9 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     if (dictation.listening) return dictation.stop();
     haptic.light();
     const base = draft.trim() === '' ? '' : `${draft.trimEnd()} `;
+    stopSpeaking();
     void dictation.start((text) => setDraft(base + text));
   };
-
-  const shareChat = () =>
-    void Share.share({ message: transcriptMarkdown(state.title || title || 'Chat', state.items) }).catch(() => undefined);
 
   const menuActions = [
     ...(canAttach
@@ -206,15 +237,13 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           { id: 'file', title: 'File', image: symbol('doc') },
         ]
       : []),
-    ...(canPickModel ? [{ id: 'model', title: 'Change model', image: symbol('cpu') }] : []),
+    { id: 'options', title: 'Chat options', image: symbol('slider.horizontal.3') },
     ...(state.usage || gateway.compress ? [{ id: 'context', title: 'Context', image: symbol('gauge.with.needle') }] : []),
-    { id: 'share', title: 'Share chat', image: symbol('square.and.arrow.up') },
   ];
   const onMenu = (action: string) => {
     if (action === 'photo') void attach(pickPhoto);
     else if (action === 'file') void attach(pickFile);
-    else if (action === 'model') router.push({ pathname: '/model', params: { id } });
-    else if (action === 'share') shareChat();
+    else if (action === 'options') router.push({ pathname: '/chat-options', params: { id, title: state.title || title || '' } });
     else if (action === 'context') setSheet('context');
   };
 
@@ -249,6 +278,14 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const pickCommand = (name: string) => {
     haptic.tap();
     setDraft(`/${name} `);
+    input.current?.focus();
+  };
+  // "@" files and folders, only inside this chat's folder (1.2).
+  const paths = usePathSuggestions(gateway, id, draft, offered.length === 0);
+  const pickPath = (item: PathItem) => {
+    if (paths.kind !== 'items') return;
+    haptic.tap();
+    setDraft(applyPathItem(draft, paths.token, item));
     input.current?.focus();
   };
   // A command that fills the box (Hermes "prefill") lands in the store's draft.
@@ -332,7 +369,11 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           </Pressable>
         </View>
       ) : null}
-      {slot ? <StatusSlotBar slot={slot} onPress={() => setSheet(slot.kind === 'needs' ? 'active' : 'context')} /> : null}
+      {slot ? <StatusSlotBar slot={slot} onPress={() =>
+            slot.kind === 'model'
+              ? router.push({ pathname: '/model', params: { id } })
+              : setSheet(slot.kind === 'needs' ? 'active' : 'context')
+          } /> : null}
       {/* The list's own box, so "Latest" sits just above the composer whatever its height and with the keyboard up. */}
       <View style={styles.body}>
       {empty ? (
@@ -422,7 +463,10 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           renderItem={({ item }) => (
             <ChatItemView
               row={item}
+              chatId={id}
               actions={finalReplies.has(item.id)}
+              onEdit={canEdit ? (itemId) => router.push({ pathname: '/edit-message', params: { id, item: itemId } }) : undefined}
+              editAction={item.id === lastUserId}
               onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
               onReview={(itemId) =>
                 setDismissed((d) => {
@@ -442,6 +486,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
       ) : null}
       </View>
       <View style={[styles.composerWrap, { paddingBottom: keyboardUp ? 10 : Math.max(insets.bottom, 10), paddingHorizontal: composerSide }]}>
+        {visibleTodos(state) ? <TaskList items={state.todos!.items} /> : null}
         {fileError || dictation.error ? (
           <Text accessibilityLiveRegion="polite" style={styles.composerError}>
             {fileError ?? dictation.error}
@@ -488,6 +533,33 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
               </Pressable>
             ))}
           </View>
+        ) : null}
+        {paths.kind === 'items' && paths.items.length > 0 ? (
+          <ScrollView
+            style={[styles.commands, styles.paths]}
+            keyboardShouldPersistTaps="handled"
+            accessibilityRole="menu"
+            accessibilityLabel="Files in this chat's folder"
+          >
+            {paths.items.map((p) => (
+              <Pressable
+                key={p.insert}
+                accessibilityRole="menuitem"
+                accessibilityLabel={`${p.isDir ? 'Folder' : 'File'} ${p.path}`}
+                onPress={() => pickPath(p)}
+                style={({ pressed }) => [styles.command, pressed && { backgroundColor: t.raised }]}
+              >
+                <Text style={styles.commandName}>{p.label}</Text>
+                <Text numberOfLines={1} ellipsizeMode="head" style={styles.commandDesc}>
+                  {p.path.replace(/\/$/, '').includes('/') ? p.path : ''}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        ) : paths.kind === 'needs-session' ? (
+          <Text accessibilityLiveRegion="polite" style={styles.pathHint}>Send a message first. Then type @ to pick files from this chat’s folder.</Text>
+        ) : paths.kind === 'outside' ? (
+          <Text accessibilityLiveRegion="polite" style={styles.pathHint}>@ lists files inside this chat’s folder only.</Text>
         ) : null}
         {queued.length > 0 ? (
           <View style={styles.queued} accessibilityLabel={`${queued.length} queued`}>
@@ -677,6 +749,8 @@ const useStyles = themed((t) =>
     commandName: { fontFamily: font.semibold, fontSize: 15, color: t.text },
     commandDesc: { flex: 1, fontSize: 13, color: t.muted },
     commandOwn: { fontFamily: font.bold, fontSize: 11, color: t.accent },
+    paths: { maxHeight: 44 * 6 },
+    pathHint: { fontSize: 13, color: t.muted, paddingHorizontal: 4 },
     queued: { gap: 6 },
     queuedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingLeft: 12, paddingRight: 4, borderRadius: 18, backgroundColor: t.chipBg },
     queuedLabel: { fontFamily: font.bold, fontSize: 12, color: t.muted },
@@ -729,3 +803,4 @@ const useStyles = themed((t) =>
     sendArrow: { fontFamily: font.heavy, fontSize: 20, color: t.scheme === 'light' ? '#FFFFFF' : t.bg, marginTop: -2 },
   }),
 );
+

@@ -3,9 +3,11 @@ import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { linkPrompt, plainText, reviewLink, type LinkReview } from '../core/linkReview';
-import { isSafeLink, parseMarkdown, type Block, type Inline } from '../core/markdown';
+import { isSafeLink, parseMarkdown, tableToTsv, type Align, type Block, type Inline } from '../core/markdown';
+import { pageFromCode } from '../core/sealedPage';
 import { haptic } from './haptics';
-import { font, radius, themed, useTheme } from './theme';
+import { PageCard } from './PageCard';
+import { font, radius, themed, useReadingMetrics, useTheme } from './theme';
 
 interface Props {
   text: string;
@@ -17,43 +19,71 @@ interface Props {
 export const Markdown = memo(function Markdown({ text, trailing }: Props) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   const styles = useStyles();
+  const m = useReadingMetrics();
   return (
     <View style={styles.root}>
       {blocks.map((block, i) => (
         <BlockView key={i} block={block} last={i === blocks.length - 1} trailing={trailing} />
       ))}
-      {blocks.length === 0 && trailing ? <Text style={styles.body}>{trailing}</Text> : null}
+      {blocks.length === 0 && trailing ? <Text style={[styles.body, { fontSize: m.body, lineHeight: m.lineHeight }]}>{trailing}</Text> : null}
     </View>
   );
 });
 
+function useSized() {
+  const styles = useStyles();
+  const m = useReadingMetrics();
+  return useMemo(
+    () => ({
+      body: [styles.body, { fontSize: m.body, lineHeight: m.lineHeight }],
+      h1: { fontSize: m.heading, lineHeight: m.headingLineHeight },
+      h3: { fontSize: m.body },
+      code: [styles.codeText, { fontSize: m.code, lineHeight: m.codeLineHeight }],
+      box: Math.max(16, Math.round(m.body * 1.05)),
+      boxTop: Math.max(0, Math.round((m.lineHeight - Math.max(16, Math.round(m.body * 1.05))) / 2)),
+    }),
+    [styles, m],
+  );
+}
+
 function BlockView({ block, last, trailing }: { block: Block; last: boolean; trailing?: ReactNode }) {
   const styles = useStyles();
+  const sized = useSized();
   const tail = last ? trailing : null;
   switch (block.type) {
     case 'paragraph':
       return (
-        <Text selectable style={styles.body}>
+        <Text selectable style={sized.body}>
           <Inlines nodes={block.inline} />
           {tail}
         </Text>
       );
     case 'heading':
       return (
-        <Text selectable accessibilityRole="header" style={[styles.body, block.level <= 2 ? styles.h1 : styles.h3]}>
+        <Text selectable accessibilityRole="header" style={[sized.body, block.level <= 2 ? styles.h1 : styles.h3, block.level <= 2 ? sized.h1 : sized.h3]}>
           <Inlines nodes={block.inline} />
           {tail}
         </Text>
       );
     case 'code':
-      return <CodeBlock text={block.text} tail={tail} />;
+      return <CodeOrPage lang={block.lang} text={block.text} tail={tail} />;
     case 'list':
       return (
         <View style={styles.list}>
           {block.items.map((item, i) => (
-            <View key={i} style={styles.item}>
-              <Text style={[styles.body, styles.marker]}>{block.ordered ? `${block.start + i}.` : '•'}</Text>
-              <Text selectable style={[styles.body, styles.itemText]}>
+            <View
+              key={i}
+              style={styles.item}
+              accessible={block.checks?.[i] != null ? true : undefined}
+              accessibilityRole={block.checks?.[i] != null ? 'checkbox' : undefined}
+              accessibilityState={block.checks?.[i] != null ? { checked: block.checks[i]!, disabled: true } : undefined}
+            >
+              {block.checks?.[i] != null ? (
+                <CheckBox checked={block.checks[i]!} size={sized.box} top={sized.boxTop} />
+              ) : (
+                <Text style={[sized.body, styles.marker]}>{block.ordered ? `${block.start + i}.` : '•'}</Text>
+              )}
+              <Text selectable style={[sized.body, styles.itemText, block.checks?.[i] === true && styles.done]}>
                 <Inlines nodes={item} />
                 {i === block.items.length - 1 ? tail : null}
               </Text>
@@ -71,12 +101,118 @@ function BlockView({ block, last, trailing }: { block: Block; last: boolean; tra
       );
     case 'rule':
       return <View style={styles.rule} />;
+    case 'table':
+      return <TableView table={block} />;
   }
 }
 
+/** A read-only checkbox: the agent's checklist, not a control the person can change. */
+function CheckBox({ checked, size, top }: { checked: boolean; size: number; top: number }) {
+  const styles = useStyles();
+  return (
+    <View style={[styles.box, { width: size, height: size, marginTop: top }, checked && styles.boxOn]}>
+      {checked ? <Text style={[styles.boxTick, { fontSize: size - 4, lineHeight: size - 2 }]}>✓</Text> : null}
+    </View>
+  );
+}
+
+type Table = Extract<Block, { type: 'table' }>;
+
+/** Column width from its longest cell, so rows line up without a layout pass. */
+function columnWidths(table: Table, charWidth: number): number[] {
+  const len = (nodes: Inline[]): number => nodes.reduce<number>((n, node) => n + ('text' in node ? node.text.length : len(node.children)), 0);
+  return table.header.map((h, c) => {
+    const longest = Math.max(len(h), ...table.rows.map((r) => len(r[c] ?? [])));
+    return Math.min(260, Math.max(56, Math.ceil(longest * charWidth) + 24));
+  });
+}
+
+const ALIGN: Record<Exclude<Align, null>, 'left' | 'center' | 'right'> = { left: 'left', center: 'center', right: 'right' };
+
+/**
+ * A real grid that scrolls sideways (1.2). Cells are not selectable: on
+ * Android selectable text inside a horizontal ScrollView froze the transcript
+ * (see CodeBlock), and Copy table gives a cleaner copy anyway.
+ */
+function TableView({ table }: { table: Table }) {
+  const styles = useStyles();
+  const m = useReadingMetrics();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const cellText = { fontSize: Math.round(m.body * 0.9), lineHeight: Math.round(m.body * 0.9 * 1.4) };
+  const widths = useMemo(() => columnWidths(table, cellText.fontSize * 0.56), [table, cellText.fontSize]);
+  const row = (cells: Inline[][], header: boolean, key: number) => (
+    <View key={key} style={[styles.tableRow, header && styles.tableHead, !header && key % 2 === 0 && styles.tableStripe]}>
+      {cells.map((cell, c) => (
+        <View key={c} style={[styles.tableCell, { width: widths[c] }]}>
+          <Text style={[styles.tableText, cellText, header && styles.strong, { textAlign: ALIGN[table.align[c] ?? 'left'] ?? 'left' }]}>
+            <Inlines nodes={cell} />
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+  return (
+    <View style={styles.table}>
+      <ScrollView horizontal showsHorizontalScrollIndicator style={styles.codeScroll}>
+        <View>
+          {row(table.header, true, -1)}
+          {table.rows.map((r, i) => row(r, false, i))}
+        </View>
+      </ScrollView>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={copied ? 'Copied' : 'Copy table'}
+        accessibilityHint="Copies the table as tab-separated text for a spreadsheet"
+        hitSlop={10}
+        onPress={() =>
+          void Clipboard.setStringAsync(tableToTsv(table)).then(() => {
+            haptic.tap();
+            setCopied(true);
+          })
+        }
+        style={({ pressed }) => [styles.tableCopy, pressed && { opacity: 0.6 }]}
+      >
+        <Text style={styles.tableCopyText}>{copied ? 'Copied' : 'Copy table'}</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 /** A code block with its own Copy: the thing people most often take out of a reply. */
+/** An html or svg block is a page the agent drew: a card that opens it sealed. "Code" shows the source. */
+function CodeOrPage({ lang, text, tail }: { lang: string; text: string; tail: ReactNode }) {
+  const page = useMemo(() => pageFromCode(lang, text), [lang, text]);
+  const [code, setCode] = useState(false);
+  const t = useTheme();
+  if (!page) return <CodeBlock text={text} tail={tail} />;
+  if (code) {
+    return (
+      <View>
+        <CodeBlock text={text} tail={tail} />
+        <Pressable accessibilityRole="button" accessibilityLabel="Show page" onPress={() => setCode(false)} style={pageBack}>
+          <Text style={{ fontFamily: font.semibold, fontSize: 14, color: t.link }}>Show page</Text>
+        </Pressable>
+      </View>
+    );
+  }
+  return (
+    <>
+      <PageCard page={page} drawing={!!tail} onShowCode={() => setCode(true)} />
+      {tail}
+    </>
+  );
+}
+
+const pageBack = { minHeight: 44, justifyContent: 'center' as const, alignSelf: 'flex-start' as const };
+
 function CodeBlock({ text, tail }: { text: string; tail: ReactNode }) {
   const styles = useStyles();
+  const sized = useSized();
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -87,7 +223,7 @@ function CodeBlock({ text, tail }: { text: string; tail: ReactNode }) {
     <View style={styles.codeBlock}>
       {/* Android: a selectable Text inside a horizontal ScrollView measured far too tall and froze the transcript (cloud emulator, vc21). Copy covers selection there. */}
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.codeScroll}>
-        <Text selectable={Platform.OS !== 'android'} style={styles.codeText}>
+        <Text selectable={Platform.OS !== 'android'} style={sized.code}>
           {text}
           {tail}
         </Text>
@@ -136,6 +272,13 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
   );
 }
 
+/** Inline code is the one inline node sized by Reading settings; it alone reads them. */
+function InlineCode({ text }: { text: string }) {
+  const styles = useStyles();
+  const m = useReadingMetrics();
+  return <Text style={[styles.inlineCode, { fontSize: Math.round(m.body * 0.875) }]}>{text}</Text>;
+}
+
 function InlineView({ node }: { node: Inline }) {
   const styles = useStyles();
   const t = useTheme();
@@ -161,7 +304,7 @@ function InlineView({ node }: { node: Inline }) {
         </Text>
       );
     case 'code':
-      return <Text style={styles.inlineCode}>{node.text}</Text>;
+      return <InlineCode text={node.text} />;
     case 'link': {
       // A link that cannot be reviewed stays plain text (D46).
       const review = isSafeLink(node.href) ? reviewLink(node.href, plainText(node.children)) : null;
@@ -200,5 +343,17 @@ const useStyles = themed((t) =>
     itemText: { flex: 1 },
     quote: { borderLeftWidth: 3, borderLeftColor: t.border, paddingLeft: 12, gap: 8 },
     rule: { height: StyleSheet.hairlineWidth, backgroundColor: t.divider, marginVertical: 4 },
+    done: { color: t.muted },
+    box: { borderWidth: 1.5, borderColor: t.controlBorder, borderRadius: 5, alignItems: 'center', justifyContent: 'center' },
+    boxOn: { backgroundColor: t.accent, borderColor: t.accent },
+    boxTick: { color: t.scheme === 'dark' ? t.bg : '#FFFFFF', fontFamily: font.bold, textAlign: 'center' },
+    table: { borderWidth: StyleSheet.hairlineWidth, borderColor: t.border, borderRadius: radius.input, overflow: 'hidden' },
+    tableRow: { flexDirection: 'row', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.divider },
+    tableHead: { backgroundColor: t.raised },
+    tableStripe: { backgroundColor: t.surface },
+    tableCell: { paddingHorizontal: 12, paddingVertical: 8 },
+    tableText: { fontFamily: font.regular, color: t.text },
+    tableCopy: { alignSelf: 'flex-end', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 6 },
+    tableCopyText: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
   }),
 );

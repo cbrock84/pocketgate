@@ -8,6 +8,11 @@ carries the command or the question: by default it says only that the agent is
 waiting. Tapping it opens Pocketgate on that chat, where Allow still needs the
 hold (D7).
 
+From 1.2.0 it can also say when a long run ends (D70, opt-in): ``pre_llm_call``
+marks when a turn starts and ``on_session_end`` when it ends. If the turn ran at
+least ``finished_after_minutes`` and was not stopped by the person, one alert
+says the reply is ready (or that the run failed). Off by default.
+
 Plain Python with no Hermes imports, so the hook process, the dashboard routes
 and the tests all load the same file. Everything that can fail here fails
 quietly: an alert is a convenience, the prompt itself must never be held up.
@@ -30,7 +35,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-PLUGIN_VERSION = "1.1.1"
+PLUGIN_VERSION = "1.2.0"
+SETTINGS_VERSION = 2
 SETTINGS_FILE = "alerts.json"
 STATUS_FILE = "status.json"
 MUTES_FILE = "mutes.json"
@@ -44,10 +50,17 @@ MAX_MUTES = 200
 
 # Kinds that put "Needs you" on the phone. Hermes may add kinds later; others are ignored.
 ALERT_KINDS = frozenset({"approval", "clarify", "sudo"})
+# A long run ended (D70). Sent only when finished_after_minutes is set.
+FINISHED_KINDS = frozenset({"finished", "failed"})
+MAX_FINISHED_MINUTES = 240
+MAX_TRACKED_TURNS = 256
 
 # Surfaces that draw their own prompt in front of the person, so a phone alert would be a second copy.
+# Not "tui": Hermes runs every dashboard chat, Pocketgate's included, as platform "tui" when no
+# source is given (tui_gateway/agent_factory.py), so skipping it silenced every Pocketgate alert.
+# Settings saved by 1.1.x listed "tui"; parse_settings drops it from those (SETTINGS_VERSION 2).
 DEFAULT_SKIP_PLATFORMS = (
-    "cli", "tui", "acp",
+    "cli", "acp",
     "telegram", "discord", "slack", "whatsapp", "signal", "matrix", "mattermost",
     "email", "sms", "homeassistant", "dingtalk", "feishu", "wecom", "weixin", "qqbot",
 )
@@ -60,10 +73,13 @@ MAX_LABEL = 40
 MAX_TITLE = 80
 
 GENERIC_TITLE = "Your agent is waiting for you"
+FINISHED_TITLE = "Your agent is done"
 KIND_BODY = {
     "approval": "A command needs your approval.",
     "clarify": "Your agent has a question.",
     "sudo": "Your agent is asking for a password.",
+    "finished": "A long run finished. The reply is ready.",
+    "failed": "A long run stopped with an error.",
 }
 
 _TOPIC_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
@@ -112,6 +128,7 @@ class Settings:
     name_chat: bool = False
     delay_seconds: float = DEFAULT_DELAY_SECONDS
     skip_platforms: tuple = DEFAULT_SKIP_PLATFORMS
+    finished_after_minutes: int = 0  # 0 = no "done" alerts (D70 opt-in)
 
     def ready(self) -> bool:
         """On, and complete enough to send."""
@@ -176,12 +193,23 @@ def parse_settings(raw: Any) -> Settings:
     skip = raw.get("skip_platforms")
     if isinstance(skip, list) and all(isinstance(p, str) for p in skip):
         s.skip_platforms = tuple(p.strip().lower() for p in skip if p.strip())
+        version = raw.get("version")
+        if not isinstance(version, int) or isinstance(version, bool) or version < SETTINGS_VERSION:
+            s.skip_platforms = tuple(p for p in s.skip_platforms if p != "tui")  # see DEFAULT_SKIP_PLATFORMS
+    s.finished_after_minutes = _minutes(raw.get("finished_after_minutes"))
     return s
+
+
+def _minutes(value: Any) -> int:
+    """A whole number of minutes from 0 to MAX_FINISHED_MINUTES; anything else is 0 (off)."""
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_FINISHED_MINUTES:
+        return 0
+    return value
 
 
 def settings_to_json(s: Settings) -> dict:
     return {
-        "version": 1,
+        "version": SETTINGS_VERSION,
         "enabled": s.enabled,
         "service": s.service,
         "ntfy": {"server": s.ntfy_server, "topic": s.ntfy_topic, "token": s.ntfy_token},
@@ -191,6 +219,7 @@ def settings_to_json(s: Settings) -> dict:
         "name_chat": s.name_chat,
         "delay_seconds": s.delay_seconds,
         "skip_platforms": list(s.skip_platforms),
+        "finished_after_minutes": s.finished_after_minutes,
     }
 
 
@@ -213,6 +242,7 @@ def public_settings(s: Settings) -> dict:
         "label": s.label,
         "name_chat": s.name_chat,
         "delay_seconds": s.delay_seconds,
+        "finished_after_minutes": s.finished_after_minutes,
     }
 
 
@@ -260,6 +290,11 @@ def apply_change(current: Settings, change: Any) -> Settings:
         if not isinstance(change["name_chat"], bool):
             raise SettingsError("name_chat must be true or false.")
         s.name_chat = change["name_chat"]
+    if "finished_after_minutes" in change:
+        value = change["finished_after_minutes"]
+        if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_FINISHED_MINUTES:
+            raise SettingsError(f"Choose 0 to {MAX_FINISHED_MINUTES} minutes.")
+        s.finished_after_minutes = value
     if change.get("rotate_topic") is True or (s.service == "ntfy" and not s.ntfy_topic):
         s.ntfy_topic = new_topic()
     if not s.alert_id:
@@ -401,7 +436,8 @@ def public_mutes(mutes: dict) -> list:
 def should_alert(payload: dict, s: Settings) -> bool:
     if not s.ready():
         return False
-    if payload.get("kind") not in ALERT_KINDS:
+    kind = payload.get("kind")
+    if kind not in ALERT_KINDS and not (kind in FINISHED_KINDS and s.finished_after_minutes > 0):
         return False
     platform = str(payload.get("platform") or "").strip().lower()
     return platform not in s.skip_platforms
@@ -428,7 +464,7 @@ def compose(payload: dict, s: Settings, chat_title: str = "") -> Alert:
     """The alert's words. Never the prompt itself: that can hold a command or a path."""
     kind = payload.get("kind", "")
     body = KIND_BODY.get(kind, "Open Pocketgate to see what it needs.")
-    title = GENERIC_TITLE
+    title = FINISHED_TITLE if kind in FINISHED_KINDS else GENERIC_TITLE
     named = _clean_text(chat_title, MAX_TITLE) if s.name_chat else ""
     if named:
         title = named
@@ -543,6 +579,7 @@ class Notifier:
     _pending: dict = field(default_factory=dict)
     _sent_at: list = field(default_factory=list)
     _done: set = field(default_factory=set)
+    _turns: dict = field(default_factory=dict)
     # Taken off the queue and being decided (send, or hold for a mute); an answer meanwhile lands in _done.
     _inflight: set = field(default_factory=set)
     _cond: threading.Condition = field(default_factory=threading.Condition)
@@ -571,6 +608,63 @@ class Notifier:
             self._pending.pop(request_id, None)
             self._remember_done(request_id)
 
+    # --- long runs (D70) ---
+
+    def on_turn_start(self, **payload: Any) -> None:
+        """``pre_llm_call``: note when this turn began. Returns None, so nothing is added to the
+        prompt and the turn is never blocked. Subagent turns (a parent session) are not tracked."""
+        try:
+            if payload.get("parent_session_id"):
+                return None
+            key = _turn_key(payload)
+            if not key:
+                return None
+            with self._cond:
+                self._turns.pop(key, None)
+                self._turns[key] = (self.clock(), str(payload.get("session_id") or ""))
+                while len(self._turns) > MAX_TRACKED_TURNS:  # turns that never ended (a crash)
+                    self._turns.pop(next(iter(self._turns)))
+        except Exception:  # noqa: BLE001
+            pass
+        return None
+
+    def on_turn_end(self, **payload: Any) -> None:
+        """``on_session_end`` (Hermes fires it at the end of every turn): alert once when a run
+        that took at least ``finished_after_minutes`` finished or failed. A run the person
+        stopped never alerts: they are there."""
+        try:
+            key = _turn_key(payload)
+            with self._cond:
+                started = self._turns.pop(key, None) if key else None
+            if started is None or payload.get("interrupted"):
+                return
+            started, start_sid = started
+            if str(payload.get("platform") or "").strip().lower() == "cron":
+                return  # scheduled jobs get their own alerts later (D70: 1.4)
+            completed, failed = bool(payload.get("completed")), bool(payload.get("failed"))
+            if not (completed or failed):
+                return
+            s = self.store.load()
+            if s.finished_after_minutes <= 0 or self.clock() - started < s.finished_after_minutes * 60:
+                return
+            item = {
+                "kind": "failed" if failed and not completed else "finished",
+                "session_id": str(payload.get("session_id") or ""),
+                "platform": str(payload.get("platform") or ""),
+                "request_id": f"turn:{key}",
+            }
+            if not should_alert(item, s):
+                return
+            # A compress mid-turn gives the chat a new id: a mute on the id it started under still counts.
+            if start_sid and start_sid != item["session_id"] and self._muted_for({"session_id": start_sid}) > 0:
+                return
+            with self._cond:
+                self._pending[item["request_id"]] = _Pending(item, self.clock())
+                self._cond.notify()
+            self._ensure_worker()
+        except Exception:  # noqa: BLE001 - never hold up the turn
+            pass
+
     def _remember_done(self, request_id: str) -> None:
         if not request_id:
             return
@@ -597,6 +691,9 @@ class Notifier:
                 self._inflight.discard(rid)
                 if rid in self._done:
                     continue  # answered while the mute file was read
+                if left > 0 and item.payload.get("kind") in FINISHED_KINDS:
+                    self._remember_done(rid)
+                    continue  # a muted chat's "done" alert is dropped: nothing is waiting on the person (D87)
                 if left > 0:
                     # Muted: hold it, then alert if nobody has answered once the mute ends (D87). Look again
                     # each minute at most, so an Unmute releases it soon instead of at the old end.
@@ -667,6 +764,16 @@ class Notifier:
                 self.run_due()
             except Exception:  # noqa: BLE001 - one bad send must not stop later alerts
                 pass
+
+
+def _turn_key(payload: dict) -> str:
+    """Hermes gives each turn a ``turn_id``; the session id alone is a fallback. A compressed
+    session gets a new id mid-turn, which the turn id survives."""
+    turn_id = str(payload.get("turn_id") or "")
+    if turn_id:
+        return "t:" + turn_id[:128]
+    sid = str(payload.get("session_id") or "")
+    return "s:" + sid[:128] if sid else ""
 
 
 def _reason(e: Exception) -> str:

@@ -78,10 +78,22 @@ class DecideTests(unittest.TestCase):
 
     def test_skips_surfaces_that_draw_their_own_prompt(self):
         s = ntfy_settings()
-        for platform in ("cli", "telegram", "TUI"):
+        for platform in ("cli", "telegram", "ACP"):
             self.assertFalse(A.should_alert(approval(platform=platform), s), platform)
         self.assertTrue(A.should_alert(approval(platform="api_server"), s))
+        # Hermes runs dashboard chats (Pocketgate's) as "tui": skipping it silenced every alert.
+        self.assertTrue(A.should_alert(approval(platform="tui"), s))
         self.assertTrue(A.should_alert(approval(platform=""), s))
+
+    def test_settings_saved_by_1_1_drop_tui_from_the_skip_list(self):
+        old = {"version": 1, "skip_platforms": ["cli", "tui", "telegram"]}
+        self.assertEqual(A.parse_settings(old).skip_platforms, ("cli", "telegram"))
+        self.assertEqual(A.parse_settings({"skip_platforms": ["tui"]}).skip_platforms, ())
+        # Once saved as version 2, a person's own choice to skip tui stands.
+        mine = {"version": 2, "skip_platforms": ["tui"]}
+        self.assertEqual(A.parse_settings(mine).skip_platforms, ("tui",))
+        self.assertNotIn("tui", A.Settings().skip_platforms)
+        self.assertEqual(A.settings_to_json(A.Settings())["version"], 2)
 
     def test_nothing_when_off_or_incomplete(self):
         self.assertFalse(A.should_alert(approval(), ntfy_settings(enabled=False)))
@@ -335,6 +347,113 @@ class MuteTests(unittest.TestCase):
                        {"mute": {"session_id": "s", "seconds": True}}, {"unmute": 5}):
             with self.assertRaises(A.SettingsError):
                 A.apply_mute_change({}, change, 1000.0)
+
+
+def turn(tid="t1", **over):
+    p = {"session_id": "sess_1", "task_id": "task", "turn_id": tid, "platform": "tui", "model": "m"}
+    p.update(over)
+    return p
+
+
+class LongRunTests(unittest.TestCase):
+    def make(self, minutes=5, **over):
+        clock = FakeClock()
+        post = Recorder()
+        store = MemStore(ntfy_settings(finished_after_minutes=minutes, **over))
+        store.mutes = {}
+        n = A.Notifier(store, post=post, clock=clock, now=lambda: 5000.0)
+        n._ensure_worker = lambda: None
+        return n, clock, post, store
+
+    def run_turn(self, n, clock, seconds, start=None, **end):
+        self.assertIsNone(n.on_turn_start(**turn(user_message="secret plan", **(start or {}))))
+        clock.t += seconds
+        n.on_turn_end(**turn(**{"completed": True, "failed": False, "interrupted": False, **end}))
+        return n.run_due()
+
+    def test_a_long_finished_run_alerts_once_without_content(self):
+        n, clock, post, _ = self.make()
+        self.assertEqual(self.run_turn(n, clock, 301), 1)
+        url, body, headers = post.calls[0]
+        self.assertEqual(headers["Title"], "Your agent is done")
+        self.assertEqual(body.decode(), "A long run finished. The reply is ready.")
+        self.assertNotIn(b"secret", body)
+        self.assertIn("s=sess_1", headers["Click"])
+        self.assertEqual(n.run_due(), 0)
+
+    def test_a_short_run_does_not_alert(self):
+        n, clock, post, _ = self.make()
+        self.assertEqual(self.run_turn(n, clock, 299), 0)
+        self.assertEqual(post.calls, [])
+
+    def test_off_by_default(self):
+        n, clock, post, store = self.make(minutes=0)
+        self.assertEqual(self.run_turn(n, clock, 3600), 0)
+        self.assertFalse(A.should_alert({"kind": "finished", "platform": ""}, store.s))
+        self.assertEqual(A.Settings().finished_after_minutes, 0)
+
+    def test_a_run_the_person_stopped_does_not_alert(self):
+        n, clock, post, _ = self.make()
+        self.assertEqual(self.run_turn(n, clock, 900, interrupted=True), 0)
+        self.assertEqual(self.run_turn(n, clock, 900, completed=False), 0)
+
+    def test_a_failed_run_says_so(self):
+        n, clock, post, _ = self.make()
+        self.assertEqual(self.run_turn(n, clock, 900, completed=False, failed=True), 1)
+        self.assertEqual(post.calls[0][1].decode(), "A long run stopped with an error.")
+
+    def test_subagent_turns_and_unknown_turns_are_ignored(self):
+        n, clock, post, _ = self.make()
+        self.assertEqual(self.run_turn(n, clock, 900, start={"parent_session_id": "parent"}), 0)
+        n.on_turn_end(**turn("never-started", completed=True))
+        self.assertEqual(n.run_due(), 0)
+
+    def test_cron_runs_never_send_a_done_alert(self):
+        n, clock, post, _ = self.make()
+        self.assertEqual(self.run_turn(n, clock, 900, start={"platform": "cron"}, platform="cron"), 0)
+
+    def test_a_mute_on_the_id_the_turn_started_under_still_counts(self):
+        n, clock, post, store = self.make()
+        store.mutes = {"sess_1": 99999.0}
+        self.assertEqual(self.run_turn(n, clock, 900, session_id="sess_2"), 0)
+
+    def test_the_turn_survives_a_session_id_change(self):
+        n, clock, post, _ = self.make()
+        self.assertEqual(self.run_turn(n, clock, 900, session_id="sess_2"), 1)
+        self.assertIn("s=sess_2", post.calls[0][2]["Click"])
+
+    def test_a_muted_chat_drops_the_done_alert(self):
+        n, clock, post, store = self.make()
+        store.mutes = {"sess_1": 99999.0}
+        self.assertEqual(self.run_turn(n, clock, 900), 0)
+        store.mutes = {}
+        clock.t += 100000
+        self.assertEqual(n.run_due(), 0)
+        self.assertEqual(post.calls, [])
+
+    def test_skipped_platforms_and_chat_naming(self):
+        n, clock, post, _ = self.make()
+        self.assertEqual(self.run_turn(n, clock, 900, platform="telegram"), 0)
+        n2, clock2, post2, _ = self.make(name_chat=True)
+        n2.title_of = lambda sid: "Deploy fixes"
+        self.assertEqual(self.run_turn(n2, clock2, 900), 1)
+        self.assertEqual(post2.calls[0][2]["Title"], "Deploy fixes")
+
+    def test_tracking_is_bounded(self):
+        n, clock, post, _ = self.make()
+        for i in range(A.MAX_TRACKED_TURNS + 50):
+            n.on_turn_start(**turn(f"t{i}"))
+        self.assertEqual(len(n._turns), A.MAX_TRACKED_TURNS)
+
+    def test_minutes_setting_rules(self):
+        s = A.apply_change(ntfy_settings(), {"finished_after_minutes": 10})
+        self.assertEqual(s.finished_after_minutes, 10)
+        self.assertEqual(A.public_settings(s)["finished_after_minutes"], 10)
+        self.assertEqual(A.parse_settings(A.settings_to_json(s)).finished_after_minutes, 10)
+        for bad in (-1, 241, 2.5, True, "5", None):
+            with self.assertRaises(A.SettingsError, msg=repr(bad)):
+                A.apply_change(ntfy_settings(), {"finished_after_minutes": bad})
+        self.assertEqual(A.parse_settings({"finished_after_minutes": 9999}).finished_after_minutes, 0)
 
 
 class SettingsTests(unittest.TestCase):
