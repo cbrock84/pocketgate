@@ -8,6 +8,7 @@
 
 import type { Effort, EffortReading } from './modelPicker';
 import type { PathItem } from './atPaths';
+import type { FileContent, FolderEntry } from './chatFiles';
 import type { ApprovalPolicy } from './approvalPolicy';
 import type { EditTarget, TurnAddress } from './editResend';
 import type { CommandResult, SlashCommand } from './slashCommands';
@@ -151,6 +152,14 @@ export interface Gateway {
   forkChat?(sessionId: string, count: number): Promise<{ sessionId: string; title: string }>;
   /** Whether this chat can be replaced from a message on (Hermes 1.0 or later, not a gateway-mode session; D75). */
   canReplace?(sessionId: string): Promise<boolean>;
+  /** The chat's working folder on the gateway (1.2 Files), or null when Hermes does not say. */
+  chatFolder?(sessionId: string): Promise<string | null>;
+  /** One folder inside the chat's folder; `rel` "" is the folder itself. Read-only. */
+  listFolder?(sessionId: string, rel: string): Promise<FolderEntry[]>;
+  /** A file inside the chat's folder, as text, or a note that it is binary. */
+  readFile?(sessionId: string, rel: string): Promise<FileContent>;
+  /** A file inside the chat's folder as a data: URL, within the gateway's size cap (images, PDFs, Save to Files). */
+  fileDataUrl?(sessionId: string, rel: string): Promise<string>;
   /** How the gateway handles risky commands; read only, never set from the app (D69). */
   getApprovalPolicy?(): Promise<ApprovalPolicy>;
   /** The full stored record of one chat as JSON text (1.2 export). Dashboard and demo only. */

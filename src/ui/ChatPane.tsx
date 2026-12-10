@@ -38,6 +38,7 @@ import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { dictationAvailable, useDictation } from '../platform/dictation';
 import { useKeyCommands } from '../platform/keyCommands';
 import { useChats, useGateway, useGatewayLabel } from '../platform/GatewayProvider';
+import { FileLinksContext, type FileLinks } from './fileLinks';
 import { ApprovalSheet } from './ApprovalSheet';
 import { Button } from './Button';
 import { ChatItemView } from './ChatItemView';
@@ -74,6 +75,24 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   const gateway = useGateway();
+  // Tap a file path in a reply to open it (1.2): needs the chat's folder on the gateway.
+  const [chatFolder, setChatFolder] = useState<string | null>(null);
+  useEffect(() => {
+    setChatFolder(null);
+    if (!gateway.chatFolder || !gateway.readFile) return;
+    let live = true;
+    gateway.chatFolder(id).then(
+      (got) => live && setChatFolder(got),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [gateway, id]);
+  const fileLinks = useMemo<FileLinks | null>(
+    () => (chatFolder ? { folder: chatFolder, open: (rel) => router.push({ pathname: '/file', params: { id, rel } }) } : null),
+    [chatFolder, id],
+  );
   const chats = useChats();
   const where = useGatewayLabel();
   const screenReader = useScreenReader();
@@ -139,6 +158,12 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const finalReplies = useMemo(() => finalReplyIds(rows, state.busy), [rows, state.busy]);
   // Edit and resend (D75): the newest message gets a visible Edit; any message opens it with a long press.
   const canEdit = typeof gateway.locateTurn === 'function' && !state.busy;
+  // Review choices go only under the newest reply, and only once the turn has ended.
+  const lastReplyId = useMemo(() => {
+    // Only when that reply is the last thing in the chat: after a failed turn or a newer message, the choices go away.
+    const last = rows[rows.length - 1];
+    return last && last.kind === 'assistant' ? last.id : null;
+  }, [rows]);
   const lastUserId = useMemo(() => {
     for (let i = state.items.length - 1; i >= 0; i--) {
       const it = state.items[i]!;
@@ -339,6 +364,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const empty = loaded && rows.length === 0 && !loadError && !state.busy;
 
   return (
+    <FileLinksContext.Provider value={fileLinks}>
     <KeyboardAvoidingView
       style={styles.screen}
       // SDK 58 draws edge to edge on Android, so the window no longer resizes for the keyboard there either.
@@ -467,6 +493,15 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
               actions={finalReplies.has(item.id)}
               onEdit={canEdit ? (itemId) => router.push({ pathname: '/edit-message', params: { id, item: itemId } }) : undefined}
               editAction={item.id === lastUserId}
+              onDraft={
+                item.id === lastReplyId && !state.busy
+                  ? (text) => {
+                      // Never throw away what the person already typed: add the choice after it.
+                      setDraft(draft.trim() === '' ? text : `${draft.trimEnd()}\n\n${text}`);
+                      input.current?.focus();
+                    }
+                  : undefined
+              }
               onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
               onReview={(itemId) =>
                 setDismissed((d) => {
@@ -674,6 +709,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
       />
       <ContextSheet id={id} visible={sheet === 'context'} onClose={() => setSheet(null)} />
     </KeyboardAvoidingView>
+    </FileLinksContext.Provider>
   );
 }
 

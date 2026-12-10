@@ -97,6 +97,17 @@ export default function ChatOptions() {
       {policy ? <PolicyChip policy={policy} /> : null}
 
       <View style={styles.block}>
+        <Text style={styles.label}>Files</Text>
+        <View style={styles.card}>
+          <Row
+            label="Files and folder"
+            hint={gateway.chatFolder ? 'What your agent made, and the chat’s folder' : 'Pages your agent drew in this chat'}
+            onPress={act(() => router.replace({ pathname: '/files', params: { id } }))}
+          />
+        </View>
+      </View>
+
+      <View style={styles.block}>
         <Text style={styles.label}>Take it elsewhere</Text>
         <View style={styles.card}>
           <Row label="Share as text" onPress={act(() => shareChat(name, state.items))} />

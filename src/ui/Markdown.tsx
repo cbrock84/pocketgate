@@ -4,7 +4,15 @@ import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View
 
 import { linkPrompt, plainText, reviewLink, type LinkReview } from '../core/linkReview';
 import { isSafeLink, parseMarkdown, tableToTsv, type Align, type Block, type Inline } from '../core/markdown';
+import { looksLikeDiff, parseDiff } from '../core/diffs';
 import { pageFromCode } from '../core/sealedPage';
+import { isDiagramLang } from '../core/diagramInfo';
+import { isMathLang } from '../core/markdown';
+import { pathInReply } from '../core/chatFiles';
+import { DiagramCard } from './DiagramCard';
+import { DiffCard } from './DiffCard';
+import { MathView } from './MathView';
+import { useFileLinks } from './fileLinks';
 import { haptic } from './haptics';
 import { PageCard } from './PageCard';
 import { font, radius, themed, useReadingMetrics, useTheme } from './theme';
@@ -67,6 +75,18 @@ function BlockView({ block, last, trailing }: { block: Block; last: boolean; tra
       );
     case 'code':
       return <CodeOrPage lang={block.lang} text={block.text} tail={tail} />;
+    case 'math':
+      return (
+        <MathView
+          tex={block.tex}
+          fallback={
+            <Text selectable style={sized.body}>
+              {block.raw}
+              {tail}
+            </Text>
+          }
+        />
+      );
     case 'list':
       return (
         <View style={styles.list}>
@@ -186,26 +206,40 @@ function TableView({ table }: { table: Table }) {
 /** A code block with its own Copy: the thing people most often take out of a reply. */
 /** An html or svg block is a page the agent drew: a card that opens it sealed. "Code" shows the source. */
 function CodeOrPage({ lang, text, tail }: { lang: string; text: string; tail: ReactNode }) {
-  const page = useMemo(() => pageFromCode(lang, text), [lang, text]);
-  const [code, setCode] = useState(false);
   const t = useTheme();
-  if (!page) return <CodeBlock text={text} tail={tail} />;
+  const page = useMemo(() => pageFromCode(lang, text), [lang, text]);
+  const diagram = !page && isDiagramLang(lang);
+  const diff = useMemo(() => (!page && !tail && isDiffBlock(lang, text) ? parseDiff(text) : []), [page, tail, lang, text]);
+  const [code, setCode] = useState(false);
+  if (!tail && isMathLang(lang)) return <MathView tex={text} fallback={<CodeBlock text={text} tail={tail} />} />;
+  if (diff.length > 0) return <DiffCard files={diff} source={text} />;
+  if (!page && !diagram) return <CodeBlock text={text} tail={tail} />;
   if (code) {
     return (
       <View>
         <CodeBlock text={text} tail={tail} />
-        <Pressable accessibilityRole="button" accessibilityLabel="Show page" onPress={() => setCode(false)} style={pageBack}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 14, color: t.link }}>Show page</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={diagram ? 'Show diagram' : 'Show page'} onPress={() => setCode(false)} style={pageBack}>
+          <Text style={{ fontFamily: font.semibold, fontSize: 14, color: t.link }}>{diagram ? 'Show diagram' : 'Show page'}</Text>
         </Pressable>
       </View>
     );
   }
   return (
     <>
-      <PageCard page={page} drawing={!!tail} onShowCode={() => setCode(true)} />
+      {page ? (
+        <PageCard page={page} drawing={!!tail} onShowCode={() => setCode(true)} />
+      ) : (
+        <DiagramCard source={text} drawing={!!tail} onShowCode={() => setCode(true)} />
+      )}
       {tail}
     </>
   );
+}
+
+/** ```diff and ```patch blocks, and an unlabeled block that is clearly a unified diff. */
+function isDiffBlock(lang: string, text: string): boolean {
+  const l = lang.trim().toLowerCase();
+  return l === 'diff' || l === 'patch' || (l === '' && looksLikeDiff(text));
 }
 
 const pageBack = { minHeight: 44, justifyContent: 'center' as const, alignSelf: 'flex-start' as const };
@@ -276,6 +310,23 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
 function InlineCode({ text }: { text: string }) {
   const styles = useStyles();
   const m = useReadingMetrics();
+  const links = useFileLinks();
+  const rel = links ? pathInReply(text, links.folder) : null;
+  if (links && rel !== null) {
+    return (
+      <Text
+        accessibilityRole="link"
+        accessibilityHint="Opens this file from the chat's folder"
+        onPress={() => {
+          haptic.tap();
+          links.open(rel);
+        }}
+        style={[styles.inlineCode, styles.fileLink, { fontSize: Math.round(m.body * 0.875) }]}
+      >
+        {text}
+      </Text>
+    );
+  }
   return <Text style={[styles.inlineCode, { fontSize: Math.round(m.body * 0.875) }]}>{text}</Text>;
 }
 
@@ -332,6 +383,7 @@ const useStyles = themed((t) =>
     em: { fontStyle: 'italic' },
     strike: { textDecorationLine: 'line-through', color: t.muted },
     inlineCode: { fontFamily: font.mono, fontSize: 14, color: t.text, backgroundColor: t.raised },
+    fileLink: { color: t.link, textDecorationLine: 'underline' },
     codeBlock: { backgroundColor: t.codeBg, borderRadius: radius.input, paddingHorizontal: 14, paddingVertical: 12 },
     codeText: { fontFamily: font.mono, fontSize: 13, lineHeight: 20, color: t.codeText },
     codeScroll: { flexGrow: 0 },
