@@ -14,12 +14,12 @@ export const RELEASE_NOTES: ReleaseNotes[] = [
   {
     version: '1.2.0',
     items: [
-      'Tables and checklists in replies show as grids and checkboxes.',
+      'Tables, checklists, diagrams and formulas in replies are drawn in the app.',
+      'See what your agent made and browse the chat’s folder from Chat options > Files.',
       'Pick a model with search and favorites, and choose how hard it thinks for each chat.',
-      'Tap Read under a reply to hear it. Set text size and spacing in Settings > Reading.',
-      'Your agent’s task list stays pinned above the chat while it works.',
       'Edit a message and resend it. By default the edit starts a new chat.',
       'Get “Your agent is done” when a long run finishes. Turn it on in Settings > Alerts.',
+      'Tap Read under a reply to hear it. Your agent’s task list stays pinned while it works.',
     ],
   },
   {
