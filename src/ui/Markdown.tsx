@@ -4,7 +4,7 @@ import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View
 
 import { linkPrompt, plainText, reviewLink, type LinkReview } from '../core/linkReview';
 import { isSafeLink, parseMarkdown, tableToTsv, type Align, type Block, type Inline } from '../core/markdown';
-import { looksLikeDiff, parseDiff } from '../core/diffs';
+import { looksLikeDiff, parseDiffShown } from '../core/diffs';
 import { pageFromCode } from '../core/sealedPage';
 import { isDiagramLang } from '../core/diagramInfo';
 import { isMathLang } from '../core/markdown';
@@ -209,10 +209,11 @@ function CodeOrPage({ lang, text, tail }: { lang: string; text: string; tail: Re
   const t = useTheme();
   const page = useMemo(() => pageFromCode(lang, text), [lang, text]);
   const diagram = !page && isDiagramLang(lang);
-  const diff = useMemo(() => (!page && !tail && isDiffBlock(lang, text) ? parseDiff(text) : []), [page, tail, lang, text]);
+  const shown = useMemo(() => (!page && !tail && isDiffBlock(lang, text) ? parseDiffShown(text) : { files: [], omitted: 0 }), [page, tail, lang, text]);
+  const diff = shown.files;
   const [code, setCode] = useState(false);
   if (!tail && isMathLang(lang)) return <MathView tex={text} fallback={<CodeBlock text={text} tail={tail} />} />;
-  if (diff.length > 0) return <DiffCard files={diff} source={text} />;
+  if (diff.length > 0) return <DiffCard files={diff} omitted={shown.omitted} source={text} />;
   if (!page && !diagram) return <CodeBlock text={text} tail={tail} />;
   if (code) {
     return (

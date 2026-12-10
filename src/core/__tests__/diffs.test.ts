@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { diffTotals, looksLikeDiff, parseDiff } from '../diffs';
+import { diffTotals, looksLikeDiff, parseDiff, parseDiffShown } from '../diffs';
 
 const git = `diff --git a/src/app.ts b/src/app.ts
 index 1111111..2222222 100644
@@ -65,5 +65,19 @@ describe('parseDiff with miscounted hunks', () => {
       ['x.ts', 1, 1],
       ['y.ts', 1, 1],
     ]);
+  });
+});
+
+describe('parseDiffShown', () => {
+  const many = (n: number) =>
+    Array.from({ length: n }, (_, i) => `diff --git a/f${i}.txt b/f${i}.txt\n--- a/f${i}.txt\n+++ b/f${i}.txt\n@@ -1 +1 @@\n-old\n+new`).join('\n');
+  it('counts files left out past the cap', () => {
+    const r = parseDiffShown(many(53));
+    expect(r.files).toHaveLength(50);
+    expect(r.omitted).toBe(3);
+  });
+  it('omits nothing under the cap', () => {
+    expect(parseDiffShown(many(2)).omitted).toBe(0);
+    expect(parseDiffShown('not a diff')).toEqual({ files: [], omitted: 0 });
   });
 });

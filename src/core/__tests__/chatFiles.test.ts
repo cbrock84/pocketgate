@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { fileKind, formatSize, joinFolder, parseFileText, parseListing, pathInReply, relativeTo, splitRel } from '../chatFiles';
+import { fileKind, formatSize, joinFolder, parseFileText, parseDataUrl, parseListing, pathInReply, relativeTo, splitRel } from '../chatFiles';
 
 describe('joinFolder and relativeTo', () => {
   it('keeps every path inside the chat folder', () => {
@@ -79,5 +79,19 @@ describe('helpers', () => {
     expect(formatSize(2048)).toBe('2.0 KB');
     expect(formatSize(5 * 1024 * 1024)).toBe('5.0 MB');
     expect(splitRel('src/routes/home.ts')).toEqual({ name: 'home.ts', parent: 'src/routes' });
+  });
+});
+
+describe('parseDataUrl', () => {
+  it('reads plain and base64 data URLs', () => {
+    expect(parseDataUrl('data:image/png;base64,AAA=')).toEqual({ mime: 'image/png', base64: true, body: 'AAA=' });
+    expect(parseDataUrl('data:,hi%20there')).toEqual({ mime: 'application/octet-stream', base64: false, body: 'hi%20there' });
+  });
+  it('accepts MIME parameters before ;base64', () => {
+    expect(parseDataUrl('data:text/plain;charset=utf-8;base64,aGk=')).toEqual({ mime: 'text/plain', base64: true, body: 'aGk=' });
+    expect(parseDataUrl('data:text/plain;charset=utf-8,hi')).toEqual({ mime: 'text/plain', base64: false, body: 'hi' });
+  });
+  it('refuses anything else', () => {
+    expect(parseDataUrl('https://example.com/a.png')).toBeNull();
   });
 });
