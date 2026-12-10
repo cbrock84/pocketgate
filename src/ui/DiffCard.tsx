@@ -7,7 +7,7 @@ import { haptic } from './haptics';
 import { font, mono, radius, themed, useReadingMetrics, useTheme } from './theme';
 
 /** A change the agent shows or made, file by file. Read-only: Pocketgate never applies it. */
-export function DiffCard({ files, source }: { files: DiffFile[]; source: string }) {
+export function DiffCard({ files, source, omitted = 0 }: { files: DiffFile[]; source: string; omitted?: number }) {
   const styles = useStyles();
   const totals = diffTotals(files);
   const [open, setOpen] = useState<Set<number>>(() => new Set(files.length === 1 ? [0] : []));
@@ -20,7 +20,7 @@ export function DiffCard({ files, source }: { files: DiffFile[]; source: string 
       return next;
     });
   return (
-    <View style={styles.card} accessibilityLabel={`Changes to ${totals.files} ${totals.files === 1 ? 'file' : 'files'}, ${totals.added} lines added, ${totals.removed} removed`}>
+    <View style={styles.card} accessibilityLabel={`Changes to ${totals.files + omitted} ${totals.files + omitted === 1 ? 'file' : 'files'}${omitted ? `, ${totals.files} shown` : ''}, ${totals.added} lines added, ${totals.removed} removed${omitted ? ' in the files shown' : ''}`}>
       {files.map((f, i) => (
         <View key={`${f.path}-${i}`} style={i > 0 && styles.divider}>
           <Pressable
@@ -46,7 +46,7 @@ export function DiffCard({ files, source }: { files: DiffFile[]; source: string 
       ))}
       <View style={styles.foot}>
         <Text style={styles.total}>
-          {totals.files} {totals.files === 1 ? 'file' : 'files'} · <Text style={styles.add}>+{totals.added}</Text> <Text style={styles.del}>−{totals.removed}</Text>
+          {omitted ? `${totals.files} of ${totals.files + omitted} files shown` : `${totals.files} ${totals.files === 1 ? 'file' : 'files'}`} · <Text style={styles.add}>+{totals.added}</Text> <Text style={styles.del}>−{totals.removed}</Text>
         </Text>
         <Pressable
           accessibilityRole="button"

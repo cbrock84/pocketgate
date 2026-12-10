@@ -144,3 +144,13 @@ export function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10 * 1024 ? 1 : 0)} KB`;
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/**
+ * A data URL's parts, for Save a copy. Accepts MIME parameters before ";base64"
+ * (data:text/plain;charset=utf-8;base64,...), as the gateway's read-data-url may send.
+ */
+export function parseDataUrl(url: string): { mime: string; base64: boolean; body: string } | null {
+  const m = /^data:([^;,]*)((?:;[^;,=]+=[^;,]*)*)(;base64)?,(.*)$/s.exec(url);
+  if (!m) return null;
+  return { mime: m[1] || 'application/octet-stream', base64: m[3] !== undefined, body: m[4] ?? '' };
+}

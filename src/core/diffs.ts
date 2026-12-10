@@ -32,7 +32,12 @@ export function looksLikeDiff(text: string): boolean {
 
 /** Files in a unified diff (git or plain). Returns [] when the text is not a diff. */
 export function parseDiff(text: string): DiffFile[] {
-  if (!looksLikeDiff(text)) return [];
+  return parseDiffShown(text).files;
+}
+
+/** Like parseDiff, plus how many files past MAX_FILES were left out, so a card can say so. */
+export function parseDiffShown(text: string): { files: DiffFile[]; omitted: number } {
+  if (!looksLikeDiff(text)) return { files: [], omitted: 0 };
   const files: DiffFile[] = [];
   let file: DiffFile | null = null;
   // Lines left in the current hunk, from its header: inside a hunk "--- x" is a removed line, not a header.
@@ -116,7 +121,8 @@ export function parseDiff(text: string): DiffFile[] {
       push(file, { kind: 'hunk', text: raw });
     }
   }
-  return files.filter((f) => f.lines.some((l) => l.kind !== 'hunk') || f.status !== 'modified').slice(0, MAX_FILES);
+  const kept = files.filter((f) => f.lines.some((l) => l.kind !== 'hunk') || f.status !== 'modified');
+  return { files: kept.slice(0, MAX_FILES), omitted: Math.max(0, kept.length - MAX_FILES) };
 }
 
 function push(file: DiffFile, line: DiffLine): void {
