@@ -98,6 +98,11 @@ function RootStack() {
             options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}
           />
           <Stack.Screen
+            name="files"
+            options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}
+          />
+          <Stack.Screen name="file" options={{ presentation: 'modal', headerShown: false }} />
+          <Stack.Screen
             name="whats-new"
             options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}
           />

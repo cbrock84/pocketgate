@@ -3,9 +3,11 @@ import * as Clipboard from 'expo-clipboard';
 import { useEffect, useState } from 'react';
 import { Alert, LayoutAnimation, Linking, Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 
+import { looksLikeDiff, REVIEW_DRAFTS } from '../core/diffs';
 import type { PromptAnswer } from '../core/events';
 import { revealHidden } from '../core/hiddenText';
 import { reportMailto } from '../core/reportReply';
+import { parseMarkdown } from '../core/markdown';
 import type { Row } from '../core/rows';
 import { haptic } from './haptics';
 import { ClipIcon } from './Icons';
@@ -30,9 +32,11 @@ interface Props {
   onEdit?(itemId: string): void;
   /** Show the visible Edit action under this message. */
   editAction?: boolean;
+  /** Put review words in the message box (a reply that proposes a diff; 1.2). Never sends. */
+  onDraft?(text: string): void;
 }
 
-export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer, onEdit, editAction = false }: Props) {
+export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer, onEdit, editAction = false, onDraft }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const reading = useReadingMetrics();
@@ -93,6 +97,7 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer,
           <View style={[styles.bubble, styles.agent]}>
             <PacedMarkdown text={row.text} streaming={row.streaming} />
           </View>
+          {onDraft && !row.streaming && proposesDiff(row.text) ? <ReviewChoices onDraft={onDraft} /> : null}
           {actions && !row.streaming ? <ReplyActions text={row.text} speakKey={`${chatId ?? ''}:${row.id}`} /> : null}
         </View>
       );
@@ -140,6 +145,44 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer,
     case 'notice':
       return <Text style={[styles.notice, { color: row.tone === 'error' ? t.error : t.muted }]}>{row.text}</Text>;
   }
+}
+
+/** A reply with a ```diff or ```patch block (or an unlabeled unified diff) proposes changes. */
+function proposesDiff(text: string): boolean {
+  return parseMarkdown(text).some((b) => b.type === 'code' && (/^(diff|patch)$/i.test(b.lang) || (b.lang === '' && looksLikeDiff(b.text))));
+}
+
+/**
+ * Review a proposed change in words: each choice fills the message box for the
+ * person to read, edit and send. Nothing is sent and nothing is approved here;
+ * a command still needs the hold (D7).
+ */
+function ReviewChoices({ onDraft }: { onDraft(text: string): void }) {
+  const styles = useStyles();
+  const choices: [string, string][] = [
+    ['Go ahead', REVIEW_DRAFTS.go],
+    ['Ask for changes', REVIEW_DRAFTS.change],
+    ['Skip', REVIEW_DRAFTS.skip],
+  ];
+  return (
+    <View style={styles.reviewRow} accessibilityLabel="Review these changes">
+      {choices.map(([label, text]) => (
+        <Pressable
+          key={label}
+          accessibilityRole="button"
+          accessibilityLabel={label}
+          accessibilityHint="Puts a reply in the message box for you to send"
+          onPress={() => {
+            haptic.tap();
+            onDraft(text);
+          }}
+          style={({ pressed }) => [styles.reviewChip, pressed && { opacity: 0.7 }]}
+        >
+          <Text style={styles.reviewChipText}>{label}</Text>
+        </Pressable>
+      ))}
+    </View>
+  );
 }
 
 /** The model's own notes on a turn: one quiet line, open on request. Never mixed into the reply. */
@@ -299,6 +342,9 @@ const useStyles = themed((t) =>
   userWrap: { alignItems: 'flex-end' },
   userPress: { maxWidth: '88%' },
   fill: { maxWidth: '100%' },
+  reviewRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  reviewChip: { minHeight: 44, paddingHorizontal: 14, borderRadius: 22, borderWidth: 1, borderColor: t.controlBorder, justifyContent: 'center' },
+  reviewChipText: { fontFamily: font.semibold, fontSize: 14, color: t.text },
   editAction: { minHeight: 44, minWidth: 44, paddingHorizontal: 8, justifyContent: 'center', alignItems: 'flex-end', marginTop: -6 },
   actionText: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
   waiting: {

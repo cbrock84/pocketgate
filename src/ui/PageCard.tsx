@@ -48,7 +48,7 @@ export function PageCard({ page, drawing, onShowCode }: { page: SealedPage; draw
   );
 }
 
-function PageSheet({ page, onClose }: { page: SealedPage; onClose(): void }) {
+export function PageSheet({ page, onClose }: { page: SealedPage; onClose(): void }) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();

@@ -10,6 +10,7 @@
 import type { ApprovalPolicy } from './approvalPolicy';
 import { locateTurn, type EditTarget, type TurnAddress } from './editResend';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
+import { joinFolder, type FileContent, type FolderEntry } from './chatFiles';
 import type { Effort, EffortReading } from './modelPicker';
 import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
@@ -21,7 +22,18 @@ import { demoHostAlerts } from './demoHostAlerts';
 import type { HostAlertsSource } from './hostAlerts';
 
 /** A small project folder for "@" lookups in the demo. */
-const DEMO_TREE = ['README.md', 'package.json', 'src/', 'src/app.ts', 'src/routes/', 'src/routes/home.ts', 'src/routes/settings.ts', 'docs/', 'docs/setup.md'];
+const DEMO_FOLDER = '/home/demo/project';
+/** What the demo's files say. A 1x1 PNG stands in for an image. */
+const DEMO_FILES: Record<string, string> = {
+  'README.md': '# Demo project\n\nA small web app the demo agent looks after.\n\n- `src/app.ts` starts the app\n- `docs/setup.md` says how to run it\n\n| Script | Does |\n|:--|:--|\n| `npm start` | Runs the app |\n| `npm test` | Runs the tests |',
+  'package.json': '{\n  "name": "demo-project",\n  "version": "1.0.0",\n  "scripts": { "start": "node dist/app.js", "test": "vitest" }\n}',
+  'src/app.ts': "import { home } from './routes/home';\nimport { settings } from './routes/settings';\n\nexport function start(port = 8080) {\n  console.log(`Listening on ${port}`);\n  return [home, settings];\n}",
+  'src/routes/home.ts': "export const home = { path: '/', title: 'Home' };",
+  'src/routes/settings.ts': "export const settings = { path: '/settings', title: 'Settings' };",
+  'docs/setup.md': '# Setup\n\n1. Install Node 22.\n2. Run `npm install`.\n3. Run `npm start` and open http://localhost:8080.',
+  'docs/logo.png': 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+};
+const DEMO_TREE = ['README.md', 'package.json', 'src/', 'src/app.ts', 'src/routes/', 'src/routes/home.ts', 'src/routes/settings.ts', 'docs/', 'docs/setup.md', 'docs/logo.png'];
 
 export interface DemoOptions {
   /** Milliseconds between scripted steps. Tests pass 0. */
@@ -58,6 +70,37 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
       [
         'assistant',
         'You have **two** open pull requests, and neither has failing checks:\n\n1. **Bump `expo` to 58.1**: dependency update, ready to merge.\n2. **Fix README typos**: waiting on review.\n\nBefore the Expo bump merges:\n\n- [x] Checks pass\n- [x] Changelog entry added\n- [ ] Tested on a device',
+      ],
+    ],
+  },
+  {
+    title: 'Fix the healthcheck timeout',
+    messages: [
+      ['user', 'The healthcheck keeps timing out during deploys. Can you fix it?'],
+      [
+        'assistant',
+        'The check gives the app 2 seconds, but a cold start takes about 5. Here is the change I suggest. I have not applied it:\n\n```diff\ndiff --git a/deploy/compose.yml b/deploy/compose.yml\n--- a/deploy/compose.yml\n+++ b/deploy/compose.yml\n@@ -12,6 +12,7 @@ services:\n     healthcheck:\n       test: ["CMD", "curl", "-f", "http://localhost:8080/health"]\n-      timeout: 2s\n+      timeout: 10s\n+      start_period: 30s\n       retries: 3\n```\n\nShould I go ahead?',
+      ],
+    ],
+  },
+  {
+    title: 'Write the setup guide',
+    messages: [
+      ['user', 'Write a short setup guide for the project.'],
+      ['tool', '{"path": "/home/demo/project/docs/setup.md", "bytes_written": 214}', 'write_file'],
+      [
+        'assistant',
+        'Done. The guide is in `docs/setup.md`. It covers installing, running and testing. The app starts in `src/app.ts:4` if you want to change the port.',
+      ],
+    ],
+  },
+  {
+    title: 'How does a deploy work?',
+    messages: [
+      ['user', 'Draw how a deploy goes, and how long the healthcheck waits in total.'],
+      [
+        'assistant',
+        'Each deploy builds, starts the new container, and waits for the healthcheck before it switches traffic:\n\n```mermaid\ngraph TD\n  A[Push to main] --> B[Build image]\n  B --> C[Start new container]\n  C --> D{Healthcheck passes?}\n  D -->|yes| E[Switch traffic]\n  D -->|no| F[Keep old container]\n```\n\nThe longest wait before a deploy gives up is the start period plus every retry:\n\n$$\nT = t_{start} + r \\cdot (t_{interval} + t_{timeout}) = 30 + 3 \\cdot (10 + 10) = 90\\,\\text{s}\n$$',
       ],
     ],
   },
@@ -185,6 +228,35 @@ export class DemoGateway implements Gateway {
 
   async canReplace(_sessionId: string): Promise<boolean> {
     return true;
+  }
+
+  async chatFolder(sessionId: string): Promise<string | null> {
+    this.find(sessionId);
+    return DEMO_FOLDER;
+  }
+
+  async listFolder(sessionId: string, rel: string): Promise<FolderEntry[]> {
+    this.find(sessionId);
+    if (joinFolder(DEMO_FOLDER, rel) === null) throw new Error('That folder is outside the chat’s folder.');
+    const dir = rel.replace(/\/+$/, '') === '' ? '' : `${rel.replace(/\/+$/, '')}/`;
+    return DEMO_TREE.filter((p) => p.startsWith(dir) && p !== dir && !p.slice(dir.length).replace(/\/$/, '').includes('/'))
+      .map((p) => ({ name: p.slice(dir.length).replace(/\/$/, ''), rel: p.replace(/\/$/, ''), isDir: p.endsWith('/') }))
+      .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
+  }
+
+  async readFile(sessionId: string, rel: string): Promise<FileContent> {
+    this.find(sessionId);
+    const text = DEMO_FILES[rel];
+    if (text === undefined) throw new Error('This file is gone.');
+    if (text.startsWith('data:')) return { kind: 'binary', size: 68, mime: 'image/png' };
+    return { kind: 'text', text, truncated: false, size: text.length, language: rel.endsWith('.md') ? 'markdown' : 'text' };
+  }
+
+  async fileDataUrl(sessionId: string, rel: string): Promise<string> {
+    this.find(sessionId);
+    const text = DEMO_FILES[rel];
+    if (text === undefined) throw new Error('This file is gone.');
+    return text.startsWith('data:') ? text : `data:text/plain;base64,${btoa(unescape(encodeURIComponent(text)))}`;
   }
 
   async completePath(sessionId: string, query: string): Promise<PathItem[] | null> {
