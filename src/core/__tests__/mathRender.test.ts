@@ -34,8 +34,45 @@ describe('display math in Markdown', () => {
     const { parseMarkdown } = await import('../markdown');
     expect(parseMarkdown('Total:\n\n$$\nx^2\n$$\n\nIt costs $5.')).toEqual([
       expect.objectContaining({ type: 'paragraph' }),
-      { type: 'math', tex: 'x^2' },
+      { type: 'math', tex: 'x^2', raw: '$$\nx^2\n$$' },
       expect.objectContaining({ type: 'paragraph' }),
     ]);
+  });
+});
+
+describe('math beyond the basic font', () => {
+  it('draws common symbol ranges and accented text', () => {
+    for (const tex of ['\\mathbb{R}', '\\mathcal{L}', '\\mathfrak{g}', '\\ell + \\perp', 'a \\rightsquigarrow b', '\\text{café}', '\\boldsymbol{x}', '\\mathsf{A}', '\\mathtt{x}', '\\color{red}{x}', 'x \\tag{1}']) {
+      expect(mathPicture(tex), tex).not.toBeNull();
+    }
+  });
+  it('draws a labelled equation every time', () => {
+    const tex = '\\begin{equation} x \\label{q} \\end{equation}';
+    expect(mathPicture(tex)).not.toBeNull();
+    expect(mathPicture(tex + ' ')).not.toBeNull();
+    expect(mathPicture('\\begin{equation} y \\label{q} \\end{equation}')).not.toBeNull();
+  });
+  it('drops the raw TeX copy and links from the picture', () => {
+    const pic = mathPicture('x \\ref{q} \\text{<b>}');
+    if (pic) expect(pic.svg).not.toMatch(/data-latex|<a\b/);
+    expect(mathPicture('x+'.repeat(800))).toBeNull();
+  });
+});
+
+describe('display math shapes', () => {
+  it('finds math without blank lines around it, and with blank lines or list-like lines inside', async () => {
+    const { parseMarkdown } = await import('../markdown');
+    const types = (md: string) => parseMarkdown(md).map((b) => (b.type === 'math' ? `math:${b.tex}` : b.type));
+    expect(types('Total:\n$$\nx\n$$')).toEqual(['paragraph', 'math:x']);
+    expect(types('$$\na\n\n- b\n$$')).toEqual(['math:a\n\n- b']);
+    expect(types('\\[\n# x\n\\]')).toEqual(['math:# x']);
+    expect(types('So $$a^2 = b$$')).toEqual(['paragraph']);
+    expect(types('$$a^2 = b$$')).toEqual(['math:a^2 = b']);
+  });
+  it('leaves prose between dollar signs and brackets as text', async () => {
+    const { parseMarkdown } = await import('../markdown');
+    expect(parseMarkdown('$$5 off today$$')[0]!.type).toBe('paragraph');
+    expect(parseMarkdown('\\[not a link\\]')[0]!.type).toBe('paragraph');
+    expect(parseMarkdown('$$\nstill streaming')[0]!.type).toBe('paragraph');
   });
 });

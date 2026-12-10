@@ -25,7 +25,7 @@ export type Block =
   | { type: 'heading'; level: number; inline: Inline[] }
   | { type: 'code'; lang: string; text: string }
   /** A display formula on its own ($$ … $$ or \\[ … \\]), as TeX. */
-  | { type: 'math'; tex: string }
+  | { type: 'math'; tex: string; raw: string }
   /** `checks` is present only when at least one item is a task (`- [ ]` / `- [x]`); `null` marks a plain item. */
   | { type: 'list'; ordered: boolean; start: number; items: Inline[][]; checks?: (boolean | null)[] }
   | { type: 'table'; align: Align[]; header: Inline[][]; rows: Inline[][][] }
@@ -87,9 +87,7 @@ function parseBlocks(lines: string[]): Block[] {
   let paragraph: string[] = [];
   const flush = () => {
     if (paragraph.length > 0) {
-      const joined = paragraph.join('\n');
-      const tex = displayMath(joined);
-      blocks.push(tex !== null ? { type: 'math', tex } : { type: 'paragraph', inline: parseInline(joined) });
+      blocks.push({ type: 'paragraph', inline: parseInline(paragraph.join('\n')) });
     }
     paragraph = [];
   };
@@ -105,6 +103,27 @@ function parseBlocks(lines: string[]): Block[] {
       while (i < lines.length && !lines[i]!.trimStart().startsWith(marker)) body.push(lines[i++]!);
       i += 1; // the closing fence, or past the end while it is still streaming
       blocks.push({ type: 'code', lang: fence[2] ?? '', text: body.join('\n') });
+      continue;
+    }
+    const opener = line.trim() === '$$' ? '$$' : line.trim() === '\\[' ? '\\]' : null;
+    if (opener) {
+      // Display math across lines: $$ or \[ alone on a line, up to the closing one.
+      let j = i + 1;
+      while (j < lines.length && !lines[j]!.trimEnd().endsWith(opener)) j += 1;
+      if (j < lines.length) {
+        flush();
+        const raw = lines.slice(i, j + 1).join('\n');
+        const tex = lines.slice(i + 1, j + 1).join('\n').trimEnd().slice(0, -opener.length).trim();
+        if (tex) blocks.push({ type: 'math', tex, raw });
+        i = j + 1;
+        continue;
+      }
+    }
+    const single = displayMath(line);
+    if (single !== null && isFormulaLike(single)) {
+      flush();
+      blocks.push({ type: 'math', tex: single, raw: line });
+      i += 1;
       continue;
     }
     if (line.trim() === '') {
@@ -195,6 +214,17 @@ const DELIMS: Delim[] = [
   { marker: '*', type: 'em' },
   { marker: '_', type: 'em' },
 ];
+
+/** A ```math or ```katex block. */
+export function isMathLang(lang: string): boolean {
+  const l = lang.trim().toLowerCase();
+  return l === 'math' || l === 'katex';
+}
+
+/** Whether one-line $$ … $$ text is a formula rather than prose between dollar signs. */
+function isFormulaLike(tex: string): boolean {
+  return /[\\^_={}+*/<>]/.test(tex) || /^[A-Za-z0-9]$/.test(tex);
+}
 
 /** The formula of a paragraph that is display math on its own ($$ … $$ or \\[ … \\]), or null. */
 export function displayMath(text: string): string | null {

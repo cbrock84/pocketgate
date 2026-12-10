@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { cleanDiagramSvg, diagramPage, diagramTitle, isDiagramLang } from '../diagrams';
+import { cleanDiagramSvg, diagramPage, diagramTitle, drawable, isDiagramLang } from '../diagrams';
 
 const colors = { bg: '#14112A', text: '#F3F0FF', accent: '#9C8CFF' };
 
@@ -23,6 +23,15 @@ describe('diagrams', () => {
     expect(diagramPage('pie\n "a": 1', colors)).toBeNull();
     expect(diagramPage('', colors)).toBeNull();
     expect(diagramPage('graph TD\n' + 'A-->B\n'.repeat(5000), colors)).toBeNull();
+  });
+
+  it('refuses diagrams too big to lay out quickly, counting fan-out edges', () => {
+    const fan = ['graph TD', ...Array.from({ length: 30 }, (_, i) => `a${i} --> ${Array.from({ length: 30 }, (_, j) => `b${j}`).join(' & ')}`)].join('\n');
+    expect(drawable(fan)).toBe(false);
+    const chain = ['graph TD', ...Array.from({ length: 60 }, (_, i) => `n${i} --> n${i + 1}`)].join('\n');
+    expect(drawable(chain)).toBe(false);
+    expect(drawable('graph TD\n A --> B')).toBe(true);
+    expect(drawable('sequenceDiagram\n' + 'A->>B: hi\n'.repeat(100))).toBe(false);
   });
 
   it('strips anything that reaches out from the SVG', () => {

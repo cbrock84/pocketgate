@@ -7,27 +7,41 @@
  * does not know stays an ordinary code block.
  */
 
-import { renderMermaidSync } from 'beautiful-mermaid';
+import { parseMermaid, renderMermaidSync } from 'beautiful-mermaid';
 
+import { diagramTitle } from './diagramInfo';
 import type { SealedPage } from './sealedPage';
 import { MAX_PAGE_BYTES } from './sealedPage';
 
-const MAX_SOURCE = 20_000;
+export { diagramTitle, isDiagramLang } from './diagramInfo';
 
-export function isDiagramLang(lang: string): boolean {
-  return lang.trim().toLowerCase() === 'mermaid';
+const MAX_SOURCE = 6_000;
+/** Layout time grows fast with size and cannot be interrupted, so big diagrams stay as code. */
+const MAX_NODES = 50;
+const MAX_EDGES = 80;
+const MAX_STATEMENTS = 80;
+const CACHE_SIZE = 16;
+const cache = new Map<string, SealedPage | null>();
+
+/** Whether a diagram is small enough to lay out on a phone without freezing the app. */
+export function drawable(source: string): boolean {
+  const src = source.trim();
+  if (!src || src.length > MAX_SOURCE) return false;
+  const statements = src.split('\n').filter((l) => l.trim() !== '' && !l.trim().startsWith('%%')).length;
+  if (statements > MAX_STATEMENTS + 1) return false;
+  if (/^(graph|flowchart|statediagram)/i.test(src)) {
+    try {
+      const g = parseMermaid(src) as { nodes: Map<unknown, unknown> | Record<string, unknown>; edges: unknown[] };
+      const nodes = g.nodes instanceof Map ? g.nodes.size : Object.keys(g.nodes).length;
+      return nodes <= MAX_NODES && g.edges.length <= MAX_EDGES;
+    } catch {
+      return false;
+    }
+  }
+  return true;
 }
 
-/** What kind of diagram the source says it is, for the card ("Flowchart", "Sequence diagram"). */
-export function diagramTitle(source: string): string {
-  const head = source.trim().split('\n')[0]?.trim().toLowerCase() ?? '';
-  if (/^(graph|flowchart)\b/.test(head)) return 'Flowchart';
-  if (head.startsWith('sequencediagram')) return 'Sequence diagram';
-  if (head.startsWith('statediagram')) return 'State diagram';
-  if (head.startsWith('classdiagram')) return 'Class diagram';
-  if (head.startsWith('erdiagram')) return 'Entity diagram';
-  return 'Diagram';
-}
+
 
 /** The finished SVG with nothing that reaches out: no @import, no script, no links. */
 export function cleanDiagramSvg(svg: string): string {
@@ -38,16 +52,24 @@ export function cleanDiagramSvg(svg: string): string {
     .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*')/gi, '');
 }
 
-/** A mermaid block as a sealed page, or null when it cannot be drawn. */
+/** A mermaid block as a sealed page, or null when it cannot (or should not) be drawn. */
 export function diagramPage(source: string, colors: { bg: string; text: string; accent: string }): SealedPage | null {
   const src = source.trim();
-  if (!src || src.length > MAX_SOURCE) return null;
+  const key = `${colors.bg}|${colors.text}|${colors.accent}|${src}`;
+  if (cache.has(key)) return cache.get(key)!;
+  const page = drawable(src) ? draw(src, colors) : null;
+  cache.set(key, page);
+  if (cache.size > CACHE_SIZE) cache.delete(cache.keys().next().value!);
+  return page;
+}
+
+function draw(src: string, colors: { bg: string; text: string; accent: string }): SealedPage | null {
   let svg: string;
   try {
     svg = renderMermaidSync(src, { bg: colors.bg, fg: colors.text, accent: colors.accent });
   } catch {
     return null;
   }
-  if (!svg.startsWith('<svg') || svg.length > MAX_PAGE_BYTES * 5) return null;
+  if (!svg.startsWith('<svg') || svg.length > MAX_PAGE_BYTES) return null;
   return { kind: 'svg', title: diagramTitle(src), named: true, source: cleanDiagramSvg(svg) };
 }

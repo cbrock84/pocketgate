@@ -6,9 +6,10 @@ import { linkPrompt, plainText, reviewLink, type LinkReview } from '../core/link
 import { isSafeLink, parseMarkdown, tableToTsv, type Align, type Block, type Inline } from '../core/markdown';
 import { looksLikeDiff, parseDiff } from '../core/diffs';
 import { pageFromCode } from '../core/sealedPage';
-import { diagramPage, isDiagramLang } from '../core/diagrams';
-import { isMathLang } from '../core/mathRender';
+import { isDiagramLang } from '../core/diagramInfo';
+import { isMathLang } from '../core/markdown';
 import { pathInReply } from '../core/chatFiles';
+import { DiagramCard } from './DiagramCard';
 import { DiffCard } from './DiffCard';
 import { MathView } from './MathView';
 import { useFileLinks } from './fileLinks';
@@ -75,7 +76,17 @@ function BlockView({ block, last, trailing }: { block: Block; last: boolean; tra
     case 'code':
       return <CodeOrPage lang={block.lang} text={block.text} tail={tail} />;
     case 'math':
-      return <MathView tex={block.tex} fallback={<CodeBlock text={block.tex} tail={tail} />} />;
+      return (
+        <MathView
+          tex={block.tex}
+          fallback={
+            <Text selectable style={sized.body}>
+              {block.raw}
+              {tail}
+            </Text>
+          }
+        />
+      );
     case 'list':
       return (
         <View style={styles.list}>
@@ -196,29 +207,30 @@ function TableView({ table }: { table: Table }) {
 /** An html or svg block is a page the agent drew: a card that opens it sealed. "Code" shows the source. */
 function CodeOrPage({ lang, text, tail }: { lang: string; text: string; tail: ReactNode }) {
   const t = useTheme();
-  // A mermaid block is drawn once the reply has finished (a half-written diagram would flicker).
-  const page = useMemo(
-    () => pageFromCode(lang, text) ?? (!tail && isDiagramLang(lang) ? diagramPage(text, { bg: t.bg, text: t.text, accent: t.accent }) : null),
-    [lang, text, tail, t.bg, t.text, t.accent],
-  );
+  const page = useMemo(() => pageFromCode(lang, text), [lang, text]);
+  const diagram = !page && isDiagramLang(lang);
   const diff = useMemo(() => (!page && !tail && isDiffBlock(lang, text) ? parseDiff(text) : []), [page, tail, lang, text]);
   const [code, setCode] = useState(false);
   if (!tail && isMathLang(lang)) return <MathView tex={text} fallback={<CodeBlock text={text} tail={tail} />} />;
   if (diff.length > 0) return <DiffCard files={diff} source={text} />;
-  if (!page) return <CodeBlock text={text} tail={tail} />;
+  if (!page && !diagram) return <CodeBlock text={text} tail={tail} />;
   if (code) {
     return (
       <View>
         <CodeBlock text={text} tail={tail} />
-        <Pressable accessibilityRole="button" accessibilityLabel="Show page" onPress={() => setCode(false)} style={pageBack}>
-          <Text style={{ fontFamily: font.semibold, fontSize: 14, color: t.link }}>Show page</Text>
+        <Pressable accessibilityRole="button" accessibilityLabel={diagram ? 'Show diagram' : 'Show page'} onPress={() => setCode(false)} style={pageBack}>
+          <Text style={{ fontFamily: font.semibold, fontSize: 14, color: t.link }}>{diagram ? 'Show diagram' : 'Show page'}</Text>
         </Pressable>
       </View>
     );
   }
   return (
     <>
-      <PageCard page={page} drawing={!!tail} onShowCode={() => setCode(true)} />
+      {page ? (
+        <PageCard page={page} drawing={!!tail} onShowCode={() => setCode(true)} />
+      ) : (
+        <DiagramCard source={text} drawing={!!tail} onShowCode={() => setCode(true)} />
+      )}
       {tail}
     </>
   );

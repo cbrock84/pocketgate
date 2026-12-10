@@ -2,7 +2,7 @@ import { memo, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { SvgXml } from 'react-native-svg';
 
-import { mathPicture } from '../core/mathRender';
+import { mathRenderer } from './lazyRenderers';
 import { useReadingMetrics, useTheme } from './theme';
 
 /**
@@ -11,7 +11,7 @@ import { useReadingMetrics, useTheme } from './theme';
  * formula has an error, so the caller can show it as code instead.
  */
 export const MathView = memo(function MathView({ tex, fallback }: { tex: string; fallback: React.ReactNode }) {
-  const pic = useMemo(() => mathPicture(tex), [tex]);
+  const pic = useMemo(() => mathRenderer().mathPicture(tex), [tex]);
   const [room, setRoom] = useState(0);
   const t = useTheme();
   const m = useReadingMetrics();
@@ -23,7 +23,7 @@ export const MathView = memo(function MathView({ tex, fallback }: { tex: string;
   const width = Math.ceil(pic.widthEx * ex * fit);
   const height = Math.ceil(pic.heightEx * ex * fit);
   return (
-    <View accessible accessibilityRole="image" accessibilityLabel={`Formula: ${tex}`} style={styles.box} onLayout={(e) => setRoom(e.nativeEvent.layout.width)}>
+    <View accessible accessibilityRole="image" accessibilityLabel={`Formula: ${tex.length > 120 ? `${tex.slice(0, 117)}…` : tex}`} style={styles.box} onLayout={(e) => setRoom(e.nativeEvent.layout.width)}>
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.center}>
         <SvgXml xml={pic.svg} width={width} height={height} color={t.text} />
       </ScrollView>
