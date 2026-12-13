@@ -44,8 +44,8 @@
         { "title": "A notice when your host or the Pocketgate plugin is out of date", "status": "done" },
         { "title": "A connection check that recognizes Tailscale addresses", "status": "done" },
         { "title": "Smoother streaming: replies appear at an even pace", "status": "done" },
-        { "title": "Rename chats and gateways on Android", "status": "done" },
-        { "title": "Model picker sheet on Android: drag it by its handle and scroll the list inside it", "status": "done" },
+        { "title": "Rename chats and gateways on Android (in Google Play review)", "status": "done" },
+        { "title": "Model picker sheet on Android: drag it by its handle and scroll the list inside it (in Google Play review)", "status": "done" },
         { "title": "Works with Hermes 1.0's default setup, including approvals opened from an alert", "status": "done" },
         { "title": "See why the agent is waiting: rate limited, retrying or compacting", "status": "done" },
         { "title": "Chat rows show the newest message", "status": "done" }
@@ -74,7 +74,7 @@
         { "title": "Read a reply aloud", "status": "done" },
         { "title": "What's new after each update", "status": "done" },
         { "title": "Edit a message and resend it as a new chat, or replace from that point after a confirm", "status": "done" },
-        { "title": "Each chat shows its approval policy: nothing when every command asks, a quiet note when the gateway decides, amber when approvals are off, and \"unknown\" when it cannot be read", "status": "done" },
+        { "title": "Chat options shows how your gateway handles risky commands: asks first, smart checks, never asks (in a warning color), or not reported", "status": "done" },
         { "title": "Export a chat as a file, with a warning that the full record can hold secrets", "status": "done" }
       ]
     },
