@@ -8,21 +8,12 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-12
+
+### Availability
+- iPhone and iPad: on the App Store since December 12, 2026. This is the first update after 1.0.0 and includes everything in 1.1.0 below.
+
 ### Added
-- Get an alert when your agent waits for you, even with Pocketgate closed, sent by your own Hermes host through your ntfy topic or Pushover account. Needs the Pocketgate host plugin and the dashboard.
-- Rename chats and gateways on Android.
-- Rate Pocketgate from Settings on iPhone and iPad. After a few good days of use, Pocketgate may ask once for a store rating, never during a run or while something waits on you.
-- See when another chat needs you from inside any chat, and open it with one tap from a sheet of active chats. Pocketgate checks what is running every 25 seconds while it is open.
-- See how full a chat's context is and the gateway's cache hit rate, from Context in the + menu. A line appears under the chat's header when context runs low. Needs a gateway that reports these figures.
-- See why your agent is quiet during a run: rate limited, retrying, compacting or thinking, in a line under the reply. Needs a dashboard gateway.
-- Chat rows show the newest message instead of the first one you sent.
-- The app icon shows a badge with how many approvals and questions wait on you, and each chat's alerts stack together in Notification Center. If you allowed alerts before this version, turn on Badges for Pocketgate in iOS Settings.
-- A notice on the Chats list and in Settings when Hermes or the Pocketgate plugin on your gateway is out of date, with the command that updates the plugin.
-- Works with Hermes 1.0's default dashboard setup (gateway sessions): approvals and questions show and can be answered, including when you open a waiting chat from an alert, and the connection check says when the dashboard cannot reach its Hermes gateway.
-- Mark a chat Done to move it out of the way until something new happens in it, or mute its alerts for 1 hour, 8 hours or until morning. A muted chat still shows under Needs you, and its alert arrives when the mute ends if it is still waiting. Mute needs Pocketgate plugin 1.1.1 on your gateway.
-- Type while your agent works: Queue sends your message when the turn ends, and Steer adds it to the running turn without stopping it (dashboard gateways). Take back a queued message with its ✕. Stop puts queued messages back in the message box.
-- Type / for your gateway's commands, your own first. Pocketgate shows only commands your gateway runs for a phone, and never one that approves: approving stays a press and hold. Dashboard gateways.
-- Report a reply that offends you: Pocketgate opens an email with the reply quoted, and nothing is sent until you press Send.
 - See tables in replies as grids that scroll sideways, and copy a table into a spreadsheet with Copy table.
 - See checklists in replies as checkboxes.
 - Choose reply text size, line spacing and a true-black dark mode under Settings > Reading.
@@ -42,6 +33,31 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Diagrams and formulas in replies: a ```mermaid block (flowchart, sequence, state, class or entity diagram) becomes a card that draws it read-only when you tap it, and a display formula (`$$ … $$`, `\[ … \]`, ```math or ```katex) is drawn in place. Both are drawn inside the app with no scripts or network. A diagram that is too big or a formula Pocketgate can't draw stays as code or text. Inline `$…$` math stays as text.
 - Get "Your agent is done" when a long run finishes, after 5, 15, 30 or 60 minutes, from Settings > Alerts. Off by default; runs you stop yourself never alert, and a muted chat stays quiet. Needs Pocketgate plugin 1.2.0 on your gateway.
 
+### Fixed
+- Alerts from chats you start in Pocketgate are no longer skipped: Hermes labels dashboard chats as its terminal app, and plugin 1.1 skipped those as already on screen. Fixed in plugin 1.2.0.
+
+## [1.1.0] - 2026-12-12
+
+### Availability
+- iPhone and iPad: these changes arrived in 1.2.0.
+- Android: 1.1.0 is in Google Play review.
+
+### Added
+- Get an alert when your agent waits for you, even with Pocketgate closed, sent by your own Hermes host through your ntfy topic or Pushover account. Needs the Pocketgate host plugin and the dashboard.
+- Rename chats and gateways on Android.
+- Rate Pocketgate from Settings on iPhone and iPad. After a few good days of use, Pocketgate may ask once for a store rating, never during a run or while something waits on you.
+- See when another chat needs you from inside any chat, and open it with one tap from a sheet of active chats. Pocketgate checks what is running every 25 seconds while it is open.
+- See how full a chat's context is and the gateway's cache hit rate, from Context in the + menu. A line appears under the chat's header when context runs low. Needs a gateway that reports these figures.
+- See why your agent is quiet during a run: rate limited, retrying, compacting or thinking, in a line under the reply. Needs a dashboard gateway.
+- Chat rows show the newest message instead of the first one you sent.
+- The app icon shows a badge with how many approvals and questions wait on you, and each chat's alerts stack together in Notification Center. If you allowed alerts before this version, turn on Badges for Pocketgate in iOS Settings.
+- A notice on the Chats list and in Settings when Hermes or the Pocketgate plugin on your gateway is out of date, with the command that updates the plugin.
+- Works with Hermes 1.0's default dashboard setup (gateway sessions): approvals and questions show and can be answered, including when you open a waiting chat from an alert, and the connection check says when the dashboard cannot reach its Hermes gateway.
+- Mark a chat Done to move it out of the way until something new happens in it, or mute its alerts for 1 hour, 8 hours or until morning. A muted chat still shows under Needs you, and its alert arrives when the mute ends if it is still waiting. Mute needs Pocketgate plugin 1.1.1 on your gateway.
+- Type while your agent works: Queue sends your message when the turn ends, and Steer adds it to the running turn without stopping it (dashboard gateways). Take back a queued message with its ✕. Stop puts queued messages back in the message box.
+- Type / for your gateway's commands, your own first. Pocketgate shows only commands your gateway runs for a phone, and never one that approves: approving stays a press and hold. Dashboard gateways.
+- Report a reply that offends you: Pocketgate opens an email with the reply quoted, and nothing is sent until you press Send.
+
 ### Changed
 - Chat rows say Needs you or Working instead of showing a dot.
 - The Jump to latest button is easier to tap.
@@ -55,7 +71,6 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 
 ### Fixed
 - Replies with a code block no longer grow to fill the screen and freeze the chat on Android.
-- Alerts from chats you start in Pocketgate are no longer skipped: Hermes labels dashboard chats as its terminal app, and plugin 1.1 skipped those as already on screen. Fixed in plugin 1.2.0.
 
 ## [1.0.0] - 2026-12-08
 
