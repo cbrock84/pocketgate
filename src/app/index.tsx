@@ -1,9 +1,10 @@
 import { Redirect, router } from 'expo-router';
 import { useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { bookIsFull, GATEWAY_LIMIT_MESSAGE, hostOf } from '../core/gatewayBook';
+import { LOCKED_BODY, LOCKED_TITLE, START_OVER_BODY, START_OVER_CONFIRM_BODY, START_OVER_CONFIRM_TITLE } from '../core/bookRead';
+import { activeGateway, bookIsFull, GATEWAY_LIMIT_MESSAGE, hostOf } from '../core/gatewayBook';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { GateGlyph } from '../ui/GateGlyph';
@@ -12,8 +13,9 @@ import { themed, useTheme, font, largeTitle, radius } from '../ui/theme';
 export default function Welcome() {
   const styles = useStyles();
   const t = useTheme();
-  const { state, book, switchTo, enterDemo, retryLoad } = useGatewayContext();
+  const { state, book, switchTo, enterDemo, retryLoad, startOver, openProblem } = useGatewayContext();
   const [error, setError] = useState<string | null>(null);
+  const [startOverError, setStartOverError] = useState<string | null>(null);
 
   // Once the gateway is ready this screen redirects to Chats (below), so a success needs no navigation here.
   // A failure is the keychain refusing the write: say so instead of a button that does nothing.
@@ -30,17 +32,42 @@ export default function Welcome() {
     );
   }
   if (state.status === 'ready') return <Redirect href="/sessions" />;
+  const broken = activeGateway(book);
   // The saved gateways could not be read: not an empty start screen, whose Connect or demo would replace them.
+  // Start over is offered only once Try again has failed too (src/core/bookRead.ts), behind a confirm.
   if (state.status === 'locked') {
+    const confirmStartOver = () =>
+      Alert.alert(START_OVER_CONFIRM_TITLE, START_OVER_CONFIRM_BODY, [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Remove and start over',
+          style: 'destructive',
+          onPress: () => {
+            setStartOverError(null);
+            startOver().catch(() => setStartOverError('Couldn’t remove the saved gateways. Restart the device and try again.'));
+          },
+        },
+      ]);
     return (
       <SafeAreaView style={styles.safe}>
         <View style={[styles.screen, styles.lockedScreen]}>
           <GateGlyph size={56} />
           <Text accessibilityRole="header" style={styles.lockedTitle}>
-            Unlock this device to load your gateways.
+            {LOCKED_TITLE}
           </Text>
-          <Text style={styles.p}>Your saved gateways are kept in this device’s keychain, which opens once the device has been unlocked.</Text>
-          <Button label="Try again" variant="secondary" onPress={retryLoad} />
+          <Text style={styles.p}>{LOCKED_BODY}</Text>
+          <Button label="Try again" variant="secondary" busy={state.reading} onPress={retryLoad} />
+          {state.canStartOver ? (
+            <>
+              <Text style={styles.p}>{START_OVER_BODY}</Text>
+              <Button label="Start over" variant="quiet" disabled={state.reading} onPress={confirmStartOver} />
+            </>
+          ) : null}
+          {startOverError ? (
+            <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.error}>
+              {startOverError}
+            </Text>
+          ) : null}
         </View>
       </SafeAreaView>
     );
@@ -92,6 +119,19 @@ export default function Welcome() {
           <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.error}>
             {error}
           </Text>
+        ) : null}
+        {/* A saved gateway that would not open stays saved, so it can be fixed rather than added again. */}
+        {!error && openProblem && broken ? (
+          <>
+            <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.error}>
+              {`Couldn’t open ${broken.name}. ${openProblem}`}
+            </Text>
+            <Button
+              label={`Update ${broken.name}`}
+              variant="secondary"
+              onPress={() => router.push({ pathname: '/connect', params: { edit: broken.id } })}
+            />
+          </>
         ) : null}
         <Text style={styles.small}>Not affiliated with or endorsed by Nous Research. Hermes Agent is their project.</Text>
       </View>

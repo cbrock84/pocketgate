@@ -39,6 +39,17 @@ export interface SwitchHooks<O extends OpenGateway> {
   publish(book: GatewayBook, open: O | null): void;
 }
 
+/**
+ * A change that was written. `error` is what went wrong after the write
+ * (closing the old gateway, or opening the new one), or null. The change is
+ * saved either way: a caller reports the error, but does not undo or skip
+ * what follows a save.
+ */
+export interface CommitResult {
+  readonly book: GatewayBook;
+  readonly error: unknown;
+}
+
 /** A change to the book, applied to the book as it is when its turn comes. Throw to refuse it. */
 export type BookChange = (book: GatewayBook) => GatewayBook;
 
@@ -80,20 +91,33 @@ export class GatewaySwitch<O extends OpenGateway> {
    * The book read at launch: open its gateway without writing anything. Call
    * it only with a book that was read; a failed read calls nothing, so the
    * switch keeps refusing changes until a later read succeeds.
+   *
+   * A book that was read but whose gateway will not open (an entry the client
+   * refuses, such as an http address or an empty token) still counts as read:
+   * it is published signed out with every saved gateway kept, so the person
+   * can pick another or fix this one. Returns that error, or null.
    */
-  load(book: GatewayBook): void {
+  load(book: GatewayBook): unknown {
     this.book = book;
     this.loaded = true;
-    this.current = this.hooks.open(book);
+    let error: unknown = null;
+    try {
+      this.current = this.hooks.open(book);
+    } catch (e) {
+      this.current = null;
+      error = e;
+    }
     this.hooks.publish(this.book, this.current);
+    return error;
   }
 
   /**
-   * Queue a change. Resolves to the book written, or rejects (the change threw,
-   * the save failed, or the book has not been read yet) with nothing written. A
-   * change that returns the book unchanged writes nothing.
+   * Queue a change. Rejects (the change threw, the save failed, or the book has
+   * not been read yet) with nothing written. Otherwise resolves to the book
+   * written and any error after the write; see CommitResult. A change that
+   * returns the book unchanged writes nothing.
    */
-  commit(change: BookChange): Promise<GatewayBook> {
+  commit(change: BookChange): Promise<CommitResult> {
     return this.enqueue(change, null);
   }
 
@@ -114,7 +138,7 @@ export class GatewaySwitch<O extends OpenGateway> {
    * client open now holds the old pair, so it is closed and opened again on
    * the saved one rather than kept to fail its next refresh.
    */
-  renew(id: string, tokens: DashboardTokens, heldBy: ReadonlySet<string>): Promise<GatewayBook> {
+  renew(id: string, tokens: DashboardTokens, heldBy: ReadonlySet<string>): Promise<CommitResult> {
     return this.enqueue(
       (book) => {
         const entry = book.gateways.find((g) => g.id === id);
@@ -125,15 +149,16 @@ export class GatewaySwitch<O extends OpenGateway> {
     );
   }
 
-  private enqueue(change: BookChange, renewed: Renewal | null): Promise<GatewayBook> {
-    const run = this.queue.then(async () => {
+  private enqueue(change: BookChange, renewed: Renewal | null): Promise<CommitResult> {
+    const run = this.queue.then(async (): Promise<CommitResult> => {
       if (!this.loaded) throw new Error(BOOK_NOT_LOADED_MESSAGE);
       const prev = this.book;
       const next = change(prev);
-      if (next === prev) return prev;
+      if (next === prev) return { book: prev, error: null };
       await this.hooks.save(next);
       // Saved: from here memory and what is published follow the saved book, even if closing the old
-      // gateway or opening the new one throws. The first error is passed on once every step has run.
+      // gateway or opening the new one throws. The first such error comes back beside the saved book
+      // once every step has run; it does not reject, because the change was made.
       this.book = next;
       const failures: unknown[] = [];
       const attempt = (step: () => void) => {
@@ -146,8 +171,7 @@ export class GatewaySwitch<O extends OpenGateway> {
       // Whatever a sign-in or the last gateway left in the cookie jar goes with the change (D45).
       if (renewed === null) attempt(() => this.hooks.clearCookies());
       this.apply(next, renewed, attempt);
-      if (failures.length > 0) throw failures[0];
-      return next;
+      return { book: next, error: failures.length > 0 ? failures[0] : null };
     });
     // A failed change must not stop the ones queued behind it.
     this.queue = run.catch(() => undefined);

@@ -58,6 +58,15 @@ export async function saveBook(book: GatewayBook): Promise<void> {
   await SecureStore.setItemAsync(KEY, JSON.stringify(book), OPTIONS);
 }
 
+/**
+ * Start over after the saved gateways could not be read (an Android keystore
+ * key that was lost for good): remove them, so the next save writes afresh.
+ */
+export async function deleteBook(): Promise<void> {
+  await SecureStore.deleteItemAsync(KEY);
+  await SecureStore.deleteItemAsync(LEGACY_KEY);
+}
+
 /** Remove a forgotten gateway's drafts, Done marks and pins (plain storage, not the keychain). */
 export function forgetGatewayData(gatewayId: string): void {
   void AsyncStorage.multiRemove(Object.values(gatewayDataKeys(gatewayId))).catch(() => undefined);

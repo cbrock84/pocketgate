@@ -4,6 +4,7 @@ import { usePathname } from 'expo-router';
 import { AppState } from 'react-native';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
+import { initialBookRead, offerStartOver, readFailed, readStarted, readSucceeded, type BookRead } from '../core/bookRead';
 import { ChatStore } from '../core/chatStore';
 import { DashboardLogin, revokeSession, type DashboardTokens, type PkceTools } from '../core/dashboardAuth';
 import { DashboardClient } from '../core/dashboardClient';
@@ -29,7 +30,7 @@ import {
   type GatewayBook,
   type SavedGateway,
 } from '../core/gatewayBook';
-import { GatewaySwitch, type OpenGateway } from '../core/gatewaySwitch';
+import { GatewaySwitch, type CommitResult, type OpenGateway } from '../core/gatewaySwitch';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
 import { refuseRedirects } from '../core/noRedirects';
 import type { OpenSocket } from '../core/rpcSocket';
@@ -38,7 +39,7 @@ import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
 import { clearCookies } from './cookies';
 import { draftStoreFor } from './draftStore';
 import { marksStoreFor } from './marksStore';
-import { forgetGatewayData, loadBook, saveBook } from './profileStore';
+import { deleteBook, forgetGatewayData, loadBook, saveBook } from './profileStore';
 import { clearPendingQuick } from './quickActions';
 
 // expo/fetch streams response bodies on iOS and Android; the global fetch does not.
@@ -71,8 +72,12 @@ export type Profile = { mode: 'hermes'; gateway: SavedGateway } | { mode: 'demo'
 type GatewayState =
   | { status: 'loading' }
   | { status: 'signedOut' }
-  /** The saved gateways could not be read (the keychain is locked until the device is unlocked). Nothing can be saved. */
-  | { status: 'locked' }
+  /**
+   * The saved gateways could not be read: the keychain is locked until the device is unlocked, or (Android)
+   * its key was lost for good. Nothing can be saved. `reading` while Try again reads; `canStartOver` once
+   * Try again has failed too (src/core/bookRead.ts).
+   */
+  | { status: 'locked'; reading: boolean; canStartOver: boolean }
   | { status: 'ready'; profile: Profile; gateway: Gateway; chats: ChatStore };
 
 interface GatewayContextValue {
@@ -95,8 +100,15 @@ interface GatewayContextValue {
   enterDemo(): Promise<void>;
   /** Leave the gateway in use (or demo mode); saved gateways stay saved. */
   signOut(): Promise<void>;
-  /** Read the saved gateways again after a failed read. */
+  /** Read the saved gateways again after a failed read (Try again). */
   retryLoad(): void;
+  /**
+   * Only while locked: remove the saved gateways that could not be read and start with none. Rejects,
+   * with nothing changed, if they could not be removed.
+   */
+  startOver(): Promise<void>;
+  /** Why the gateway in use did not open after it was saved or read, or null. It stays saved. */
+  openProblem: string | null;
 }
 
 const GatewayContext = createContext<GatewayContextValue | null>(null);
@@ -122,6 +134,8 @@ function openFor(book: GatewayBook, renew: (id: string, tokens: DashboardTokens,
   return { target: saved, gateway, held, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id)) };
 }
 
+const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
 function stateOf(open: OpenOne | null): GatewayState {
   if (!open) return { status: 'signedOut' };
   const profile: Profile = open.target === 'demo' ? { mode: 'demo' } : { mode: 'hermes', gateway: open.target };
@@ -131,6 +145,9 @@ function stateOf(open: OpenOne | null): GatewayState {
 export function GatewayProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<GatewayState>({ status: 'loading' });
   const [book, setBook] = useState<GatewayBook>(emptyBook);
+  const [read, setRead] = useState<BookRead>(initialBookRead);
+  const [lockedOut, setLockedOut] = useState(false);
+  const [openProblem, setOpenProblem] = useState<string | null>(null);
   // Read by the alert tap handler, which must not re-open the chat already on screen.
   const pathRef = useRef('');
   pathRef.current = usePathname();
@@ -161,14 +178,24 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   // Connect or Try the demo cannot write over the saved gateways, and the start screen asks for an unlock.
   const loadingRef = useRef(false);
   const readBook = useMemo(
-    () => () => {
+    () => (manual: boolean) => {
       if (loadingRef.current || switcher.isLoaded) return;
       loadingRef.current = true;
+      setRead((r) => readStarted(r, manual));
       // The Allow check (D53) is read before any gateway, so no approval can be shown without it.
       loadAllowLock()
         .then(loadBook)
-        .then((loaded) => switcher.load(loaded))
-        .catch(() => setState({ status: 'locked' }))
+        .then((loaded) => {
+          setRead(readSucceeded());
+          setLockedOut(false);
+          // A gateway that will not open is published signed out with the book kept (src/core/gatewaySwitch.ts).
+          const error = switcher.load(loaded);
+          setOpenProblem(error === null ? null : messageOf(error));
+        })
+        .catch(() => {
+          setRead(readFailed);
+          setLockedOut(true);
+        })
         .finally(() => {
           loadingRef.current = false;
         });
@@ -178,10 +205,10 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     clearCookies();
-    readBook();
+    readBook(false);
     // Unlocking the device and coming back to the app reads the book again.
     const sub = AppState.addEventListener('change', (next) => {
-      if (next === 'active') readBook();
+      if (next === 'active') readBook(false);
     });
     return () => sub.remove();
   }, [readBook]);
@@ -225,9 +252,12 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   }, [chats]);
 
   const value = useMemo<GatewayContextValue>(() => {
-    const commit = (change: (b: GatewayBook) => GatewayBook) => switcher.commit(change).then(() => undefined);
+    const shown: GatewayState = lockedOut ? { status: 'locked', reading: read.reading, canStartOver: offerStartOver(read) } : state;
+    // A change that was saved resolves, even if the gateway then would not open; that is reported beside it.
+    const noteResult = (r: CommitResult) => setOpenProblem(r.error === null ? null : messageOf(r.error));
+    const commit = (change: (b: GatewayBook) => GatewayBook) => switcher.commit(change).then(noteResult);
     return {
-      state,
+      state: shown,
       book,
       connect: (input) =>
         commit((b) => {
@@ -243,10 +273,13 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       forget: async (id) => {
         let removed: SavedGateway | undefined;
         // The book is written first: if that fails, nothing else has happened and the gateway is still saved.
-        const next = await switcher.commit((b) => {
+        // Once it is written the gateway is gone, so its data and sign-in go too, even if opening the next one failed.
+        const result = await switcher.commit((b) => {
           removed = b.gateways.find((x) => x.id === id);
           return forgetGateway(b, id);
         });
+        noteResult(result);
+        const next = result.book;
         forgetGatewayData(id);
         // A signed-in dashboard also ends this device's session on the gateway, best effort.
         if (removed?.login) {
@@ -257,9 +290,23 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       },
       enterDemo: () => commit(enterDemo),
       signOut: () => commit(leave),
-      retryLoad: readBook,
+      retryLoad: () => readBook(true),
+      startOver: async () => {
+        if (switcher.isLoaded || loadingRef.current) return;
+        loadingRef.current = true;
+        try {
+          await deleteBook();
+          setRead(readSucceeded());
+          setLockedOut(false);
+          setOpenProblem(null);
+          switcher.load(emptyBook);
+        } finally {
+          loadingRef.current = false;
+        }
+      },
+      openProblem,
     };
-  }, [state, book, switcher, readBook]);
+  }, [state, read, lockedOut, book, switcher, readBook, openProblem]);
   return <GatewayContext.Provider value={value}>{children}</GatewayContext.Provider>;
 }
 

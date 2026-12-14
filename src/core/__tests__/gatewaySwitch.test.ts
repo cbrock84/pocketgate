@@ -25,7 +25,7 @@ interface Opened extends OpenGateway {
   held: Set<string>;
 }
 
-function rig(initial: GatewayBook | null, opts: { throwOnDispose?: string } = {}) {
+function rig(initial: GatewayBook | null, opts: { throwOnDispose?: string; throwOnOpen?: Set<string> } = {}) {
   const log: string[] = [];
   const written: GatewayBook[] = [];
   const published: { book: GatewayBook; open: Opened | null }[] = [];
@@ -68,6 +68,10 @@ function rig(initial: GatewayBook | null, opts: { throwOnDispose?: string } = {}
         }
         const g = book.gateways.find((x) => x.id === book.activeId);
         if (!g) return null;
+        if (opts.throwOnOpen?.has(g.name)) {
+          log.push(`refused ${g.name}`);
+          throw new Error(`cannot open ${g.name}`);
+        }
         log.push(`open ${g.name}`);
         return {
           target: g,
@@ -376,14 +380,99 @@ describe('demo mode through the queue', () => {
 });
 
 describe('when closing the old gateway throws after the save', () => {
-  it('memory and the screens still follow the saved book, and the error is passed on', async () => {
+  it('the change resolves as saved, memory and the screens follow the saved book, and the error comes back beside it', async () => {
     const r = rig(onHome, { throwOnDispose: 'Home' });
-    await expect(r.sw.commit((b) => switchGateway(b, labId))).rejects.toThrow('dispose failed');
+    const result = await r.sw.commit((b) => switchGateway(b, labId));
+    expect(result.book.activeId).toBe(labId);
+    expect(String(result.error)).toContain('dispose failed');
     // Every step still ran: the socket closed and Lab opened.
     expect(r.log).toEqual(['cookies', 'chats Home', 'socket Home', 'quick', 'open Lab']);
     expect(r.sw.saved.activeId).toBe(labId);
     expect(r.sw.open?.label).toBe('Lab');
     r.agree();
+  });
+
+  it('a change with no error after the save says so', async () => {
+    const r = rig(onHome);
+    const result = await r.sw.commit((b) => switchGateway(b, labId));
+    expect(result.error).toBeNull();
+    expect(result.book).toBe(r.sw.saved);
+  });
+});
+
+describe('when opening the gateway throws after the save', () => {
+  it('a saved gateway that will not open is still saved: the change resolves, signed out, with the error beside it', async () => {
+    const r = rig(onHome, { throwOnOpen: new Set(['Lab']) });
+    const result = await r.sw.commit((b) => switchGateway(b, labId));
+    expect(String(result.error)).toContain('cannot open Lab');
+    expect(r.written).toHaveLength(1);
+    expect(r.sw.saved.activeId).toBe(labId);
+    expect(r.sw.open).toBeNull();
+    r.agree();
+  });
+});
+
+describe('a saved book whose gateway will not open (D102)', () => {
+  // parseBook accepts entries the clients refuse, such as an http address or an empty token.
+  it('load publishes signed out with every saved gateway kept, and counts as read', () => {
+    const r = rig(null, { throwOnOpen: new Set(['Home']) });
+    const error = r.sw.load(onHome);
+    expect(String(error)).toContain('cannot open Home');
+    expect(r.sw.isLoaded).toBe(true);
+    expect(r.sw.open).toBeNull();
+    const last = r.published[r.published.length - 1]!;
+    expect(last.open).toBeNull();
+    expect(last.book).toBe(onHome);
+    expect(last.book.gateways).toHaveLength(3);
+  });
+
+  it('a load that opens says so', () => {
+    const r = rig(null);
+    expect(r.sw.load(onHome)).toBeNull();
+    expect(r.sw.open?.label).toBe('Home');
+  });
+
+  it('the person can then pick another gateway', async () => {
+    const r = rig(null, { throwOnOpen: new Set(['Home']) });
+    r.sw.load(onHome);
+    r.log.length = 0;
+    const result = await r.sw.commit((b) => switchGateway(b, labId));
+    expect(result.error).toBeNull();
+    expect(r.sw.open?.label).toBe('Lab');
+    expect(r.written[0]!.gateways).toHaveLength(3);
+    r.agree();
+  });
+
+  it('or fix it: saving the corrected entry opens it', async () => {
+    const broken = new Set(['Home']);
+    const r = rig(null, { throwOnOpen: broken });
+    r.sw.load(onHome);
+    broken.clear();
+    await r.sw.commit((b) => saveGateway(b, { ...home, id: homeId, secret: 'k1-fixed' }));
+    expect(r.sw.open?.label).toBe('Home');
+    expect(entry(r.sw.saved, homeId).secret).toBe('k1-fixed');
+    r.agree();
+  });
+
+  it('picking the same gateway again tries to open it again', async () => {
+    const broken = new Set(['Home']);
+    const r = rig(null, { throwOnOpen: broken });
+    r.sw.load(onHome);
+    broken.clear();
+    r.log.length = 0;
+    const result = await r.sw.commit((b) => switchGateway(b, homeId));
+    expect(result.error).toBeNull();
+    expect(r.log).toEqual(['cookies', 'quick', 'open Home']);
+    expect(r.sw.open?.label).toBe('Home');
+    r.agree();
+  });
+
+  it('and picking it while it still will not open says why', async () => {
+    const r = rig(null, { throwOnOpen: new Set(['Home']) });
+    r.sw.load(onHome);
+    const result = await r.sw.commit((b) => switchGateway(b, homeId));
+    expect(String(result.error)).toContain('cannot open Home');
+    expect(r.sw.open).toBeNull();
   });
 });
 

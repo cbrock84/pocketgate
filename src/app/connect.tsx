@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -28,7 +28,10 @@ const PAIR_COMMAND =
 export default function Connect() {
   const styles = useStyles();
   const t = useTheme();
-  const { connect: save, book } = useGatewayContext();
+  const { connect: save, book, state } = useGatewayContext();
+  // Read when work starts, not when it was set up: a pairing code is spent by the sign-in.
+  const lockedRef = useRef(state.status === 'locked');
+  lockedRef.current = state.status === 'locked';
   const reduceMotion = useReduceMotion();
   const headerHeight = useHeaderHeight();
   const params = useLocalSearchParams<Record<string, string>>();
@@ -86,6 +89,12 @@ export default function Connect() {
   }
 
   async function run(work: () => Promise<void>) {
+    // The saved gateways could not be read, so the save would be refused after the gateway had been contacted
+    // and a pairing code spent. Back to the start screen, which asks for an unlock, before anything is sent.
+    if (lockedRef.current) {
+      router.replace('/');
+      return;
+    }
     setBusy(true);
     setMessage(null);
     try {
@@ -226,6 +235,7 @@ export default function Connect() {
       return finish({ baseUrl: check.baseUrl, secret: apiKey.trim(), transport: detected.transport }, name);
     });
   }
+  if (state.status === 'locked') return <Redirect href="/" />;
   return (
     // SDK 58 draws edge to edge on Android, so the window does not resize for the keyboard there either:
     // without padding on both platforms the keyboard covers the fields being typed in and the Connect button.
