@@ -84,10 +84,10 @@
       "status": "in-progress",
       "summary": "Approved 1.2 items that did not make the 1.2.0 release, built next, before 1.3.",
       "items": [
-        { "title": "Video and PDF previews in Files", "status": "planned" },
+        { "title": "PDF previews in Files on iPhone and iPad", "status": "done" },
         { "title": "Compress now from the context ring on dashboard gateways (held back until Pocketgate follows the new chat id Hermes gives a compressed chat)", "status": "planned" },
         { "title": "Questions that wait for you while the agent keeps working, with short forms when it needs several answers", "status": "planned" },
-        { "title": "Full-screen image viewer", "status": "planned" },
+        { "title": "Full-screen image viewer", "status": "done" },
         { "title": "Quote a message; a long paste becomes an attachment", "status": "done" },
         { "title": "Branch, pin and archive chats (pins stay put, and unpinning never deletes); regenerate a reply as a new chat", "status": "planned" },
         { "title": "Saved chats open at once, and you can type while reconnecting", "status": "planned" },
@@ -202,7 +202,8 @@
         { "title": "A wake phrase detected on the phone while Pocketgate is open; nothing is sent until you say it", "status": "planned" },
         { "title": "More languages", "status": "planned" },
         { "title": "Sign in on the dashboard's own page (needs a Hermes change)", "status": "planned" },
-        { "title": "See which bot holds which resource", "status": "planned" }
+        { "title": "See which bot holds which resource", "status": "planned" },
+        { "title": "Video previews in Files", "status": "planned" }
       ]
     }
   ]

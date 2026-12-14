@@ -13,6 +13,8 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Quote a message in your reply: long-press it and choose Quote. The message goes into the message box as a quote, ahead of anything you have typed, with long messages and code shortened.
 - Paste a long text (4,000 characters or more) and choose whether to send it as a file or keep it as text. A paste sent as a file can be put back as text until you send or leave the chat. Needs a gateway that takes files.
 - Copy a chat's ID from Chat options, or from the chat's long-press menu on the Chats list.
+- Tap a picture in Files to see it full screen. Pinch or double-tap to zoom, drag to look around, and drag down to close. Save a copy from there too.
+- Read PDFs in Files on iPhone and iPad. Links inside a PDF don't open anything. PDFs over 15 MB, and PDFs on Android, offer Save a copy instead.
 
 ### Changed
 - New chat is a compose button at the top of the Chats list, beside the ••• menu, instead of a wide button at the bottom.
