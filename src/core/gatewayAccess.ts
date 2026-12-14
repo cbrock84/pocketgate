@@ -183,6 +183,9 @@ export function attachesTo(url: string, baseUrl: string): boolean {
   const path = (u: string) => u.slice('https://'.length + authority(u).length);
   const basePath = path(base);
   const rest = path(target);
+  // URL parsers drop tab/CR/LF before resolving (`/gw/.\n./a` becomes `/a`), so refuse anything outside
+  // printable ASCII anywhere in the rest of the address.
+  if (/[^\x21-\x7e]/.test(rest)) return false;
   if (!plainPath(rest.split(/[?#]/)[0] ?? '')) return false;
   if (basePath === '') return true;
   return rest === basePath || rest.startsWith(`${basePath}/`) || rest.startsWith(`${basePath}?`);
@@ -190,7 +193,7 @@ export function attachesTo(url: string, baseUrl: string): boolean {
 
 /** A path with nothing a server could resolve to somewhere else: see `attachesTo`. */
 function plainPath(p: string): boolean {
-  if (p.includes('\\') || /%(?:2e|2f|5c)/i.test(p)) return false;
+  if (p.includes('\\') || /%(?:2e|2f|5c|25)/i.test(p)) return false;
   const segments = p.split('/').slice(1);
   return segments.every((seg, i) => {
     // `..;x` is `..` to servers that take `;` parameters off a segment.
