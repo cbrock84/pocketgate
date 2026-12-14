@@ -67,3 +67,22 @@ export function SidebarIcon({ color, size = 22 }: Props) {
     </Svg>
   );
 }
+
+/** Open a chat beside this one: a window split down the middle, after the system's split symbol. */
+export function SplitIcon({ color, size = 22 }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Rect x={3} y={4.5} width={18} height={15} rx={3} stroke={color} {...stroke} />
+      <Path d="M12 4.5v15" stroke={color} {...stroke} />
+    </Svg>
+  );
+}
+
+/** Swap the two chats' sides: two arrows passing each other. */
+export function SwapIcon({ color, size = 22 }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path d="M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4" stroke={color} {...stroke} />
+    </Svg>
+  );
+}

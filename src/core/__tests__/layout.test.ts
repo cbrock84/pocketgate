@@ -3,6 +3,7 @@ import {
   canHideList,
   chatPaneWidth,
   isNearBottom,
+  listHiddenAfterToggle,
   listShown,
   parseListHidden,
   serializeListHidden,
@@ -51,6 +52,13 @@ describe('hiding the Chats list (1.3)', () => {
     expect(canHideList('twoPane', true)).toBe(true);
     expect(canHideList('twoPane', false)).toBe(false);
     expect(canHideList('compact', true)).toBe(false);
+  });
+
+  it('the toggle hides a list that is showing and shows one that is hidden', () => {
+    expect(listHiddenAfterToggle(true)).toBe(true);
+    expect(listHiddenAfterToggle(false)).toBe(false);
+    // Round trip through listShown: a toggle always flips what is on screen.
+    for (const shown of [true, false]) expect(listShown('twoPane', listHiddenAfterToggle(shown), true)).toBe(!shown);
   });
 
   it('remembers the choice per device and reads anything else as shown', () => {

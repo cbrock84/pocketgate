@@ -29,6 +29,7 @@ import { MAX_QUEUED } from '../core/chatStore';
 import { suggestions } from '../core/slashCommands';
 import { statusSlot } from '../core/contextUsage';
 import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
+import { choiceTarget, composerTakesFocus, cursorBackAfterSheet, cursorOwedOnClose, splitPaneLabel, type PaneSide } from '../core/splitChats';
 import { admit, MAX_ATTACHMENTS, sizeLabel } from '../core/attachmentRules';
 import { detectLongPaste, pastedFile, putBack, removePasted, type PastedSpan } from '../core/longPaste';
 import { withQuote } from '../core/quote';
@@ -49,7 +50,7 @@ import { Button } from './Button';
 import { ChatItemView } from './ChatItemView';
 import { ActiveChatsSheet, ContextSheet, StatusSlotBar } from './ChatStatus';
 import { haptic } from './haptics';
-import { MicIcon, PlusIcon, SidebarIcon, StopIcon } from './Icons';
+import { CloseIcon, MicIcon, PlusIcon, SidebarIcon, SplitIcon, StopIcon, SwapIcon } from './Icons';
 import { useScreenReader } from './motion';
 import { usePathSuggestions } from './usePathSuggestions';
 import { applyPathItem, type PathItem } from '../core/atPaths';
@@ -73,6 +74,60 @@ interface Props {
   onOpenChat?(id: string, title: string | null): void;
   /** Two-pane mode: show or hide the Chats list beside this chat (1.3). Leaving it out draws no button. */
   listToggle?: { hidden: boolean; onToggle(): void };
+  /** A window wide enough for two chats side by side (1.3, D114). Leaving it out keeps the pane as it was. */
+  split?: SplitPane;
+  /**
+   * Two-pane mode: approvals put off with Decide later, kept by the Chats screen per chat, so they stay put off
+   * when the chat changes sides (D114). Left out, the pane keeps them itself.
+   */
+  decideLater?: { dismissed: ReadonlySet<string>; dismiss(itemId: string): void; review(itemId: string): void };
+  /** Two-pane mode: tells the screen whether this pane's approval sheet is on screen. */
+  onSheetShown?(shown: boolean): void;
+}
+
+/** A pane's message box, for the Chats screen to move the text cursor with the focused pane (D114). */
+export interface ComposerHandle {
+  /** Whether the message box has the text cursor. */
+  hasCursor(): boolean;
+  focus(): void;
+  blur(): void;
+  /** Take the cursor once this pane's approval sheet has closed. */
+  owe(): void;
+}
+
+/** A chat offered in the title bar's Open beside menu. */
+export interface BesideChoice {
+  id: string;
+  title: string;
+}
+
+/** What a pane needs to know and do when two chats can sit side by side (src/core/splitChats.ts has the rules). */
+export interface SplitPane {
+  side: PaneSide;
+  /** Two panes on screen now. */
+  shown: boolean;
+  /** The pane the keyboard types into. Only the focused pane takes shortcuts. */
+  focused: boolean;
+  onFocus(): void;
+  /** Whether this pane's approval may be on screen: one sheet at a time (`approvalTurn`). */
+  sheetTurn: boolean;
+  /** The other pane holds the approval sheet (`sheetHeldElsewhere`): this pane leaves the focus and the cursor alone. */
+  sheetElsewhere?: boolean;
+  /**
+   * Tells the screen whether this pane has an approval waiting to be shown. Given only while two chats are on
+   * screen; the pane reports again whenever it is given anew, so nothing reported before a collapse lingers.
+   */
+  onApprovalWaiting?(waiting: boolean): void;
+  /** Lets the screen move the text cursor between the panes' message boxes. */
+  registerComposer?(handle: ComposerHandle | null): void;
+  /** The middle of this pane in window points, so its approval card sits over it. */
+  sheetCenterX?: number;
+  /** The second pane's close control. */
+  onClose?(): void;
+  /** Swap the two chats' sides. */
+  onSwap?(): void;
+  /** One chat on screen with room for two: the title bar's Open beside menu. */
+  beside?: { choices: BesideChoice[]; onPick(id: string): void; onNew(): void };
 }
 
 /** SF Symbols exist on iOS only; Android menus go without icons. */
@@ -85,7 +140,7 @@ const STARTERS = ['What can you do on this computer?', 'How much disk space is f
  * on phones and as the right-hand pane on wide windows (D15), so everything it
  * keeps across a fold or resize lives in the ChatStore, not here.
  */
-export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Props) {
+export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, split, decideLater, onSheetShown }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -125,7 +180,18 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
   const [draft, setDraftState] = useState(() => chats.draft(id));
   const draftRef = useRef(draft);
   draftRef.current = draft;
-  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
+  // Decide later: kept by the Chats screen per chat in two-pane mode, so a swap keeps it (D114); here otherwise.
+  const [ownDismissed, setOwnDismissed] = useState<ReadonlySet<string>>(new Set());
+  const dismissed = decideLater?.dismissed ?? ownDismissed;
+  const dismiss = (itemId: string) => (decideLater ? decideLater.dismiss(itemId) : setOwnDismissed((d) => new Set(d).add(itemId)));
+  const review = (itemId: string) =>
+    decideLater
+      ? decideLater.review(itemId)
+      : setOwnDismissed((d) => {
+          const next = new Set(d);
+          next.delete(itemId);
+          return next;
+        });
   const [paneWidth, setPaneWidth] = useState(0);
   const [following, setFollowing] = useState(true);
   const list = useRef<FlatList>(null);
@@ -169,7 +235,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
 
   useEffect(() => {
     setDraftState(chats.draft(id));
-    setDismissed(new Set());
+    setOwnDismissed(new Set());
     setFileError(null);
     setPasteOffer(null);
     setVisibleRows(null);
@@ -302,6 +368,56 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
   );
   const pendingApproval = pending?.kind === 'approval' ? pending : null;
   const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) ? pendingApproval : null;
+  // Two chats on screen: the screen hands the one approval sheet to one pane at a time (D114).
+  // The pane reports whenever it is asked anew (two chats back on screen), not only when this changes, so a
+  // report from before a collapse never holds the sheet.
+  const sheetWaiting = !!(host && sheetItem);
+  const onWaiting = split?.onApprovalWaiting;
+  useEffect(() => {
+    onWaiting?.(sheetWaiting);
+  }, [onWaiting, sheetWaiting]);
+  useEffect(() => (onWaiting ? () => onWaiting(false) : undefined), [onWaiting]);
+  const sheetAllowed = split ? split.sheetTurn : true;
+  const sheetShown = !!(host && sheetAllowed && sheetItem);
+  useEffect(() => {
+    onSheetShown?.(sheetShown);
+  }, [onSheetShown, sheetShown]);
+  useEffect(() => (onSheetShown ? () => onSheetShown(false) : undefined), [onSheetShown]);
+
+  // The text cursor goes with the focused pane (D114): the screen moves it through this handle, and the message
+  // box takes it back after this pane's sheet closes if it had it, or was owed it, when the sheet opened. Only
+  // with two chats on screen: a single pane never takes the cursor after a sheet, as it never has.
+  const inputFocused = useRef(false);
+  const cursorOwed = useRef(false);
+  const cursorAtSheet = useRef(false);
+  const cursorBack = useRef(false);
+  const sheetWasShown = useRef(false);
+  const splitShown = !!split?.shown;
+  const cursorPane = { split: splitShown, focused: !!split?.focused, sheetElsewhere: !!split?.sheetElsewhere };
+  useEffect(() => {
+    if (sheetShown && !sheetWasShown.current) cursorAtSheet.current = splitShown && inputFocused.current;
+    if (!sheetShown && sheetWasShown.current) {
+      cursorBack.current = cursorOwedOnClose({ split: splitShown, hadCursor: cursorAtSheet.current, owed: cursorOwed.current });
+      cursorAtSheet.current = false;
+      cursorOwed.current = false;
+    }
+    sheetWasShown.current = sheetShown;
+    // Taken only as the sheet opens and closes, from whether two chats are on screen at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sheetShown]);
+  const registerComposer = split?.registerComposer;
+  useEffect(() => {
+    if (!registerComposer) return;
+    registerComposer({
+      hasCursor: () => inputFocused.current,
+      focus: () => input.current?.focus(),
+      blur: () => input.current?.blur(),
+      owe: () => {
+        cursorOwed.current = true;
+      },
+    });
+    return () => registerComposer(null);
+  }, [registerComposer]);
   // A resumed run can name a different folder than the stored chat did: read it again for each approval.
   const approvalId = pendingApproval?.id ?? null;
   useEffect(() => {
@@ -428,11 +544,18 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
       input: 'enter',
       modifiers: ['cmd'],
       title: 'Send',
-      run: () => (chats.get(id).reconnecting && chats.queued(id).length === 0 ? holdDraft() : chats.get(id).busy ? queueDraft() : send()),
+      run: () => {
+        // Only the focused pane's message is ever sent from the keyboard (D114).
+        if (split?.shown && !split.focused) return;
+        if (chats.get(id).reconnecting && chats.queued(id).length === 0) holdDraft();
+        else if (chats.get(id).busy) queueDraft();
+        else send();
+      },
     },
     { input: '.', modifiers: ['cmd'], title: 'Stop the run', run: () => void chats.stop(id) },
     { input: 'l', modifiers: ['cmd'], title: 'Focus message', run: () => input.current?.focus() },
-  ]);
+    // With two chats on screen, only the focused one answers the keyboard (D114).
+  ], split ? split.focused : true);
 
   const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, layoutMeasurement, contentSize } = e.nativeEvent;
@@ -563,9 +686,11 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
       behavior="padding"
       keyboardVerticalOffset={headerHeight}
       onLayout={(e: LayoutChangeEvent) => setPaneWidth(e.nativeEvent.layout.width)}
+      // A touch anywhere in a pane that is not focused focuses it, without taking the touch from what is under it.
+      onTouchStart={split?.shown && !split.focused ? split.onFocus : undefined}
     >
       {showTitleBar ? (
-        <View style={[styles.titleBar, listToggle && styles.titleBarWithToggle]}>
+        <View style={[styles.titleBar, (listToggle || split) && styles.titleBarWithToggle]}>
           {listToggle ? (
             <Pressable
               accessibilityRole="button"
@@ -579,9 +704,71 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
               <SidebarIcon color={t.link} size={22} />
             </Pressable>
           ) : null}
-          <Text accessibilityRole="header" numberOfLines={1} style={[styles.titleBarText, listToggle && { flex: 1 }]}>
-            {title || 'Chat'}
-          </Text>
+          {split?.shown ? (
+            // Tap the title, or anywhere in the pane, to type into this chat. The bar under the title marks the focused one.
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={splitPaneLabel(split.side, split.focused, title || 'Chat')}
+              accessibilityState={{ selected: split.focused }}
+              accessibilityHint={split.focused ? undefined : 'Types into this chat'}
+              onPress={split.onFocus}
+              style={styles.titleTarget}
+            >
+              <Text accessibilityRole="header" numberOfLines={1} style={[styles.titleBarText, !split.focused && styles.titleBarTextQuiet]}>
+                {title || 'Chat'}
+              </Text>
+              <View style={[styles.focusBar, split.focused && styles.focusBarOn]} />
+            </Pressable>
+          ) : (
+            <Text accessibilityRole="header" numberOfLines={1} style={[styles.titleBarText, (listToggle || split) && { flex: 1 }]}>
+              {title || 'Chat'}
+            </Text>
+          )}
+          {split?.beside && !split.shown ? (
+            <MenuView
+              title="Open beside"
+              actions={[
+                { id: 'new', title: 'New chat', image: symbol('square.and.pencil') },
+                ...split.beside.choices.map((c) => ({ id: `chat.${c.id}`, title: c.title || 'Untitled chat' })),
+              ]}
+              onPressAction={({ nativeEvent }) => {
+                const picked = nativeEvent.event;
+                if (picked === 'new') split.beside?.onNew();
+                else if (picked.startsWith('chat.')) split.beside?.onPick(picked.slice('chat.'.length));
+              }}
+            >
+              <View accessible accessibilityRole="button" accessibilityLabel="Open beside" accessibilityHint="Opens another chat next to this one" style={styles.listToggle}>
+                <SplitIcon color={t.link} size={22} />
+              </View>
+            </MenuView>
+          ) : null}
+          {split?.shown && split.onSwap ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Swap sides"
+              onPress={() => {
+                haptic.tap();
+                split.onSwap?.();
+              }}
+              style={({ pressed }) => [styles.listToggle, pressed && { opacity: 0.6 }]}
+            >
+              <SwapIcon color={t.link} size={20} />
+            </Pressable>
+          ) : null}
+          {split?.shown && split.onClose ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Close second chat"
+              accessibilityHint="The chat stays on your gateway"
+              onPress={() => {
+                haptic.tap();
+                split.onClose?.();
+              }}
+              style={({ pressed }) => [styles.listToggle, pressed && { opacity: 0.6 }]}
+            >
+              <CloseIcon color={t.link} size={20} />
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
       {gateway.kind === 'demo' ? <Text style={styles.banner}>Demo mode · replies are scripted</Text> : null}
@@ -726,13 +913,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
                 onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
                 focusSignal={promptFocus && promptFocus.id === item.id ? promptFocus.signal : undefined}
                 host={host?.text}
-                onReview={(itemId) =>
-                  setDismissed((d) => {
-                    const next = new Set(d);
-                    next.delete(itemId);
-                    return next;
-                  })
-                }
+                onReview={review}
               />
             );
           }}
@@ -949,6 +1130,15 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
             placeholder={dictation.listening ? 'Listening…' : 'Message your agent'}
             placeholderTextColor={t.muted}
             accessibilityLabel="Message your agent"
+            onFocus={() => {
+              inputFocused.current = true;
+              // Typing into a chat makes it the focused one, so Cmd-Return sends what is being typed; never while the
+              // other pane's sheet is up, which keeps the focus until it closes.
+              if (split && composerTakesFocus(cursorPane)) split.onFocus();
+            }}
+            onBlur={() => {
+              inputFocused.current = false;
+            }}
             multiline
             style={styles.input}
           />
@@ -981,26 +1171,37 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
         </View>
       </View>
       <ApprovalSheet
-        approval={host ? (sheetItem?.approval ?? null) : null}
+        approval={host && sheetAllowed ? (sheetItem?.approval ?? null) : null}
         sending={sheetItem?.status === 'sending'}
         host={host?.text ?? ''}
         folder={sheetFolder}
         home={home}
-        onChoose={(choice) => {
-          if (!sheetItem) return;
+        chatId={id}
+        chat={split?.shown ? title || 'Chat' : undefined}
+        centerX={split?.shown ? split.sheetCenterX : undefined}
+        onChoose={(choice, displayed) => {
+          // Only this pane's sheet, while it may be on screen, and only the request it is showing (D114).
+          const target = choiceTarget(displayed, sheetItem, sheetAllowed);
+          if (!target) return;
           // Allow already confirmed with its own haptic in the hold button.
           if (choice === 'deny') {
             haptic.light();
-            return void chats.resolve(id, sheetItem.id, choice);
+            return void chats.resolve(id, target.id, choice);
           }
           // D53: with the setting on, Allow goes to the server only after the device confirms who is holding it.
-          const item = sheetItem;
+          const item = target;
           void confirmAllow().then((ok) => {
             if (ok) return chats.resolve(id, item.id, choice);
             haptic.error();
           });
         }}
-        onDismiss={() => sheetItem && setDismissed((d) => new Set(d).add(sheetItem.id))}
+        onDismiss={() => sheetItem && dismiss(sheetItem.id)}
+        onGone={() => {
+          const owed = cursorBack.current;
+          cursorBack.current = false;
+          // Only while this pane is still the focused one and the other pane's sheet has not come up (D114).
+          if (cursorBackAfterSheet({ ...cursorPane, owed })) input.current?.focus();
+        }}
       />
       <ActiveChatsSheet
         visible={sheet === 'active'}
@@ -1025,7 +1226,12 @@ const useStyles = themed((t) =>
       borderBottomColor: t.divider,
     },
     titleBarText: { fontFamily: font.bold, fontSize: 17, color: t.text },
-    titleBarWithToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 8 },
+    titleBarWithToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 8, paddingRight: 8 },
+    titleBarTextQuiet: { color: t.muted },
+    titleTarget: { flex: 1, minHeight: 44, justifyContent: 'center', paddingHorizontal: 12 },
+    // Two chats on screen: a short accent bar under the focused chat's title; the other's title is quieter.
+    focusBar: { position: 'absolute', left: 12, bottom: 2, width: 28, height: 3, borderRadius: 2, backgroundColor: 'transparent' },
+    focusBarOn: { backgroundColor: t.accent },
     listToggle: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
     list: { paddingTop: 8, paddingBottom: 24 },
     banner: { textAlign: 'center', fontFamily: font.medium, fontSize: 13, color: t.muted, paddingVertical: 6, paddingHorizontal: 16 },
