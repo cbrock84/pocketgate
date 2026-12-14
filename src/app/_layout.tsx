@@ -16,6 +16,7 @@ import { loadAppearance } from '../platform/appearance';
 import { loadReading } from '../platform/readingComfort';
 import { useWhatsNew } from '../platform/whatsNew';
 import { purgeExports } from '../platform/exportChat';
+import { purgePdfPreviews } from '../platform/pdfPreview';
 import { GatewayProvider, useGatewayContext } from '../platform/GatewayProvider';
 import { useReviewPrompt } from '../platform/reviewPrompt';
 import { themed, useTheme, font } from '../ui/theme';
@@ -36,6 +37,7 @@ export default function RootLayout() {
   const [appearanceReady, setAppearanceReady] = useState(false);
   useEffect(() => {
     purgeExports();
+    purgePdfPreviews();
     void Promise.all([loadAppearance(), loadReading()]).finally(() => setAppearanceReady(true));
   }, []);
   // Fonts are bundled, so this is a frame or two; a failure falls back to system fonts.
@@ -102,6 +104,10 @@ function RootStack() {
             options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}
           />
           <Stack.Screen name="file" options={{ presentation: 'modal', headerShown: false }} />
+          <Stack.Screen
+            name="image"
+            options={{ presentation: 'transparentModal', animation: 'fade', headerShown: false, contentStyle: { backgroundColor: 'transparent' } }}
+          />
           <Stack.Screen
             name="whats-new"
             options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}
