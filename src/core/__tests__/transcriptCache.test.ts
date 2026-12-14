@@ -296,4 +296,62 @@ describe('reading ahead the top of the Chats list', () => {
     expect(seen.map((r) => r.url.split('?')[0])).toEqual(['https://dash.example.com/api/sessions/s1/messages']);
     expect(server.sockets).toEqual([]);
   });
+
+  it('never pushes a chat out of a full memory to read ahead a guess', async () => {
+    const history: Record<string, HistoryMessage[]> = { guess: [user('1', 'G')] };
+    for (let i = 0; i < MAX_CACHED_CHATS; i++) history[`c${i}`] = [user('1', `chat ${i}`)];
+    const gw = fakeGateway(history);
+    const store = new ChatStore(gw);
+    for (let i = 0; i < MAX_CACHED_CHATS; i++) await store.load(`c${i}`);
+    gw.reads.length = 0;
+    store.prefetch(['guess']);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(gw.reads).toEqual([]);
+    expect(store.isLoaded('c0')).toBe(true);
+    expect(store.cachedChats()).toHaveLength(MAX_CACHED_CHATS);
+  });
+});
+
+describe('the chat on screen', () => {
+  it('is never forgotten to make room, however many chats open after it', async () => {
+    const history: Record<string, HistoryMessage[]> = {};
+    for (let i = 0; i <= MAX_CACHED_CHATS + 1; i++) history[`c${i}`] = [user('1', `chat ${i}`)];
+    const store = new ChatStore(fakeGateway(history));
+    await store.load('c0');
+    const hide = store.showing('c0');
+    for (let i = 1; i <= MAX_CACHED_CHATS + 1; i++) await store.load(`c${i}`);
+    expect(store.isLoaded('c0')).toBe(true);
+    hide();
+    await store.load('c1');
+    await store.load(`c${MAX_CACHED_CHATS + 1}`);
+    await store.load('c2');
+    await store.load('c3');
+    expect(store.isLoaded('c0')).toBe(false);
+  });
+
+  it('keeps a turn that started and finished during a slow re-read', async () => {
+    const gw = fakeGateway({ c1: [user('1', 'hi')] });
+    let turn!: { emit: (e: ChatEvent) => void; end: () => void };
+    gw.sendMessage = ((_id: string, _t: string, on: (e: ChatEvent) => void): StreamHandle => {
+      let end!: () => void;
+      const done = new Promise<void>((r) => (end = r));
+      turn = { emit: on, end };
+      return { done, abort: () => end() };
+    }) as Gateway['sendMessage'];
+    const store = new ChatStore(gw);
+    await store.load('c1');
+    let release!: () => void;
+    gw.holdReads(new Promise<void>((r) => (release = r)));
+    const reopening = store.load('c1');
+    store.send('c1', 'more');
+    turn.emit({ type: 'assistant.delta', delta: 'answer' });
+    turn.emit({ type: 'done' });
+    turn.end();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(store.get('c1').busy).toBe(false);
+    // The read started before the turn: its older transcript must not replace it.
+    release();
+    await reopening;
+    expect(texts(store, 'c1')).toEqual(['hi', 'more', 'answer']);
+  });
 });

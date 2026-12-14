@@ -1,5 +1,5 @@
 /**
- * Type while reconnecting (1.2.x, D92): one message held while a run's connection
+ * Type while reconnecting (1.2.x, D90): one message held while a run's connection
  * is down, sent only once the connection is back and the chat is idle.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -10,6 +10,7 @@ import type { Gateway, StreamHandle } from '../gateway';
 
 interface Turn {
   text: string;
+  files: string[];
   emit(e: ChatEvent): void;
   end(): void;
 }
@@ -19,10 +20,10 @@ function scripted() {
   const gateway = {
     kind: 'hermes',
     getMessages: async () => [],
-    sendMessage(_id: string, text: string, on: (e: ChatEvent) => void): StreamHandle {
+    sendMessage(_id: string, text: string, on: (e: ChatEvent) => void, files: { name: string }[] = []): StreamHandle {
       let end!: () => void;
       const done = new Promise<void>((r) => (end = r));
-      turns.push({ text, emit: on, end });
+      turns.push({ text, files: files.map((f) => f.name), emit: on, end });
       return { done, abort: () => end() };
     },
     stopRun: async () => undefined,
@@ -153,5 +154,104 @@ describe('a message held for the reconnect', () => {
     expect(saved.some((d) => Object.values(d).includes('next'))).toBe(false);
     store.dispose();
     expect(store.heldMessage('c')).toBeUndefined();
+  });
+
+  it('sends only its own text: files picked after it was held stay for the next message', async () => {
+    const { store, turns, turn } = await reconnecting();
+    store.holdUntilReconnected('c', 'next');
+    store.addFile('c', { kind: 'image', name: 'later.png', mime: 'image/png', base64: '', bytes: 0 });
+    turn.emit({ type: 'connection', state: 'live' });
+    turn.emit({ type: 'done' });
+    turn.end();
+    await flush();
+    expect(sentTexts(turns)).toEqual(['first', 'next']);
+    expect(turns[1]!.files).toEqual([]);
+    expect(store.files('c').map((f) => f.name)).toEqual(['later.png']);
+  });
+
+  it('is refused while messages are queued, so it can never jump ahead of them', async () => {
+    const { store, turns, turn } = await reconnecting();
+    expect(store.queue('c', 'queued first')).toBe(true);
+    expect(store.holdUntilReconnected('c', 'typed later')).toBe(false);
+    expect(store.heldMessage('c')).toBeUndefined();
+    // The screen adds it to the queue instead: order is kept.
+    expect(store.queue('c', 'typed later')).toBe(true);
+    turn.emit({ type: 'connection', state: 'live' });
+    turn.emit({ type: 'done' });
+    turn.end();
+    await flush();
+    expect(sentTexts(turns)).toEqual(['first', 'queued first']);
+    turns[1]!.emit({ type: 'done' });
+    turns[1]!.end();
+    await flush();
+    expect(sentTexts(turns)).toEqual(['first', 'queued first', 'typed later']);
+  });
+
+  it('goes back to the box when the reconnected run then fails', async () => {
+    const { store, turns, turn } = await reconnecting();
+    store.holdUntilReconnected('c', 'next');
+    turn.emit({ type: 'connection', state: 'live' });
+    turn.emit({ type: 'error', message: 'The model refused.' });
+    turn.emit({ type: 'done' });
+    turn.end();
+    await flush();
+    expect(sentTexts(turns)).toEqual(['first']);
+    expect(store.draft('c')).toBe('next');
+  });
+
+  it('goes back to the box when the run ends while still reconnecting', async () => {
+    const { store, turns, turn } = await reconnecting();
+    store.holdUntilReconnected('c', 'next');
+    turn.emit({ type: 'done' });
+    turn.end();
+    await flush();
+    expect(sentTexts(turns)).toEqual(['first']);
+    expect(store.draft('c')).toBe('next');
+  });
+
+  it('is never sent after the person presses Stop, even when the run then reports it completed', async () => {
+    const { store, turns, turn } = await reconnecting();
+    store.holdUntilReconnected('c', 'next');
+    turn.emit({ type: 'connection', state: 'live' });
+    await store.stop('c');
+    turn.emit({ type: 'run.terminal', status: 'completed' });
+    turn.emit({ type: 'done' });
+    turn.end();
+    await flush();
+    expect(sentTexts(turns)).toEqual(['first']);
+    expect(store.draft('c')).toBe('next');
+  });
+
+  it('goes back to the box when an approval is still waiting as the stream closes', async () => {
+    const { store, turns, turn } = await reconnecting();
+    store.holdUntilReconnected('c', 'next');
+    turn.emit({ type: 'connection', state: 'live' });
+    turn.emit({ type: 'done' });
+    // A late approval after the run said it was done, before the stream closed.
+    turn.emit({ type: 'approval.request', approval: { runId: 'r1', requestId: 'a2', command: 'rm y', choices: ['once', 'deny'] } });
+    turn.end();
+    await flush();
+    expect(sentTexts(turns)).toEqual(['first']);
+    expect(store.draft('c')).toBe('next');
+  });
+
+  it('goes back to the box at once when the connection returns to an approval that arrived while it was down', async () => {
+    const { store, turn } = await reconnecting();
+    store.holdUntilReconnected('c', 'next');
+    turn.emit({ type: 'approval.request', approval: { runId: 'r1', requestId: 'a3', command: 'rm z', choices: ['once', 'deny'] } });
+    expect(store.heldMessage('c')).toBe('next');
+    turn.emit({ type: 'connection', state: 'live' });
+    expect(store.heldMessage('c')).toBeUndefined();
+    expect(store.draft('c')).toBe('next');
+  });
+
+  it('keeps its chat in memory however many other chats are opened', async () => {
+    const { gateway } = scripted();
+    const store = new ChatStore(gateway);
+    store.dispatch('c', { type: 'connection', state: 'reconnecting' });
+    expect(store.holdUntilReconnected('c', 'next')).toBe(true);
+    for (let i = 0; i < 20; i++) await store.load(`other${i}`);
+    expect(store.cachedChats()).toContain('c');
+    expect(store.get('c').reconnecting).toBe(true);
   });
 });

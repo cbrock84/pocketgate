@@ -466,6 +466,36 @@ Rejected: B, mute never covers approvals (Conduit's rule), which ships an empty 
 
 Rejected: running mermaid.js or KaTeX inside the WebView (needs scripts on, against D85, and the Android navigation veto fails open); a remote rendering service (sends chat content off the phone); KaTeX to MathML (no native renderer for MathML).
 
+## D89. Archive is Done; pins live on the phone only
+
+2026-12-14, Fable council recommendation (overnight thread), owner card pending. Hermes has no archive: a session can only be renamed or deleted. So "archive" in the 1.2.x plan is the existing Done mark (D87), kept on the phone per gateway, and pins are a second mark of the same kind, also phone-only and cleared on Forget gateway. Neither ever calls the gateway, so neither can delete a chat. D94 records how pins were built under this recommendation.
+
+Rejected: a separate Archive list beside Done (two marks that both mean "out of my way", and a third section on a phone-sized Chats list).
+
+## D90. Saved chats open at once from memory; one message can wait for the reconnect
+
+2026-12-14, Fable council recommendation (overnight thread), owner card pending. Transcripts read this app session stay in memory for up to 20 chats, least recently opened forgotten first; never one on screen, running, waiting on the person, or holding queued or held messages. Opening a cached chat shows it at once while a fresh read runs behind it and is folded in without redrawing unchanged rows; a read that started before a turn added rows is dropped. The top three chats of the Chats list are read ahead by the same REST transcript read an open uses, never by attach, resume or send, and a read ahead never pushes out a chat already in memory. Nothing is written to disk, which keeps D48. While a run's connection is down, one message can be held in memory (never saved; an app restart drops it): it is sent only once the connection came back and the run then finished on its own. It goes back to the message box instead when the run failed, ended while still reconnecting, was stopped, waits on the person, or is still going three seconds after the reconnect. It sends only its own text, never files picked after it, and it is refused while messages are queued, so it cannot jump ahead of them; those go into the queue instead.
+
+Rejected: an encrypted disk cache (needs a change to the privacy notice, and tool output in a transcript can hold secrets); a plain disk cache (the same, without even the encryption).
+
+## D91. Video previews move to Later; PDFs preview on iOS
+
+2026-12-14, Fable council recommendation (overnight thread), owner card pending. The 1.2.x media item ships pictures and, on iPhone and iPad, PDFs (built as D95). Video previews move to Later.
+
+Rejected: previewing small videos now through a temporary file (the gateway returns a file as one whole-file base64 string inside JSON, with no streaming).
+
+## D92. A waiting question docks above the message box; every answer goes in one field
+
+2026-12-14, Fable council recommendation (overnight thread), owner card pending. While the agent waits on a question, the question docks above the message box so it stays reachable while the person reads further up, and a tap brings its card on screen. A question in several parts is answered with every part sent together in the one answer field Hermes accepts, since one answer settles the prompt.
+
+Rejected: saying the agent keeps working while it waits (Hermes blocks the run on a question, and nothing on the wire shows otherwise); stepping through the parts one at a time (the first answer would settle the prompt and drop the rest).
+
+## D93. Compress stays demo-only until one live test
+
+2026-12-14, Fable council recommendation (overnight thread), owner card pending. Compress now is offered only where the gateway client has `compress()`, which today is the demo gateway; the dashboard client has none. It is added for live gateways only after one test against a live Hermes gateway, because Hermes gives a chat a new session id when it compresses (`tui_gateway/session_compression.py`, `_sync_session_key_after_compress`) and this app keys every chat by the old id.
+
+Rejected: adding it to the dashboard client now, untested on a live gateway (the session id change would leave the chat keyed by an id the gateway no longer uses).
+
 ## D94. Pins live on the phone; a message's long press opens a menu
 
 2026-12-14, engineering decision (overnight thread, 1.2.x batch 1), within D89's recommended option (pending Chris's card). Hermes sessions carry only a title (rename and delete are the only writes), so pins are kept on the phone per gateway, like Done (D87), and are cleared with it on Forget gateway. Pinned chats sit in a Pinned section in the order pinned, newest first, whatever happens in them; a pinned chat waiting on the person shows once, under Needs you, then returns. Done is not offered on a pinned chat (pinning clears Done). Unpinning only removes the pin and never reaches the delete path, which a test enforces. A message's long press now opens a menu (Quote, Copy, Edit and resend) instead of going straight to Edit; on web, which has no native menu, it still opens Edit.

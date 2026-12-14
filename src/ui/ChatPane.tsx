@@ -239,6 +239,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     void chats.load(id);
     void chats.refreshUsage(id);
   }, [chats, id]);
+  // While shown, this chat is never forgotten to make room for another.
+  useEffect(() => chats.showing(id), [chats, id]);
 
   const state = chats.get(id);
   const loadError = chats.loadError(id);
@@ -367,7 +369,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
       input: 'enter',
       modifiers: ['cmd'],
       title: 'Send',
-      run: () => (chats.get(id).reconnecting ? holdDraft() : chats.get(id).busy ? queueDraft() : send()),
+      run: () => (chats.get(id).reconnecting && chats.queued(id).length === 0 ? holdDraft() : chats.get(id).busy ? queueDraft() : send()),
     },
     { input: '.', modifiers: ['cmd'], title: 'Stop the run', run: () => void chats.stop(id) },
     { input: 'l', modifiers: ['cmd'], title: 'Focus message', run: () => input.current?.focus() },
@@ -828,12 +830,18 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
         ) : null}
         {state.busy && canSend && state.reconnecting ? (
           // The connection is down: no steering over it. One message can wait for it instead.
-          held === undefined ? (
+          held !== undefined ? null : queued.length > 0 ? (
+            // Messages already queued go first, so this one joins them instead of jumping ahead.
+            <View style={styles.busyActions}>
+              <Text style={styles.busyHint}>Connection is down</Text>
+              <Button label="Queue" compact onPress={queueDraft} accessibilityLabel="Queue: send after the messages already waiting" />
+            </View>
+          ) : (
             <View style={styles.busyActions}>
               <Text style={styles.busyHint}>Connection is down</Text>
               <Button label="Send when reconnected" compact onPress={holdDraft} accessibilityLabel="Send when reconnected: sends once the connection is back and the agent is free" />
             </View>
-          ) : null
+          )
         ) : state.busy && canSend ? (
           <View style={styles.busyActions}>
             <Text style={styles.busyHint}>While it works</Text>
