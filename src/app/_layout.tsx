@@ -91,6 +91,7 @@ function RootStack() {
           <Stack.Screen name="chat/[id]" options={{ title: 'Chat' }} />
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
           <Stack.Screen name="alerts" options={{ title: 'Alerts' }} />
+          <Stack.Screen name="gateway-access" options={{ title: 'Proxy sign-in' }} />
           <Stack.Screen
             name="model"
             options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}

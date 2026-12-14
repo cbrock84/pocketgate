@@ -1,7 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import { fetch as expoFetch } from 'expo/fetch';
 import { usePathname } from 'expo-router';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { initialBookRead, offerStartOver, readFailed, readStarted, readSucceeded, type BookRead } from '../core/bookRead';
@@ -10,6 +10,7 @@ import { DashboardLogin, revokeSession, type DashboardTokens, type PkceTools } f
 import { DashboardClient } from '../core/dashboardClient';
 import { startBackgroundResync } from '../core/resyncTimer';
 import { DemoGateway } from '../core/demoGateway';
+import { socketHeaders, withAccess, type GatewayAccess } from '../core/gatewayAccess';
 import type { Gateway } from '../core/gateway';
 import {
   activeGateway,
@@ -25,6 +26,7 @@ import {
   leave,
   renameGateway,
   setAlertId,
+  setAccess as setAccessOf,
   saveGateway,
   switchGateway,
   type GatewayBook,
@@ -33,6 +35,7 @@ import {
 import { GatewaySwitch, type CommitResult, type OpenGateway } from '../core/gatewaySwitch';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
 import { refuseRedirects } from '../core/noRedirects';
+import { refuseSocketRedirects } from '../../modules/pocketgate-keys';
 import type { OpenSocket } from '../core/rpcSocket';
 import { loadAllowLock } from './allowLock';
 import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
@@ -45,7 +48,36 @@ import { clearPendingQuick } from './quickActions';
 // expo/fetch streams response bodies on iOS and Android; the global fetch does not.
 // Every gateway request refuses redirects (D31); the sign-in step that needs one asks for 'manual'.
 export const streamingFetch = refuseRedirects(expoFetch as unknown as FetchLike);
-const openSocket: OpenSocket = (url) => new WebSocket(url) as unknown as ReturnType<OpenSocket>;
+
+/**
+ * The fetch for one gateway: its proxy headers (D103) go on requests to its own address and nowhere else.
+ * Use it for every request to a gateway, including sign-in and sign-out.
+ */
+export function fetchFor(baseUrl: string, access: GatewayAccess | undefined): FetchLike {
+  return withAccess(streamingFetch, baseUrl, access);
+}
+
+/**
+ * React Native's WebSocket takes headers for the upgrade request on iOS and Android (third argument,
+ * read by RCTWebSocketModule and WebSocketModule); the DOM typings in scope do not declare it.
+ */
+const NativeSocket = WebSocket as unknown as new (url: string, protocols: undefined, options: { headers: Record<string, string> }) => WebSocket;
+
+/**
+ * D103: proxy headers go on the upgrade only where a redirect cannot carry them to another host. On Android
+ * that needs the native guard in modules/pocketgate-keys (OkHttp follows redirects otherwise); it is
+ * installed again just before each socket opens, and a build without it opens the socket with no headers.
+ */
+function socketPlatform() {
+  return { os: Platform.OS, redirectsRefused: Platform.OS === 'android' && refuseSocketRedirects() };
+}
+
+function openSocketFor(baseUrl: string, access: GatewayAccess | undefined): OpenSocket {
+  return (url) => {
+    const headers = socketHeaders(url, baseUrl, access, socketPlatform());
+    return (headers ? new NativeSocket(url, undefined, { headers }) : new WebSocket(url)) as unknown as ReturnType<OpenSocket>;
+  };
+}
 
 /** PKCE for the dashboard sign-in (D13), from the platform's secure random source. */
 export const pkce: PkceTools = {
@@ -56,15 +88,17 @@ export const pkce: PkceTools = {
 
 /** `onRenew` receives a signed-in gateway's rotated tokens so they can be saved. */
 export function gatewayFor(saved: Omit<SavedGateway, 'id' | 'name'>, onRenew?: (tokens: DashboardTokens) => void): Gateway {
-  if (saved.transport === 'api') return new HermesClient({ baseUrl: saved.baseUrl, apiKey: saved.secret, fetch: streamingFetch });
-  if (!saved.login) return new DashboardClient({ baseUrl: saved.baseUrl, token: saved.secret, fetch: streamingFetch, openSocket });
+  const fetch = fetchFor(saved.baseUrl, saved.access);
+  const openSocket = openSocketFor(saved.baseUrl, saved.access);
+  if (saved.transport === 'api') return new HermesClient({ baseUrl: saved.baseUrl, apiKey: saved.secret, fetch });
+  if (!saved.login) return new DashboardClient({ baseUrl: saved.baseUrl, token: saved.secret, fetch, openSocket });
   const login = new DashboardLogin({
     baseUrl: saved.baseUrl,
-    fetch: streamingFetch,
+    fetch,
     tokens: { accessToken: saved.secret, refreshToken: saved.login.refreshToken, provider: saved.login.provider },
     onRenew,
   });
-  return new DashboardClient({ baseUrl: saved.baseUrl, login, fetch: streamingFetch, openSocket });
+  return new DashboardClient({ baseUrl: saved.baseUrl, login, fetch, openSocket });
 }
 
 export type Profile = { mode: 'hermes'; gateway: SavedGateway } | { mode: 'demo' };
@@ -93,6 +127,8 @@ interface GatewayContextValue {
   /** Close the gateway in use and open another (D102). */
   switchTo(id: string): Promise<void>;
   rename(id: string, name: string): Promise<void>;
+  /** Set or clear a gateway's proxy sign-in (D103). The gateway reopens with it if it is the one in use. */
+  setAccess(id: string, access: GatewayAccess | undefined): Promise<void>;
   /** Remember the alert id a gateway's Pocketgate plugin uses (D59). */
   rememberAlertId(id: string, alertId: string): Promise<void>;
   /** Forget a gateway; forgetting the one in use opens the first one left. Resolves to the new book. */
@@ -269,6 +305,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
         }),
       switchTo: (id) => commit((b) => switchGateway(b, id)),
       rename: (id, name) => commit((b) => renameGateway(b, id, name)),
+      setAccess: (id, access) => commit((b) => setAccessOf(b, id, access)),
       rememberAlertId: (id, alertId) => commit((b) => (b.gateways.find((x) => x.id === id)?.alertId === alertId ? b : setAlertId(b, id, alertId))),
       forget: async (id) => {
         let removed: SavedGateway | undefined;
@@ -284,7 +321,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
         // A signed-in dashboard also ends this device's session on the gateway, best effort.
         if (removed?.login) {
           const tokens = { accessToken: removed.secret, refreshToken: removed.login.refreshToken, provider: removed.login.provider };
-          void revokeSession({ baseUrl: removed.baseUrl, fetch: streamingFetch, tokens });
+          void revokeSession({ baseUrl: removed.baseUrl, fetch: fetchFor(removed.baseUrl, removed.access), tokens });
         }
         return next;
       },

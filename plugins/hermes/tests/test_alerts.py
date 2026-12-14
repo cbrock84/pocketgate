@@ -17,6 +17,8 @@ A = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = A
 spec.loader.exec_module(A)
 
+ADDRESS_VECTORS = json.loads((HERE / "address_vectors.json").read_text(encoding="utf-8"))
+
 
 class FakeClock:
     def __init__(self):
@@ -123,6 +125,21 @@ class ComposeTests(unittest.TestCase):
     def test_label_prefixes_the_body(self):
         a = A.compose(approval(), ntfy_settings(label="Home server"))
         self.assertTrue(a.body.startswith("Home server: "))
+
+    def test_a_label_that_reads_as_an_address_is_left_out(self):
+        # D99, D105: an alert names a gateway by its saved name, never by its address. The vectors are shared
+        # with the app's own test (src/core/__tests__/hostAlerts.test.ts), so the two rules cannot drift.
+        for label in ADDRESS_VECTORS["address"]:
+            with self.subTest(label=label):
+                self.assertTrue(A.looks_like_address(label))
+                a = A.compose(approval(), ntfy_settings(label=label))
+                self.assertEqual(a.body, A.KIND_BODY["approval"])
+                self.assertNotIn(label.lower(), (a.title + a.body).lower())
+        for label in ADDRESS_VECTORS["notAddress"]:
+            with self.subTest(label=label):
+                self.assertFalse(A.looks_like_address(label))
+                if label:
+                    self.assertTrue(A.compose(approval(), ntfy_settings(label=label)).body.startswith(label + ": "))
 
 
 class SendTests(unittest.TestCase):

@@ -149,11 +149,13 @@ export default function Settings() {
                   actions={[
                     { id: 'rename', title: 'Rename', image: 'pencil' },
                     { id: 'edit', title: g.login ? 'Sign in again' : 'Change address or key', image: 'slider.horizontal.3' },
+                    { id: 'access', title: g.access ? 'Proxy sign-in (on)' : 'Proxy sign-in', image: 'lock.shield' },
                     { id: 'forget', title: g.login ? 'Sign out' : 'Forget', image: 'trash', attributes: { destructive: true } },
                   ]}
                   onPressAction={({ nativeEvent }) => {
                     if (nativeEvent.event === 'rename') promptRename(g);
                     else if (nativeEvent.event === 'edit') router.push({ pathname: '/connect', params: { edit: g.id } });
+                    else if (nativeEvent.event === 'access') router.push({ pathname: '/gateway-access', params: { id: g.id } });
                     else if (nativeEvent.event === 'forget') confirmForget(g);
                   }}
                 >

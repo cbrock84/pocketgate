@@ -17,6 +17,8 @@ interface PocketgateKeysNative {
   addListener(event: 'onQuickAction', listener: () => void): EventSubscription;
   /** iOS only: the Home Screen quick action chosen and not yet handled, once (D96). Android quick actions arrive as links. */
   takeQuickAction?(): string | null;
+  /** Android only: stop websocket upgrades following redirects (D103). True once in place. */
+  refuseSocketRedirects?(): boolean;
 }
 
 /** Null in Expo Go, on web and in tests: shortcuts are an extra, never required. */
@@ -44,4 +46,17 @@ export function addQuickActionListener(listener: () => void): () => void {
   if (!native?.takeQuickAction) return () => undefined;
   const sub = native.addListener('onQuickAction', listener);
   return () => sub.remove();
+}
+
+/**
+ * Android: turn off redirects for React Native's websockets, so proxy headers on an upgrade can never be
+ * carried to the host a 3xx points at (D103). True only when the native guard says it is in place; false in
+ * Expo Go, on iOS and web, in tests, and on a build without it.
+ */
+export function refuseSocketRedirects(): boolean {
+  try {
+    return native?.refuseSocketRedirects?.() === true;
+  } catch {
+    return false;
+  }
 }

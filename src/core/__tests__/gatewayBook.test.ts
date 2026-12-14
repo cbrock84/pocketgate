@@ -14,7 +14,9 @@ import {
   MAX_GATEWAYS,
   parseBook,
   renameGateway,
+  sameConnection,
   saveGateway,
+  setAccess,
   switchGateway,
   updateTokens,
 } from '../gatewayBook';
@@ -239,5 +241,50 @@ describe('reading the stored book', () => {
     expect(parseBook(null)).toEqual(emptyBook);
     expect(parseBook('{not json')).toEqual(emptyBook);
     expect(parseBook(JSON.stringify({ gateways: [], activeId: 'gone' })).activeId).toBeNull();
+  });
+});
+
+describe('proxy sign-in kept with its gateway (D103)', () => {
+  const STORED_1_2 =
+    '{"gateways":[{"id":"gw-mfx1k2-a1b2c3","name":"VPS","baseUrl":"https://hermes.example.com","secret":"at-live","transport":"dashboard","login":{"refreshToken":"rt-live","provider":"basic","username":"chris"},"alertId":"0123456789abcdef"},{"id":"gw-b","name":"Home","baseUrl":"https://home.ts.net","secret":"k1","transport":"api"}],"activeId":"gw-b","demo":false}';
+  const access = { cloudflare: { clientId: 'id.access', clientSecret: 'cf-secret' }, headers: [{ name: 'X-Proxy-Key', value: 'pk' }] };
+
+  it('reads a 1.2 book with no proxy sign-in and writes it back byte for byte, through every change that leaves it alone', () => {
+    const book = parseBook(STORED_1_2);
+    expect(book.gateways.every((g) => !('access' in g))).toBe(true);
+    expect(JSON.stringify(book)).toBe(STORED_1_2);
+    // Signing in again at the same address writes no access key (a save has always put the id last).
+    const resaved = saveGateway(book, { name: 'Home', baseUrl: 'https://home.ts.net', secret: 'k1', transport: 'api' });
+    expect(resaved).toEqual(JSON.parse(STORED_1_2));
+    expect(JSON.stringify(resaved)).not.toContain('access');
+    expect(JSON.stringify(setAccess(book, 'gw-b', undefined))).toBe(STORED_1_2);
+    expect(JSON.stringify(setAccess(book, 'gw-b', {}))).toBe(STORED_1_2);
+  });
+
+  it('stores it on its entry and reads it back', () => {
+    const book = setAccess(parseBook(STORED_1_2), 'gw-b', access);
+    expect(book.gateways.find((g) => g.id === 'gw-b')?.access).toEqual(access);
+    expect(book.gateways.find((g) => g.id === 'gw-mfx1k2-a1b2c3')?.access).toBeUndefined();
+    expect(parseBook(JSON.stringify(book))).toEqual(book);
+  });
+
+  it('keeps it when the same address signs in again, and drops it for a new address', () => {
+    const book = setAccess(parseBook(STORED_1_2), 'gw-b', access);
+    const again = saveGateway(book, { name: '', baseUrl: 'https://home.ts.net', secret: 'k2', transport: 'api' });
+    expect(again.gateways.find((g) => g.id === 'gw-b')?.access).toEqual(access);
+    const moved = saveGateway(book, { id: 'gw-b', name: '', baseUrl: 'https://elsewhere.example.com', secret: 'k2', transport: 'api' });
+    expect(moved.gateways.find((g) => g.id === 'gw-b')?.baseUrl).toBe('https://elsewhere.example.com');
+    expect(moved.gateways.find((g) => g.id === 'gw-b')?.access).toBeUndefined();
+    // An empty entry given clears it.
+    const cleared = saveGateway(book, { name: '', baseUrl: 'https://home.ts.net', secret: 'k2', transport: 'api', access: {} });
+    expect(cleared.gateways.find((g) => g.id === 'gw-b')?.access).toBeUndefined();
+  });
+
+  it('reopens the gateway in use when its proxy sign-in changes', () => {
+    const book = parseBook(STORED_1_2);
+    const current = activeGateway(book)!;
+    expect(sameConnection(current, setAccess(book, 'gw-b', access))).toBe(false);
+    const withIt = setAccess(book, 'gw-b', access);
+    expect(sameConnection(activeGateway(withIt)!, setAccess(withIt, 'gw-b', JSON.parse(JSON.stringify(access))))).toBe(true);
   });
 });

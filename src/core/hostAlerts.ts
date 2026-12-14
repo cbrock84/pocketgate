@@ -9,6 +9,8 @@
  */
 
 import type { GatewayBook } from './gatewayBook';
+import { revealHidden } from './hiddenText';
+import { hostName } from './tailnet';
 
 export type AlertService = 'ntfy' | 'pushover' | '';
 
@@ -225,4 +227,83 @@ export function changeFrom(before: HostAlertsView, form: {
     change.finished_after_minutes = form.finishedAfterMinutes;
   }
   return change;
+}
+
+/**
+ * Whether text reads as an address (D99, D105): a URL, an email-style
+ * user@host, an IP address, `localhost`, a dotted host name such as
+ * `box.tail1234.ts.net`, a name with a port such as `nas:8642`, or this
+ * gateway's own host. Alerts pass through ntfy or Pushover and Apple and show
+ * on the Lock Screen, so a name that reads as one is never put in them.
+ *
+ * The text is NFKC-normalized and fullwidth forms folded first (so `box．ts．net`
+ * and fullwidth digits read as what they look like), then split on every
+ * character a host name cannot hold, and each piece is tested, so no
+ * punctuation (`<box.ts.net>`, `box.ts.net,home`, `Home:box.ts.net`) hides one.
+ * The host plugin applies the same rule (`looks_like_address` in
+ * plugins/hermes/pocketgate/pocketgate_alerts.py); both are tested against
+ * plugins/hermes/tests/address_vectors.json.
+ */
+export function looksLikeAddress(text: string, baseUrl?: string): boolean {
+  const t = foldForAddress(text).trim();
+  if (t === '') return false;
+  if (t.includes('://') || t.includes('@')) return true;
+  if (IPV4_IN_TEXT.test(t)) return true;
+  for (const token of t.split(/[^a-z0-9.:%[\]-]+/)) {
+    if (tokenIsAddress(token)) return true;
+  }
+  if (baseUrl) {
+    const host = hostName(baseUrl);
+    if (host !== '' && t.includes(host)) return true;
+  }
+  return false;
+}
+
+/** NFKC, fullwidth ASCII folded to ASCII, the ideographic full stops read as dots, lower case. */
+function foldForAddress(text: string): string {
+  let t = text;
+  try {
+    t = t.normalize('NFKC');
+  } catch {
+    // A runtime without normalization still gets the fullwidth fold below.
+  }
+  return t
+    .replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
+    .replace(/[\u3002\uff61]/g, '.')
+    .toLowerCase();
+}
+
+/** Four dotted numbers that are not part of a longer dotted run (a version such as 1.2.3.4.5), a trailing dot allowed. */
+const IPV4_IN_TEXT = /(?:^|[^0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?=$|[^0-9.]|\.(?:$|[^0-9]))/;
+const IPV4 = /^[0-9]{1,3}(?:\.[0-9]{1,3}){3}$/;
+const IPV6 = /^\[?[0-9a-f:.]+(?:%[a-z0-9]+)?\]?(?::[0-9]+)?$/;
+const HOST = /^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
+const LABEL_PORT = /^[a-z][a-z0-9-]*:[0-9]{1,5}$/;
+
+function tokenIsAddress(token: string): boolean {
+  const w = token.replace(/^[.-]+|[.-]+$/g, '');
+  if (w === '') return false;
+  // IPv6, bracketed or not: hex groups and at least two colons.
+  if (IPV6.test(w) && (w.match(/:/g) ?? []).length >= 2 && /[0-9a-f]/.test(w)) return true;
+  if (LABEL_PORT.test(w)) return true;
+  for (const piece of w.split(/[:[\]]+/)) {
+    const p = piece.replace(/^[.-]+|[.-]+$/g, '');
+    if (p === 'localhost' || p.endsWith('.localhost')) return true;
+    if (IPV4.test(p) || HOST.test(p)) return true;
+  }
+  return false;
+}
+
+export const ALERT_NAME_IS_ADDRESS =
+  'This gateway’s name reads as an address. Rename it in Settings to name it in alerts: alerts never show a gateway’s address.';
+
+/**
+ * The gateway label the host plugin puts in alerts: this gateway's saved name,
+ * or nothing (D99). Never its address, and never a name that reads as one,
+ * which is what a gateway saved without a name is called (its host name).
+ */
+export function alertLabelFor(gateway: { name: string; baseUrl: string }, on: boolean): { label: string; problem: string | null } {
+  const name = gateway.name.trim();
+  const problem = looksLikeAddress(name, gateway.baseUrl) || revealHidden(name).hidden > 0 ? ALERT_NAME_IS_ADDRESS : null;
+  return { label: on && !problem ? name.slice(0, 40) : '', problem };
 }

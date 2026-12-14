@@ -1,3 +1,5 @@
+import { isEmptyAccess, parseAccess, sameAccess, type GatewayAccess } from './gatewayAccess';
+
 /**
  * The saved gateways (D10) and which one is in use.
  *
@@ -24,6 +26,12 @@ export interface SavedGateway {
   login?: { refreshToken: string; provider: string; username: string };
   /** The random id this host's Pocketgate plugin puts in its alert links (D59). Not a secret. */
   alertId?: string;
+  /**
+   * Proxy sign-in in front of this gateway (D98, D103): a Cloudflare Access
+   * service token and custom headers. Sent only to `baseUrl`. Absent when
+   * there is none, so a book saved by 1.2 writes back unchanged.
+   */
+  access?: GatewayAccess;
 }
 
 export interface GatewayBook {
@@ -100,7 +108,17 @@ export function saveGateway(book: GatewayBook, input: Omit<SavedGateway, 'id'> &
   const existing = entryFor(book, input);
   const name = input.name.trim() || existing?.name || hostOf(input.baseUrl);
   const alertId = input.alertId ?? existing?.alertId;
-  const entry: SavedGateway = { ...input, id: existing?.id ?? input.id ?? newGatewayId(), name, ...(alertId ? { alertId } : {}) };
+  // Proxy headers stay with the address they were saved for: a new address starts without them (D103).
+  // An empty entry given clears them.
+  const { access: given, ...rest } = input;
+  const access = given !== undefined ? given : existing?.baseUrl === input.baseUrl ? existing.access : undefined;
+  const entry: SavedGateway = {
+    ...rest,
+    id: existing?.id ?? input.id ?? newGatewayId(),
+    name,
+    ...(alertId ? { alertId } : {}),
+    ...(isEmptyAccess(access) ? {} : { access }),
+  };
   const gateways = existing
     ? book.gateways.map((g) => (g.id === existing.id ? entry : g))
     : [...book.gateways, entry];
@@ -118,6 +136,19 @@ const ALERT_ID = /^[a-f0-9]{16}$/;
 export function setAlertId(book: GatewayBook, id: string, alertId: string): GatewayBook {
   if (!ALERT_ID.test(alertId)) return book;
   return { ...book, gateways: book.gateways.map((g) => (g.id === id ? { ...g, alertId } : g)) };
+}
+
+/** Set or clear a saved gateway's proxy sign-in (D103). An empty entry clears it. */
+export function setAccess(book: GatewayBook, id: string, access: GatewayAccess | undefined): GatewayBook {
+  return {
+    ...book,
+    gateways: book.gateways.map((g) => {
+      if (g.id !== id) return g;
+      const { access: _dropped, ...rest } = g;
+      void _dropped;
+      return isEmptyAccess(access) ? rest : { ...rest, access };
+    }),
+  };
 }
 
 export function renameGateway(book: GatewayBook, id: string, name: string): GatewayBook {
@@ -172,13 +203,13 @@ export function handedOverChat(params: { open?: string; scope?: string }, scope:
 /**
  * Whether `next` keeps the connection `current` has open, so its streams can
  * stay. A rename or a new alert id keeps it; another gateway, demo mode, or a
- * new address, key or kind closes it.
+ * new address, key, kind or proxy sign-in closes it.
  */
 export function sameConnection(current: SavedGateway | 'demo' | null, next: GatewayBook): boolean {
   if (current === null) return false;
   if (current === 'demo') return next.demo;
   const g = activeGateway(next);
-  return !!g && g.id === current.id && g.secret === current.secret && g.baseUrl === current.baseUrl && g.transport === current.transport;
+  return !!g && g.id === current.id && g.secret === current.secret && g.baseUrl === current.baseUrl && g.transport === current.transport && sameAccess(g.access, current.access);
 }
 
 /**
@@ -242,11 +273,17 @@ export function parseBook(raw: string | null): GatewayBook {
         transport: g.transport,
         ...loginOf(g.login),
         ...(typeof g.alertId === 'string' && ALERT_ID.test(g.alertId) ? { alertId: g.alertId } : {}),
+        ...accessOf(g.access),
       });
     }
   }
   const activeId = typeof o.activeId === 'string' && gateways.some((g) => g.id === o.activeId) ? o.activeId : null;
   return { gateways, activeId, demo: o.demo === true };
+}
+
+function accessOf(raw: unknown): Pick<SavedGateway, 'access'> {
+  const access = parseAccess(raw);
+  return access ? { access } : {};
 }
 
 function loginOf(raw: unknown): Pick<SavedGateway, 'login'> {
