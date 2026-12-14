@@ -35,7 +35,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-PLUGIN_VERSION = "1.2.0"
+PLUGIN_VERSION = "1.2.1"
 SETTINGS_VERSION = 2
 SETTINGS_FILE = "alerts.json"
 STATUS_FILE = "status.json"
@@ -460,6 +460,36 @@ class Alert:
     link: Optional[str]
 
 
+_IPV4_IN_TEXT = re.compile(r"(?:^|[^\d.])\d{1,3}(?:\.\d{1,3}){3}(?:$|[^\d.])")
+_IPV6_WORD = re.compile(r"^\[?[0-9a-f:.]+\]?(?::\d+)?$")
+_HOST_WORD = re.compile(r"^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*[a-z0-9]\.?(?::\d+)?(?:/\S*)?$")
+
+
+def looks_like_address(text: str) -> bool:
+    """Whether a label reads as an address: a URL, user@host, an IP, localhost or a dotted host name (D99).
+
+    Alerts pass through ntfy or Pushover and Apple and show on the Lock Screen, so such a label is left
+    out of them. The app applies the same rule (looksLikeAddress, src/core/hostAlerts.ts) before it saves
+    a label, and also refuses its gateway's own host; this is the host's own check for labels set by hand.
+    """
+    t = text.strip().lower()
+    if not t:
+        return False
+    if "://" in t or "@" in t:
+        return True
+    if _IPV4_IN_TEXT.search(t):
+        return True
+    for word in t.split():
+        w = re.sub(r"^[(\"'\[]+|[)\"'\],;!?]+$", "", word)
+        if w == "localhost" or w.endswith(".localhost"):
+            return True
+        if _IPV6_WORD.match(w) and w.count(":") >= 2 and re.search(r"[0-9a-f]", w):
+            return True
+        if _HOST_WORD.match(w):
+            return True
+    return False
+
+
 def compose(payload: dict, s: Settings, chat_title: str = "") -> Alert:
     """The alert's words. Never the prompt itself: that can hold a command or a path."""
     kind = payload.get("kind", "")
@@ -468,7 +498,8 @@ def compose(payload: dict, s: Settings, chat_title: str = "") -> Alert:
     named = _clean_text(chat_title, MAX_TITLE) if s.name_chat else ""
     if named:
         title = named
-    if s.label:
+    # The gateway's saved name, never its address (D99).
+    if s.label and not looks_like_address(s.label):
         body = f"{s.label}: {body}"
     return Alert(title=title, body=body, link=alert_link(s, str(payload.get("session_id") or "")))
 

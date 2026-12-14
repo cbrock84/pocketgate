@@ -124,6 +124,27 @@ class ComposeTests(unittest.TestCase):
         a = A.compose(approval(), ntfy_settings(label="Home server"))
         self.assertTrue(a.body.startswith("Home server: "))
 
+    def test_a_label_that_reads_as_an_address_is_left_out(self):
+        # D99: an alert names a gateway by its saved name, never by its address.
+        for label in (
+            "box.tail1234.ts.net",
+            "https://box.example.com",
+            "Home (box.example.com)",
+            "100.101.102.103",
+            "10.0.0.5:8443",
+            "fd7a:115c:a1e0::1",
+            "[::1]",
+            "localhost",
+            "me@box",
+        ):
+            with self.subTest(label=label):
+                a = A.compose(approval(), ntfy_settings(label=label))
+                self.assertEqual(a.body, A.KIND_BODY["approval"])
+                self.assertNotIn(label.lower(), (a.title + a.body).lower())
+        for label in ("Home", "Home server", "VPS 2", "Mac mini", "Work: lab"):
+            with self.subTest(label=label):
+                self.assertTrue(A.compose(approval(), ntfy_settings(label=label)).body.startswith(label + ": "))
+
 
 class SendTests(unittest.TestCase):
     def test_ntfy_request(self):

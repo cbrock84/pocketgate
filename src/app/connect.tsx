@@ -5,11 +5,14 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { signIn, type DashboardTokens } from '../core/dashboardAuth';
+import { isConnectLink, prefillFromLink } from '../core/connectLink';
 import { detectTransport } from '../core/detect';
+import { accessFromForm, formFromAccess, type AccessForm, type GatewayAccess } from '../core/gatewayAccess';
 import { addressTakenBy, addressTakenMessage, canSaveGateway, GATEWAY_LIMIT_MESSAGE, type SavedGateway } from '../core/gatewayBook';
 import { hasPairingParams, outsideLinkNotice, parsePairing, reviewPairing, type Pairing } from '../core/pairing';
 import { normalizeBaseUrl } from '../core/url';
-import { gatewayFor, pkce, streamingFetch, useGatewayContext } from '../platform/GatewayProvider';
+import { fetchFor, gatewayFor, pkce, useGatewayContext } from '../platform/GatewayProvider';
+import { AccessEditor } from '../ui/AccessEditor';
 import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
 import { useReduceMotion } from '../ui/motion';
@@ -36,9 +39,9 @@ export default function Connect() {
   const headerHeight = useHeaderHeight();
   const params = useLocalSearchParams<Record<string, string>>();
   // Opened from a gateway's menu in Settings: the saved entry is replaced, even at a new address.
-  // A pairing link never edits a saved entry, whatever it carries (D31).
-  const editing =
-    typeof params.edit === 'string' && !hasPairingParams(params) ? (book.gateways.find((g) => g.id === params.edit) ?? null) : null;
+  // A pairing link or an address link never edits a saved entry, whatever it carries (D31, D104).
+  const fromLink = hasPairingParams(params) || isConnectLink(params);
+  const editing = typeof params.edit === 'string' && !fromLink ? (book.gateways.find((g) => g.id === params.edit) ?? null) : null;
   const [scanning, setScanning] = useState(false);
   const [manual, setManual] = useState(editing !== null);
   const [setup, setSetup] = useState(false);
@@ -53,6 +56,11 @@ export default function Connect() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // D103: a Cloudflare Access token or proxy headers, for a gateway behind a sign-in proxy. Untouched, the
+  // entry saved at the address being connected keeps its own.
+  const [proxyOpen, setProxyOpen] = useState(false);
+  const [accessForm, setAccessForm] = useState<AccessForm>(() => formFromAccess(editing?.access));
+  const [accessTouched, setAccessTouched] = useState(false);
   // The last link handled, so a second, different link opened while this screen is up is not ignored.
   const lastLink = useRef<string | null>(null);
   // D31: a scanned or pasted code waits here until the person confirms. Nothing is sent before that.
@@ -65,6 +73,18 @@ export default function Connect() {
     animate();
     setStep(next);
   };
+
+  /**
+   * The proxy sign-in to use for an address: what the form says once it was touched, else what the entry
+   * saved at that address has. Saved values are never carried to a different address (D103).
+   */
+  function accessFor(baseUrl: string): { ok: true; access: GatewayAccess | undefined } | { ok: false; message: string } {
+    const saved = book.gateways.find((g) => g.baseUrl === baseUrl)?.access;
+    if (!accessTouched) return { ok: true, access: saved };
+    const result = accessFromForm(saved, accessForm);
+    // Explicitly empty, so a cleared form clears what was saved.
+    return result.ok ? { ok: true, access: result.access ?? {} } : result;
+  }
 
   /** Test a gateway, keep the newest tokens a refresh may have rotated, save it, and open it. */
   async function finish(saved: Omit<SavedGateway, 'id' | 'name'>, label: string) {
@@ -115,6 +135,10 @@ export default function Connect() {
       // Another saved gateway's code scanned on this one's edit screen would leave two entries at one address.
       const taken = addressTakenBy(book, { id: editing?.id, baseUrl: p.baseUrl });
       if (taken) return setMessage(addressTakenMessage(taken));
+      const chosen = accessFor(p.baseUrl);
+      if (!chosen.ok) return setMessage(chosen.message);
+      const access = chosen.access;
+      const fetch = fetchFor(p.baseUrl, access);
       if (p.kind === 'tokens') {
         return finish(
           {
@@ -122,25 +146,27 @@ export default function Connect() {
             secret: p.accessToken,
             transport: 'dashboard',
             login: { refreshToken: p.refreshToken, provider: p.provider, username: p.username },
+            access,
           },
           p.name,
         );
       }
-      const detected = await detectTransport(streamingFetch, p.baseUrl);
+      const detected = await detectTransport(fetch, p.baseUrl);
       if (!detected.ok) return setMessage(detected.message);
       if (p.kind === 'key') {
         if (detected.transport === 'dashboard' && detected.signIn) {
           return setMessage('This dashboard needs a sign-in code. On your gateway, run pocketgate-pair without --key.');
         }
-        return finish({ baseUrl: p.baseUrl, secret: p.key, transport: detected.transport }, p.name);
+        return finish({ baseUrl: p.baseUrl, secret: p.key, transport: detected.transport, access }, p.name);
       }
-      const tokens = await signIn({ baseUrl: p.baseUrl, fetch: streamingFetch, pkce, username: p.username, password: p.password });
+      const tokens = await signIn({ baseUrl: p.baseUrl, fetch, pkce, username: p.username, password: p.password });
       return finish(
         {
           baseUrl: p.baseUrl,
           secret: tokens.accessToken,
           transport: 'dashboard',
           login: { refreshToken: tokens.refreshToken, provider: tokens.provider, username: p.username },
+          access,
         },
         p.name,
       );
@@ -159,6 +185,37 @@ export default function Connect() {
     router.setParams({ url: undefined, a: undefined, r: undefined, k: undefined, p: undefined, u: undefined, pv: undefined, n: undefined, v: undefined, edit: undefined });
     setPending(null);
     setMessage(notice);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
+
+  // D97, D104: pocketgate://connect?gateway=<https>&name=<name> fills the address and name, nothing more. The
+  // person still signs in or pastes the key, and nothing is sent until they press Continue. A link that carries
+  // anything like a sign-in fills nothing.
+  useEffect(() => {
+    // Locked: the screen goes to the start screen, which asks for an unlock; the saved gateways are unknown.
+    if (!isConnectLink(params) || lockedRef.current) return;
+    const signature = JSON.stringify(params);
+    if (lastLink.current === signature) return;
+    lastLink.current = signature;
+    const prefill = prefillFromLink(params, book);
+    // Drop everything the link carried from the route, whatever it was.
+    router.setParams(Object.fromEntries(Object.keys(params).map((k) => [k, undefined])));
+    setPending(null);
+    if (!prefill.ok) {
+      setManual(false);
+      return setMessage(prefill.message);
+    }
+    animate();
+    setManual(true);
+    setAddress(prefill.address);
+    setName(prefill.name);
+    setApiKey('');
+    setPassword('');
+    setNeedsSignIn(false);
+    setNeedsKey(false);
+    setAccessTouched(false);
+    setAccessForm(formFromAccess(book.gateways.find((g) => g.baseUrl === prefill.address)?.access));
+    setMessage(prefill.message);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
 
@@ -204,9 +261,13 @@ export default function Connect() {
     const taken = addressTakenBy(book, { id: editing?.id, baseUrl: check.baseUrl });
     if (taken) return setMessage(addressTakenMessage(taken));
     if (needsSignIn && (username.trim() === '' || password === '')) return setMessage('Enter the username and password.');
+    const chosen = accessFor(check.baseUrl);
+    if (!chosen.ok) return setMessage(chosen.message);
+    const access = chosen.access;
+    const fetch = fetchFor(check.baseUrl, access);
     return run(async () => {
       // D11: the server says which kind it is; the person is never asked.
-      const detected = await detectTransport(streamingFetch, check.baseUrl);
+      const detected = await detectTransport(fetch, check.baseUrl);
       if (!detected.ok) return setMessage(detected.message);
       if (detected.transport === 'dashboard' && detected.signIn) {
         if (!needsSignIn) {
@@ -214,7 +275,7 @@ export default function Connect() {
           setNeedsSignIn(true);
           return setMessage('This dashboard asks you to sign in. Use the username and password of its web page.');
         }
-        const tokens = await signIn({ baseUrl: check.baseUrl, fetch: streamingFetch, pkce, username: username.trim(), password });
+        const tokens = await signIn({ baseUrl: check.baseUrl, fetch, pkce, username: username.trim(), password });
         setPassword('');
         return finish(
           {
@@ -222,6 +283,7 @@ export default function Connect() {
             secret: tokens.accessToken,
             transport: 'dashboard',
             login: { refreshToken: tokens.refreshToken, provider: tokens.provider, username: username.trim() },
+            access,
           },
           name,
         );
@@ -232,10 +294,12 @@ export default function Connect() {
         setNeedsKey(true);
         return setMessage('Enter the session token (or API key) from ~/.hermes/.env.');
       }
-      return finish({ baseUrl: check.baseUrl, secret: apiKey.trim(), transport: detected.transport }, name);
+      return finish({ baseUrl: check.baseUrl, secret: apiKey.trim(), transport: detected.transport, access }, name);
     });
   }
   if (state.status === 'locked') return <Redirect href="/" />;
+  const typed = normalizeBaseUrl(address);
+  const savedAccessAtTyped = typed.ok ? book.gateways.find((g) => g.baseUrl === typed.baseUrl)?.access : undefined;
   return (
     // SDK 58 draws edge to edge on Android, so the window does not resize for the keyboard there either:
     // without padding on both platforms the keyboard covers the fields being typed in and the Connect button.
@@ -376,6 +440,23 @@ export default function Connect() {
             onSubmitEditing={() => !busy && void connectTyped()}
             style={styles.input}
           />
+          <Disclosure
+            title="Behind Cloudflare Access or a sign-in proxy?"
+            open={proxyOpen}
+            onToggle={() => {
+              animate();
+              setProxyOpen(!proxyOpen);
+            }}
+          >
+            <AccessEditor
+              form={accessForm}
+              onChange={(next) => {
+                setAccessTouched(true);
+                setAccessForm(next);
+              }}
+              saved={savedAccessAtTyped}
+            />
+          </Disclosure>
           {message && manual ? (
             <Text accessibilityLiveRegion="polite" style={styles.error}>
               {message}

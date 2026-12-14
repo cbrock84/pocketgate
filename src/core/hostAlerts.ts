@@ -9,6 +9,8 @@
  */
 
 import type { GatewayBook } from './gatewayBook';
+import { revealHidden } from './hiddenText';
+import { hostName } from './tailnet';
 
 export type AlertService = 'ntfy' | 'pushover' | '';
 
@@ -225,4 +227,45 @@ export function changeFrom(before: HostAlertsView, form: {
     change.finished_after_minutes = form.finishedAfterMinutes;
   }
   return change;
+}
+
+/**
+ * Whether text reads as an address (D99, D105): a URL, an email-style
+ * user@host, an IP address, `localhost`, a dotted host name such as
+ * `box.tail1234.ts.net`, or this gateway's own host. Alerts pass through
+ * ntfy or Pushover and Apple and show on the Lock Screen, so a name that
+ * reads as one is never put in them. The host plugin applies the same rule
+ * (`looks_like_address` in plugins/hermes/pocketgate/pocketgate_alerts.py).
+ */
+export function looksLikeAddress(text: string, baseUrl?: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (t === '') return false;
+  if (t.includes('://') || t.includes('@')) return true;
+  if (/(?:^|[^\d.])\d{1,3}(?:\.\d{1,3}){3}(?:$|[^\d.])/.test(t)) return true;
+  for (const word of t.split(/\s+/)) {
+    const w = word.replace(/^[("'[]+|[)"'\],;!?]+$/g, '');
+    if (w === 'localhost' || w.endsWith('.localhost')) return true;
+    // IPv6, bracketed or not: hex groups and at least two colons.
+    if (/^\[?[0-9a-f:.]+\]?(?::\d+)?$/.test(w) && (w.match(/:/g) ?? []).length >= 2 && /[0-9a-f]/.test(w)) return true;
+    if (/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*[a-z0-9]\.?(?::\d+)?(?:\/\S*)?$/.test(w)) return true;
+  }
+  if (baseUrl) {
+    const host = hostName(baseUrl);
+    if (host !== '' && t.includes(host)) return true;
+  }
+  return false;
+}
+
+export const ALERT_NAME_IS_ADDRESS =
+  'This gateway’s name reads as an address. Rename it in Settings to name it in alerts: alerts never show a gateway’s address.';
+
+/**
+ * The gateway label the host plugin puts in alerts: this gateway's saved name,
+ * or nothing (D99). Never its address, and never a name that reads as one,
+ * which is what a gateway saved without a name is called (its host name).
+ */
+export function alertLabelFor(gateway: { name: string; baseUrl: string }, on: boolean): { label: string; problem: string | null } {
+  const name = gateway.name.trim();
+  const problem = looksLikeAddress(name, gateway.baseUrl) || revealHidden(name).hidden > 0 ? ALERT_NAME_IS_ADDRESS : null;
+  return { label: on && !problem ? name.slice(0, 40) : '', problem };
 }

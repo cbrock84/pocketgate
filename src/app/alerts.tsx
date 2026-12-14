@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Linking, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import {
+  alertLabelFor,
   changeFrom,
   FINISHED_CHOICES,
   hostReadiness,
@@ -38,7 +39,8 @@ export default function Alerts() {
   const gateway = useGateway();
   const { state, rememberAlertId } = useGatewayContext();
   const source = gateway.hostAlerts;
-  const gatewayId = state.status === 'ready' && state.profile.mode === 'hermes' ? state.profile.gateway.id : null;
+  const saved = state.status === 'ready' && state.profile.mode === 'hermes' ? state.profile.gateway : null;
+  const gatewayId = saved?.id ?? null;
 
   const [caps, setCaps] = useState<HostAlertsCapabilities | null | undefined>(undefined);
   const [view, setView] = useState<HostAlertsView | null>(null);
@@ -52,7 +54,8 @@ export default function Alerts() {
   const [ntfyToken, setNtfyToken] = useState('');
   const [appToken, setAppToken] = useState('');
   const [userKey, setUserKey] = useState('');
-  const [label, setLabel] = useState('');
+  // D99: alerts name this gateway by its saved name or not at all, never by its address.
+  const [nameGateway, setNameGateway] = useState(false);
   const [nameChat, setNameChat] = useState(false);
   const [finished, setFinished] = useState(0);
   const [advanced, setAdvanced] = useState(false);
@@ -62,7 +65,7 @@ export default function Alerts() {
       setView(v);
       setService(v.service);
       setNtfyServer(v.ntfyServer);
-      setLabel(v.label);
+      setNameGateway(v.label !== '');
       setNameChat(v.nameChat);
       setFinished(v.finishedAfterMinutes);
       setNtfyToken('');
@@ -110,6 +113,8 @@ export default function Alerts() {
 
   const readiness = caps === undefined ? null : hostReadiness(caps);
   const canFinish = !!caps?.features.includes('finished');
+  const alertName = alertLabelFor(saved ?? { name: '', baseUrl: '' }, nameGateway);
+  const label = alertName.label;
   const form = {
     service,
     ntfyServer,
@@ -310,7 +315,28 @@ export default function Alerts() {
                   </View>
                   <Switch accessibilityLabel="Name the chat" value={nameChat} onValueChange={setNameChat} trackColor={{ true: t.accent, false: t.border }} />
                 </View>
-                <Field label="Gateway label (optional)" value={label} onChangeText={setLabel} placeholder="Home" maxLength={40} />
+                <View style={styles.row}>
+                  <View style={styles.rowText}>
+                    <Text style={styles.value}>Name this gateway</Text>
+                    <Text style={styles.small}>
+                      {alertName.problem
+                        ? alertName.problem
+                        : `Off: no gateway name. On: “${saved?.name ?? ''}”, which then passes through ${service === 'pushover' ? 'Pushover' : 'ntfy'} and Apple. Never its address.`}
+                    </Text>
+                    {view && view.label !== '' && view.label !== label ? (
+                      <Text style={styles.small}>
+                        {label ? `Alerts now say “${view.label}”. Save to show “${label}” instead.` : `Alerts now say “${view.label}”. Save to remove it.`}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Switch
+                    accessibilityLabel="Name this gateway"
+                    value={nameGateway && !alertName.problem}
+                    disabled={!!alertName.problem}
+                    onValueChange={setNameGateway}
+                    trackColor={{ true: t.accent, false: t.border }}
+                  />
+                </View>
               </View>
 
               <Text accessibilityRole="header" style={styles.label}>

@@ -24,12 +24,15 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Hide the chat list on iPad and other wide windows, so the open chat fills the window: tap the sidebar button at the top of the chat, or press Command-Shift-L. Tap it again to bring the list back. Pocketgate remembers your choice on this device, and the list comes back on its own whenever no chat is open.
 - Every approval shows the chat's working folder, when your gateway reports it. Long paths are shortened in the middle; VoiceOver reads the full path. In demo mode, the home folder shows as ~.
 - Switch gateways from the Chats list: tap the gateway name at the top and pick another saved gateway. Switching closes the old connection first, and each gateway keeps its own chats, pins, drafts and saved transcripts.
+- Open a link like pocketgate://connect?gateway=https://…&name=Home to fill in a gateway's address and name on the Connect screen. You still sign in or paste the key yourself. A link that carries a key, token or password fills in nothing, and Pocketgate says why.
+- Connect to a gateway behind Cloudflare Access with a service token, or behind another sign-in proxy with up to four custom headers. Add them while connecting, or later from the gateway's ••• menu in Settings under Proxy sign-in. They are kept in this device's secure keychain, shown only as saved, and sent only to that gateway.
 
 ### Changed
 - New chat is a compose button at the top of the Chats list, beside the ••• menu, instead of a wide button at the bottom.
 - Settings is grouped into sections: Gateways, Connection, Alerts, Appearance & Reading, Privacy & Security, Help & Feedback, and About. Every setting works as before.
 - Pocketgate keeps up to four gateways. Gateways you saved before this update all stay, even past four; adding another needs one removed first.
 - Removing the gateway you are using opens the next saved gateway instead of signing you out. Removing the last one returns to the start screen.
+- Alerts while Pocketgate is closed name a gateway by its saved name, never by its address. The free-text gateway label is now a Name this gateway switch, which is off for a gateway whose name is its address until you rename it.
 
 ### Fixed
 - Opening Pocketgate before unlocking your device since it restarted no longer shows the start screen as if nothing were saved. It now asks you to unlock the device and loads your gateways when you come back, and nothing can be saved until it has, so connecting or trying the demo can no longer replace your saved gateways.

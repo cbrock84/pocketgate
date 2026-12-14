@@ -2,11 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import { emptyBook, parseBook, saveGateway, setAlertId, type GatewayBook } from '../gatewayBook';
 import {
+  ALERT_NAME_IS_ADDRESS,
+  alertLabelFor,
   alertLinkTarget,
   changeFrom,
   hostReadiness,
   parseAlertsView,
   parseCapabilities,
+  looksLikeAddress,
   versionAtLeast,
 } from '../hostAlerts';
 
@@ -127,5 +130,36 @@ describe('long-run minutes in the view', () => {
     expect(parseAlertsView({ finished_after_minutes: 2.5 }).finishedAfterMinutes).toBe(0);
     expect(parseAlertsView({ finished_after_minutes: '30' }).finishedAfterMinutes).toBe(0);
     expect(parseAlertsView({ finished_after_minutes: 9999 }).finishedAfterMinutes).toBe(240);
+  });
+});
+
+describe('alerts name a gateway, never its address (D99, D105)', () => {
+  it('reads URLs, hosts, IPs and this gateway’s host as addresses', () => {
+    for (const text of ['box.tail1234.ts.net', 'https://h.example.com', 'Home (h.example.com)', '100.101.102.103', '10.0.0.5:8443', 'fd7a:115c:a1e0::1', '[::1]', 'localhost', 'me@box']) {
+      expect(looksLikeAddress(text), text).toBe(true);
+    }
+    expect(looksLikeAddress('Box', 'https://box')).toBe(true);
+    for (const text of ['Home', 'Home server', 'VPS 2', 'Mac mini', 'Work: lab', '']) {
+      expect(looksLikeAddress(text, 'https://h.example.com'), text).toBe(false);
+    }
+  });
+
+  it('labels alerts with the saved name, or nothing, never the address', () => {
+    expect(alertLabelFor({ name: 'Home', baseUrl: 'https://box.tail1234.ts.net' }, true)).toEqual({ label: 'Home', problem: null });
+    expect(alertLabelFor({ name: 'Home', baseUrl: 'https://box.tail1234.ts.net' }, false)).toEqual({ label: '', problem: null });
+    // A gateway saved without a name is called by its host: that is never sent.
+    const unnamed = alertLabelFor({ name: 'box.tail1234.ts.net', baseUrl: 'https://box.tail1234.ts.net' }, true);
+    expect(unnamed.label).toBe('');
+    expect(unnamed.problem).toBe(ALERT_NAME_IS_ADDRESS);
+    expect(alertLabelFor({ name: 'Ho‮me', baseUrl: 'https://h.example.com' }, true).label).toBe('');
+  });
+
+  it('sends the saved name as the label, and clears an address a host was given by hand', () => {
+    const before = parseAlertsView({ label: 'box.tail1234.ts.net', service: 'ntfy' });
+    const form = { service: 'ntfy' as const, ntfyServer: before.ntfyServer, ntfyToken: '', pushoverAppToken: '', pushoverUserKey: '', nameChat: false };
+    const unnamed = alertLabelFor({ name: 'box.tail1234.ts.net', baseUrl: 'https://box.tail1234.ts.net' }, true);
+    expect(changeFrom(before, { ...form, label: unnamed.label })).toEqual({ label: '' });
+    const named = alertLabelFor({ name: 'Home', baseUrl: 'https://box.tail1234.ts.net' }, true);
+    expect(changeFrom(before, { ...form, label: named.label })).toEqual({ label: 'Home' });
   });
 });

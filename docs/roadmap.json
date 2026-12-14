@@ -113,8 +113,8 @@
         { "title": "Two chats side by side on iPad", "status": "planned" },
         { "title": "Hide the chat list on iPad", "status": "done" },
         { "title": "Settings grouped into sections", "status": "done" },
-        { "title": "More ways to sign in: single sign-on, Cloudflare Access tokens and proxy headers", "status": "planned" },
-        { "title": "Sign-in links that open Pocketgate ready to connect", "status": "planned" },
+        { "title": "More ways to sign in: single sign-on, Cloudflare Access tokens and proxy headers", "status": "in-progress" },
+        { "title": "Sign-in links that open Pocketgate ready to connect", "status": "done" },
         { "title": "Pocketgate on Mac, from the iPad app", "status": "planned" },
         { "title": "Every approval shows the chat's folder", "status": "done" },
         { "title": "Change a chat's working folder after a confirm", "status": "planned" }
