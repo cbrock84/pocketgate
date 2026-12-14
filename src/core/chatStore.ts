@@ -10,8 +10,9 @@
 import { editTarget, newestReplyId, replyTarget, type ReplyAddress, type TurnAddress } from './editResend';
 import { BLOCKED_COMMANDS, splitCommand, type SlashCommand } from './slashCommands';
 import { ChatMarks, type MarksStore } from './chatMarks';
+import { ChatSeen, type SeenStore } from './chatSeen';
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
-import type { Attachment, CompressResult, Gateway, StreamHandle } from './gateway';
+import type { Attachment, CompressResult, Gateway, SessionSummary, StreamHandle } from './gateway';
 import { chatReducer, historyToItems, initialChatState, type ChatAction, type ChatState } from './transcript';
 import { MAX_CACHED_CHATS, REFRESH_HINT_MS, reconcileItems } from './transcriptCache';
 
@@ -86,13 +87,17 @@ export class ChatStore {
 
   /** Done and muted chats (D87). Changes to them notify this store's listeners. */
   readonly marks: ChatMarks;
+  /** What the person has read, for Unread (1.3, D109). Changes notify this store's listeners. */
+  readonly seen: ChatSeen;
 
   constructor(
     private readonly gateway: Gateway,
     private readonly draftStore?: DraftStore,
     marksStore?: MarksStore,
+    seenStore?: SeenStore,
   ) {
     this.marks = new ChatMarks(() => this.emit(), marksStore);
+    this.seen = new ChatSeen(() => this.emit(), seenStore);
     // A draft typed before the saved ones arrive wins over the saved copy.
     draftStore?.load().then(
       (saved) => {
@@ -121,6 +126,13 @@ export class ChatStore {
       return false;
     }
     this.marks.pin(sessionId);
+    return true;
+  };
+
+  /** Mark Done (D87); refused (false) for a pinned chat. Tidying a chat away also counts as reading it. */
+  markDone = (s: SessionSummary): boolean => {
+    if (!this.marks.markDone(s)) return false;
+    this.seen.markRead(s);
     return true;
   };
 
@@ -664,10 +676,12 @@ export class ChatStore {
    */
   showing(sessionId: string): () => void {
     this.onScreen.set(sessionId, (this.onScreen.get(sessionId) ?? 0) + 1);
+    const read = this.seen.opened(sessionId);
     let ended = false;
     return () => {
       if (ended) return;
       ended = true;
+      read();
       const count = (this.onScreen.get(sessionId) ?? 1) - 1;
       if (count <= 0) this.onScreen.delete(sessionId);
       else this.onScreen.set(sessionId, count);

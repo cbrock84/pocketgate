@@ -25,6 +25,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Every approval shows the chat's working folder, when your gateway reports it. Long paths are shortened in the middle; VoiceOver reads the full path. In demo mode, the home folder shows as ~.
 - Switch gateways from the Chats list: tap the gateway name at the top and pick another saved gateway. Switching closes the old connection first, and each gateway keeps its own chats, pins, drafts and saved transcripts.
 - Open a link like pocketgate://connect?gateway=https://…&name=Home to fill in a gateway's address and name on the Connect screen. You still sign in or paste the key yourself. A link that carries a key, token or password fills in nothing, and Pocketgate says why.
+- Filter the Chats list by Unread or Working. Unread chats have a dot and a bold title: something happened in them since you last had them open on this device. Working shows chats whose agent is running now; on a Basic (API server) connection, only runs started from this device. Chats that need you stay at the top under every filter. Read marks stay on this device, per gateway; the first time you open this version, every chat starts as read.
 - Connect to a gateway behind Cloudflare Access with a service token, or behind another sign-in proxy with up to four custom headers. Add them while connecting, or later from the gateway's ••• menu in Settings under Proxy sign-in. They are kept in this device's secure keychain, shown only as saved, and sent only to that gateway.
 
 ### Changed

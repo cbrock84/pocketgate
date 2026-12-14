@@ -31,6 +31,7 @@ describe('per-gateway storage keys', () => {
       drafts: 'pocketgate.drafts.gw-abc',
       done: 'pocketgate.done.gw-abc',
       pins: 'pocketgate.pins.gw-abc',
+      seen: 'pocketgate.seen.gw-abc',
     });
   });
 

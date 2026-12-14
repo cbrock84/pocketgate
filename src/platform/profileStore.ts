@@ -68,7 +68,7 @@ export async function deleteBook(): Promise<void> {
   await SecureStore.deleteItemAsync(KEY);
 }
 
-/** Remove a forgotten gateway's drafts, Done marks and pins (plain storage, not the keychain). */
+/** Remove a forgotten gateway's drafts, Done marks, pins and read marks (plain storage, not the keychain). */
 export function forgetGatewayData(gatewayId: string): void {
   void AsyncStorage.multiRemove(Object.values(gatewayDataKeys(gatewayId))).catch(() => undefined);
 }

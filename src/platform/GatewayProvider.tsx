@@ -42,6 +42,7 @@ import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
 import { clearCookies } from './cookies';
 import { draftStoreFor } from './draftStore';
 import { marksStoreFor } from './marksStore';
+import { seenStoreFor } from './seenStore';
 import { deleteBook, forgetGatewayData, loadBook, saveBook } from './profileStore';
 import { clearPendingQuick } from './quickActions';
 
@@ -155,7 +156,7 @@ type OpenOne = OpenGateway & { gateway: Gateway; chats: ChatStore };
 function openFor(book: GatewayBook, renew: (id: string, tokens: DashboardTokens, heldBy: ReadonlySet<string>) => void): OpenOne | null {
   if (book.demo) {
     const gateway = new DemoGateway();
-    return { target: 'demo', gateway, chats: new ChatStore(gateway, draftStoreFor('demo'), marksStoreFor('demo')) };
+    return { target: 'demo', gateway, chats: new ChatStore(gateway, draftStoreFor('demo'), marksStoreFor('demo'), seenStoreFor('demo')) };
   }
   const saved = activeGateway(book);
   if (!saved) return null;
@@ -167,7 +168,7 @@ function openFor(book: GatewayBook, renew: (id: string, tokens: DashboardTokens,
     held.add(tokens.refreshToken);
     renew(saved.id, tokens, held);
   });
-  return { target: saved, gateway, held, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id)) };
+  return { target: saved, gateway, held, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id), seenStoreFor(saved.id)) };
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
