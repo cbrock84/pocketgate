@@ -90,7 +90,7 @@
         { "title": "Full-screen image viewer", "status": "done" },
         { "title": "Quote a message; a long paste becomes an attachment", "status": "done" },
         { "title": "Branch, pin and archive chats (pins stay put, and unpinning never deletes); regenerate a reply as a new chat", "status": "planned" },
-        { "title": "Saved chats open at once, and you can type while reconnecting", "status": "planned" },
+        { "title": "Saved chats open at once, and you can type while reconnecting", "status": "done" },
         { "title": "Home Screen quick actions", "status": "planned" },
         { "title": "A compact New chat button", "status": "done" },
         { "title": "Copy a chat's ID", "status": "done" }

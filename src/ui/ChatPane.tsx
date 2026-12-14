@@ -19,6 +19,7 @@ import {
   type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
+  type ListViewToken,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -119,6 +120,13 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   // Web has no drag events for a wheel or trackpad, so every scroll there counts as the reader's.
   const readerScrolling = useRef(Platform.OS === 'web');
   const [refreshing, setRefreshing] = useState(false);
+  // Which rows are on screen, so a waiting question scrolled out of view can dock above the composer. Null until the list reports.
+  const [visibleRows, setVisibleRows] = useState<ReadonlySet<string> | null>(null);
+  const onViewableItemsChanged = useRef(({ viewableItems }: { viewableItems: ListViewToken[] }) =>
+    setVisibleRows(new Set(viewableItems.map((v) => String(v.key)))),
+  ).current;
+  const viewabilityConfig = useRef({ itemVisiblePercentThreshold: 20 }).current;
+  const [promptFocus, setPromptFocus] = useState<{ id: string; signal: number } | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [sheet, setSheet] = useState<'active' | 'context' | null>(null);
   const dictation = useDictation();
@@ -150,6 +158,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     setDismissed(new Set());
     setFileError(null);
     setPasteOffer(null);
+    setVisibleRows(null);
+    setPromptFocus(null);
     followingRef.current = true;
     setFollowing(true);
     // Dictation started in one chat must not keep writing into the next one's message box.
@@ -353,7 +363,12 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   };
 
   useKeyCommands([
-    { input: 'enter', modifiers: ['cmd'], title: 'Send', run: () => (chats.get(id).busy ? queueDraft() : send()) },
+    {
+      input: 'enter',
+      modifiers: ['cmd'],
+      title: 'Send',
+      run: () => (chats.get(id).reconnecting ? holdDraft() : chats.get(id).busy ? queueDraft() : send()),
+    },
     { input: '.', modifiers: ['cmd'], title: 'Stop the run', run: () => void chats.stop(id) },
     { input: 'l', modifiers: ['cmd'], title: 'Focus message', run: () => input.current?.focus() },
   ]);
@@ -424,6 +439,37 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
       },
     );
   };
+  // Type while reconnecting (1.2.x): one message waits for the connection, in memory only.
+  const held = chats.heldMessage(id);
+  const holdDraft = () => {
+    if (!chats.holdUntilReconnected(id, draft)) {
+      haptic.error();
+      return;
+    }
+    haptic.light();
+    setSteerError(null);
+    setDraftState('');
+  };
+  const takeBackHeld = () => {
+    haptic.tap();
+    const text = chats.takeBackHeld(id);
+    // Never drops what was typed meanwhile: the held message goes in front of it.
+    if (text !== undefined) setDraft(draft.trim() === '' ? text : `${text}\n\n${draft}`);
+    input.current?.focus();
+  };
+
+  // A question waiting on the person stays reachable while they read further up (1.2.x).
+  const waitingPrompt = state.items.find((i) => i.kind === 'prompt' && (i.status === 'pending' || i.status === 'sending'));
+  const promptIndex = waitingPrompt ? rows.findIndex((r) => r.id === waitingPrompt.id) : -1;
+  const goToPrompt = () => {
+    if (!waitingPrompt || promptIndex < 0) return;
+    haptic.tap();
+    list.current?.scrollToIndex({ index: promptIndex, animated: true, viewPosition: 0.2 });
+    // Focus once the scroll has brought the card on screen.
+    const target = waitingPrompt.id;
+    setTimeout(() => setPromptFocus({ id: target, signal: Date.now() }), 350);
+  };
+
   const takeBack = (index: number) => {
     haptic.tap();
     const text = chats.unqueue(id, index);
@@ -444,6 +490,9 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const offer = pasteOffer && canAttach && removePasted(draft, pasteOffer) ? pasteOffer : null;
   const loaded = chats.isLoaded(id);
   const empty = loaded && rows.length === 0 && !loadError && !state.busy;
+  const showDock = !empty && promptIndex >= 0 && visibleRows !== null && !!waitingPrompt && !visibleRows.has(waitingPrompt.id);
+  // A chat opened from memory refreshes behind the transcript; it says so only when that is slow.
+  const showRefreshing = chats.isRefreshing(id) && !refreshing && !empty;
 
   return (
     <FileLinksContext.Provider value={fileLinks}>
@@ -533,6 +582,13 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           onMomentumScrollEnd={() => {
             readerScrolling.current = false;
           }}
+          onViewableItemsChanged={onViewableItemsChanged}
+          viewabilityConfig={viewabilityConfig}
+          onScrollToIndexFailed={(info) => {
+            // Rows not drawn yet have no measured place: get near, then land on it.
+            list.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: true });
+            setTimeout(() => list.current?.scrollToIndex({ index: info.index, animated: true, viewPosition: 0.2 }), 250);
+          }}
           refreshControl={
             <RefreshControl
               tintColor={t.muted}
@@ -590,6 +646,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
                   : undefined
               }
               onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
+              focusSignal={promptFocus && promptFocus.id === item.id ? promptFocus.signal : undefined}
               onReview={(itemId) =>
                 setDismissed((d) => {
                   const next = new Set(d);
@@ -601,6 +658,12 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           )}
         />
       )}
+      {showRefreshing ? (
+        <View accessibilityLiveRegion="polite" style={styles.refreshHint}>
+          <ActivityIndicator size="small" color={t.muted} />
+          <Text style={styles.refreshHintText}>Refreshing</Text>
+        </View>
+      ) : null}
       {!following && !empty ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Jump to latest" hitSlop={6} onPress={jumpToLatest} style={styles.jump}>
           <Text style={styles.jumpText}>↓ Latest</Text>
@@ -608,6 +671,15 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
       ) : null}
       </View>
       <View style={[styles.composerWrap, { paddingBottom: keyboardUp ? 10 : Math.max(insets.bottom, 10), paddingHorizontal: composerSide }]}>
+        {showDock ? (
+          <View accessibilityLiveRegion="polite" style={styles.dock}>
+            <View style={styles.dockDot} />
+            <Text numberOfLines={1} style={styles.dockText}>
+              The agent asked you something
+            </Text>
+            <Button label="Answer" variant="amber" compact onPress={goToPrompt} accessibilityLabel="Answer: go to the agent’s question" />
+          </View>
+        ) : null}
         {visibleTodos(state) ? <TaskList items={state.todos!.items} /> : null}
         {fileError || dictation.error ? (
           <Text accessibilityLiveRegion="polite" style={styles.composerError}>
@@ -726,12 +798,43 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
             ))}
           </View>
         ) : null}
+        {held !== undefined ? (
+          <View style={styles.queuedRow}>
+            <Text style={styles.queuedLabel}>Sends when reconnected</Text>
+            <Text numberOfLines={1} style={styles.queuedText}>
+              {held}
+            </Text>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Take back the message waiting to send: ${held}`}
+              hitSlop={12}
+              onPress={takeBackHeld}
+              style={styles.queuedRemove}
+            >
+              <Text style={styles.fileRemove}>✕</Text>
+            </Pressable>
+          </View>
+        ) : null}
+        {state.reconnecting ? (
+          <View accessibilityLiveRegion="polite" style={styles.keptLine}>
+            <View style={styles.reconnectingDot} />
+            <Text style={styles.keptText}>Reconnecting… your message is kept</Text>
+          </View>
+        ) : null}
         {steerError ? (
           <Text accessibilityRole="alert" style={styles.composerError}>
             {steerError}
           </Text>
         ) : null}
-        {state.busy && canSend ? (
+        {state.busy && canSend && state.reconnecting ? (
+          // The connection is down: no steering over it. One message can wait for it instead.
+          held === undefined ? (
+            <View style={styles.busyActions}>
+              <Text style={styles.busyHint}>Connection is down</Text>
+              <Button label="Send when reconnected" compact onPress={holdDraft} accessibilityLabel="Send when reconnected: sends once the connection is back and the agent is free" />
+            </View>
+          ) : null
+        ) : state.busy && canSend ? (
           <View style={styles.busyActions}>
             <Text style={styles.busyHint}>While it works</Text>
             {chats.canSteer ? (
@@ -897,6 +1000,36 @@ const useStyles = themed((t) =>
     paths: { maxHeight: 44 * 6 },
     pathHint: { fontSize: 13, color: t.muted, paddingHorizontal: 4 },
     queued: { gap: 6 },
+    keptLine: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 4 },
+    keptText: { flex: 1, fontFamily: font.medium, fontSize: 13, lineHeight: 18, color: t.muted },
+    dock: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingLeft: 14,
+      paddingRight: 6,
+      paddingVertical: 6,
+      borderRadius: radius.card,
+      borderWidth: 1,
+      borderColor: t.amberBorder,
+      backgroundColor: t.amberBg,
+    },
+    dockDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.amber },
+    dockText: { flex: 1, fontFamily: font.semibold, fontSize: 14, lineHeight: 20, color: t.text },
+    refreshHint: {
+      position: 'absolute',
+      top: 8,
+      alignSelf: 'center',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 16,
+      backgroundColor: t.chipBg,
+      pointerEvents: 'none',
+    },
+    refreshHintText: { fontFamily: font.medium, fontSize: 12, color: t.muted },
     queuedRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 36, paddingLeft: 12, paddingRight: 4, borderRadius: 18, backgroundColor: t.chipBg },
     queuedLabel: { fontFamily: font.bold, fontSize: 12, color: t.muted },
     queuedText: { flex: 1, fontSize: 13, color: t.text },

@@ -78,6 +78,35 @@ describe('Hermes 1.0 gateway sessions', () => {
     await handle.done;
   });
 
+  it('answers a gateway question with several parts with all of them in its one answer', async () => {
+    const server = new FakeServer();
+    const calls: Record<string, unknown>[] = [];
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, execution_generation: 3, prompts: [] });
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      sock.event('clarify.request', 'rt-1', 1, {
+        kind: 'clarify',
+        prompt_id: 'pq-2',
+        execution_generation: 4,
+        questions: [
+          { qid: 'a', question: 'Which branch?', choices: ['main', 'dev'] },
+          { qid: 'b', question: 'Ship today?', choices: ['yes', 'no'] },
+        ],
+      });
+      return { status: 'admitted' };
+    };
+    server.handlers['clarify.respond'] = (p) => (calls.push(p), { status: 'resolved' });
+    const c = client(server);
+    const { events, on } = collect();
+    const handle = c.sendMessage('s', 'go', on);
+    for (let i = 0; i < 4; i++) await tick();
+    const prompt = (events.find((e) => e.type === 'prompt.request') as Extract<ChatEvent, { type: 'prompt.request' }>).prompt;
+    expect(prompt.questions).toHaveLength(2);
+    await c.answerPrompt!(prompt, { kind: 'clarify', answers: { a: 'main', b: 'no' } });
+    expect(calls).toEqual([{ session_id: 'rt-1', execution_generation: 4, prompt_id: 'pq-2', answer: 'Which branch?\nmain\n\nShip today?\nno' }]);
+    server.last.event('message.complete', 'rt-1', 9, { text: 'ok', status: 'complete' });
+    await handle.done;
+  });
+
   it('shows a prompt once when it also arrives as a server request', async () => {
     const server = new FakeServer();
     server.handlers['session.resume'] = () => waitingSnapshot;

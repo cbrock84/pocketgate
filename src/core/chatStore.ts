@@ -13,6 +13,7 @@ import { ChatMarks, type MarksStore } from './chatMarks';
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
 import type { Attachment, CompressResult, Gateway, StreamHandle } from './gateway';
 import { chatReducer, historyToItems, initialChatState, type ChatAction, type ChatState } from './transcript';
+import { MAX_CACHED_CHATS, REFRESH_HINT_MS, reconcileItems } from './transcriptCache';
 
 
 /** Events that show the gateway took a submitted message and is answering it. */
@@ -46,6 +47,12 @@ export interface DraftStore {
 /** A few messages may wait behind a turn; more than that is a new plan, not a queue. */
 export const MAX_QUEUED = 5;
 
+/**
+ * After the connection comes back, how long a run may keep going before a message
+ * held for the reconnect goes back to the message box instead of waiting longer.
+ */
+export const HELD_SETTLE_MS = 3000;
+
 export class ChatStore {
   private readonly chats = new Map<string, ChatState>();
   private readonly loadErrors = new Map<string, string>();
@@ -55,6 +62,17 @@ export class ChatStore {
   /** Messages typed during a run, sent one at a time as each turn ends. */
   private readonly queues = new Map<string, string[]>();
   private readonly loaded = new Set<string>();
+  /** Chats holding a transcript, least recently opened first (D90: memory only, at most MAX_CACHED_CHATS). */
+  private readonly recent = new Map<string, true>();
+  /** Transcript reads in flight, so an open joins a read ahead instead of starting a second one. */
+  private readonly reads = new Map<string, Promise<void>>();
+  /** Background refreshes of an already shown chat that have taken longer than REFRESH_HINT_MS. */
+  private readonly slowReads = new Set<string>();
+  /** One message typed while the connection was down, sent once it is back and the chat is idle. Never saved. */
+  private readonly held = new Map<string, string>();
+  /** Chats whose held message has seen the connection come back. */
+  private readonly heldReconnected = new Set<string>();
+  private readonly heldTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Chats the server says are waiting on the person, before this app has attached to them. */
   private waitingElsewhere = new Set<string>();
   private resyncing: Promise<boolean> | null = null;
@@ -166,6 +184,16 @@ export class ChatStore {
 
   isLive(sessionId: string): boolean {
     return this.streams.has(sessionId);
+  }
+
+  /** True while a chat already on screen is re-read in the background and that has taken over a second. */
+  isRefreshing(sessionId: string): boolean {
+    return this.slowReads.has(sessionId);
+  }
+
+  /** Chats whose transcript this store keeps in memory, least recently opened first. */
+  cachedChats(): string[] {
+    return [...this.recent.keys()];
   }
 
   /** Every chat the store holds state for. */
@@ -309,6 +337,7 @@ export class ChatStore {
       this.dispatch(sessionId, event);
     });
     this.own(sessionId, handle, () => reload);
+    this.touch(sessionId);
     // The transcript so far, under the live events; skipped when already read.
     if (!this.loaded.has(sessionId)) void this.readHistory(sessionId, true);
   }
@@ -323,9 +352,16 @@ export class ChatStore {
       this.waitingElsewhere.delete(sessionId);
       if (this.disposed) return;
       this.emit();
+      // Decided now, before a reload resets how the run ended.
+      const heldMayGo = this.heldMayGo(sessionId);
       // The stream is finished, so nothing late from it can land on the next turn.
       const next = () => {
-        if (!this.disposed && !this.get(sessionId).busy) this.sendQueued(sessionId);
+        if (this.disposed) return;
+        if (this.held.has(sessionId)) {
+          if (heldMayGo && !this.waitingOn(sessionId)) this.sendHeld(sessionId);
+          else this.returnHeld(sessionId);
+        }
+        if (!this.get(sessionId).busy) this.sendQueued(sessionId);
       };
       // Events were missed while away: the stored transcript has what happened. Queued messages go after it.
       if (needsReload()) void this.load(sessionId).then(next);
@@ -338,6 +374,8 @@ export class ChatStore {
     if (this.disposed) return;
     const wasBusy = this.get(sessionId).busy;
     this.chats.set(sessionId, chatReducer(this.get(sessionId), action));
+    if (!this.recent.has(sessionId)) this.touch(sessionId);
+    if (this.held.has(sessionId)) this.watchHeld(sessionId, action);
     this.emit();
     // A turn this app was not streaming ended. One it streams sends its queue when the stream closes (own()).
     if (wasBusy && !this.get(sessionId).busy && !this.streams.has(sessionId) && this.queued(sessionId).length > 0) {
@@ -388,6 +426,99 @@ export class ChatStore {
     if (files) this.pendingFiles.set(sessionId, files);
   }
 
+  /** The message waiting for the connection to come back, if any. */
+  heldMessage(sessionId: string): string | undefined {
+    return this.held.get(sessionId);
+  }
+
+  /**
+   * Type while reconnecting (1.2.x, D92): keep one message to send once the
+   * connection is back and the chat is idle. Refused unless the run's connection
+   * is down and nothing is held yet. Memory only: an app restart drops it, and it
+   * goes back to the message box instead of sending if the run is still going or
+   * waits on the person once reconnected.
+   */
+  holdUntilReconnected(sessionId: string, text: string): boolean {
+    const trimmed = text.trim();
+    if (trimmed === '' || this.disposed || this.held.has(sessionId) || !this.get(sessionId).reconnecting) return false;
+    this.held.set(sessionId, trimmed);
+    this.heldReconnected.delete(sessionId);
+    this.setDraft(sessionId, '');
+    this.emit();
+    return true;
+  }
+
+  /** Take the held message back; the caller puts it in the message box. */
+  takeBackHeld(sessionId: string): string | undefined {
+    const text = this.held.get(sessionId);
+    if (text === undefined) return undefined;
+    this.clearHeld(sessionId);
+    this.emit();
+    return text;
+  }
+
+  private clearHeld(sessionId: string): void {
+    this.held.delete(sessionId);
+    this.heldReconnected.delete(sessionId);
+    const timer = this.heldTimers.get(sessionId);
+    if (timer !== undefined) clearTimeout(timer);
+    this.heldTimers.delete(sessionId);
+  }
+
+  /** The held message goes back in front of whatever is in the message box. Never lost, never sent. */
+  private returnHeld(sessionId: string): void {
+    const text = this.held.get(sessionId);
+    if (text === undefined) return;
+    this.clearHeld(sessionId);
+    this.setDraft(sessionId, [text, this.draft(sessionId)].filter((t) => t !== '').join('\n\n'));
+    this.emit();
+  }
+
+  /** Only a run that reconnected and then finished on its own lets the held message go. */
+  private heldMayGo(sessionId: string): boolean {
+    const state = this.get(sessionId);
+    return this.held.has(sessionId) && this.heldReconnected.has(sessionId) && !state.busy && !state.reconnecting && state.ended === 'finished';
+  }
+
+  private sendHeld(sessionId: string): void {
+    const text = this.held.get(sessionId);
+    if (text === undefined) return;
+    this.clearHeld(sessionId);
+    // send() clears the box; whatever was typed since stays.
+    const draft = this.draft(sessionId);
+    if (!this.send(sessionId, text)) {
+      this.setDraft(sessionId, [text, draft].filter((t) => t !== '').join('\n\n'));
+      this.emit();
+      return;
+    }
+    if (draft !== '') this.setDraft(sessionId, draft);
+  }
+
+  /** Follow the connection for a held message: back, still running a while, or waiting on the person. */
+  private watchHeld(sessionId: string, action: ChatAction): void {
+    const state = this.get(sessionId);
+    if (action.type === 'connection') {
+      const timer = this.heldTimers.get(sessionId);
+      if (timer !== undefined) clearTimeout(timer);
+      this.heldTimers.delete(sessionId);
+      if (action.state === 'reconnecting') {
+        this.heldReconnected.delete(sessionId);
+        return;
+      }
+      this.heldReconnected.add(sessionId);
+      // Back, but the run is still going: the person decides what to do with the message.
+      this.heldTimers.set(
+        sessionId,
+        setTimeout(() => {
+          this.heldTimers.delete(sessionId);
+          if (!this.disposed && this.held.has(sessionId) && this.get(sessionId).busy) this.returnHeld(sessionId);
+        }, HELD_SETTLE_MS),
+      );
+      return;
+    }
+    if (!state.reconnecting && this.waitingOn(sessionId)) this.returnHeld(sessionId);
+  }
+
   get canSteer(): boolean {
     return typeof this.gateway.steer === 'function';
   }
@@ -418,21 +549,102 @@ export class ChatStore {
     }
   }
 
-  /** Read the stored transcript, unless a live run already owns this chat's state. */
+  /**
+   * Open a chat: a transcript read earlier this app session shows at once, and a
+   * fresh read runs behind it and is folded in without redrawing unchanged rows.
+   * Skipped while a live run owns this chat's state.
+   */
   async load(sessionId: string): Promise<void> {
     if (this.streams.has(sessionId)) return;
-    await this.readHistory(sessionId, false);
+    this.touch(sessionId);
+    await this.readFresh(sessionId, false);
+    // A read ahead that failed says nothing; an open does, so read once more and show why.
+    if (!this.loaded.has(sessionId) && !this.loadErrors.has(sessionId) && !this.streams.has(sessionId) && !this.get(sessionId).busy) {
+      await this.readHistory(sessionId, false);
+    }
+  }
+
+  /**
+   * Read ahead the transcripts of chats the person is likely to open next (the top
+   * of the Chats list), by the same read an open uses. Only `getMessages`: never
+   * attaches, resumes or sends, so it cannot wake or continue a run. Kept in memory
+   * only, and a failure is silent: opening the chat reads it again.
+   */
+  prefetch(sessionIds: readonly string[]): void {
+    for (const id of sessionIds) {
+      if (this.disposed) return;
+      if (this.loaded.has(id) || this.streams.has(id) || this.reads.has(id) || this.get(id).busy) continue;
+      if (!this.recent.has(id)) this.touch(id);
+      void this.readFresh(id, true);
+    }
+  }
+
+  /** One transcript read per chat at a time; a slow re-read of a chat already shown says so after a second. */
+  private readFresh(sessionId: string, quiet: boolean): Promise<void> {
+    const running = this.reads.get(sessionId);
+    if (running) return running;
+    const shown = this.loaded.has(sessionId);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const read = this.readHistory(sessionId, false, quiet).finally(() => {
+      if (timer !== undefined) clearTimeout(timer);
+      if (this.reads.get(sessionId) === read) this.reads.delete(sessionId);
+      if (this.slowReads.delete(sessionId) && !this.disposed) this.emit();
+    });
+    this.reads.set(sessionId, read);
+    if (shown && !quiet) {
+      timer = setTimeout(() => {
+        if (this.disposed || this.reads.get(sessionId) !== read) return;
+        this.slowReads.add(sessionId);
+        this.emit();
+      }, REFRESH_HINT_MS);
+    }
+    return read;
+  }
+
+  /** Mark a chat as just used; past MAX_CACHED_CHATS the least recently used idle ones forget their transcript. */
+  private touch(sessionId: string): void {
+    this.recent.delete(sessionId);
+    this.recent.set(sessionId, true);
+    if (this.recent.size <= MAX_CACHED_CHATS) return;
+    for (const id of this.recent.keys()) {
+      if (this.recent.size <= MAX_CACHED_CHATS) break;
+      if (id === sessionId || !this.evictable(id)) continue;
+      this.recent.delete(id);
+      this.chats.delete(id);
+      this.loaded.delete(id);
+      this.loadErrors.delete(id);
+    }
+  }
+
+  /** Only a quiet chat forgets its transcript: never one running, waiting on the person, or holding messages. */
+  private evictable(sessionId: string): boolean {
+    return (
+      !this.streams.has(sessionId) &&
+      !this.reads.has(sessionId) &&
+      !this.get(sessionId).busy &&
+      !this.waitingOn(sessionId) &&
+      this.queued(sessionId).length === 0 &&
+      !this.held.has(sessionId)
+    );
+  }
+
+  /** True when this chat has an approval or question waiting on the person. */
+  private waitingOn(sessionId: string): boolean {
+    if (this.waitingElsewhere.has(sessionId)) return true;
+    return this.get(sessionId).items.some(
+      (i) => (i.kind === 'approval' || i.kind === 'prompt') && (i.status === 'pending' || i.status === 'sending'),
+    );
   }
 
   /**
    * Read the stored transcript. `underLive` keeps what a watched run has shown
    * since: the history goes in front of it instead of replacing it.
    */
-  private async readHistory(sessionId: string, underLive: boolean): Promise<void> {
+  private async readHistory(sessionId: string, underLive: boolean, quiet = false): Promise<void> {
     try {
       const messages = await this.gateway.getMessages(sessionId);
       if (this.disposed) return;
-      this.loadErrors.delete(sessionId);
+      const hadError = this.loadErrors.delete(sessionId);
       if (underLive) {
         if (this.loaded.has(sessionId)) return;
         this.loaded.add(sessionId);
@@ -445,9 +657,23 @@ export class ChatStore {
       }
       // A message sent while the history was loading wins over the older history.
       if (this.streams.has(sessionId) || this.get(sessionId).busy) return;
+      const wasLoaded = this.loaded.has(sessionId);
       this.loaded.add(sessionId);
-      this.dispatch(sessionId, { type: 'local.history', items: historyToItems(messages) });
+      // Rows that did not change keep their objects: no flicker, no duplicates, the scroll position holds.
+      const prev = this.get(sessionId).items;
+      const items = reconcileItems(prev, historyToItems(messages));
+      if (items === prev && wasLoaded && this.chats.has(sessionId)) {
+        if (hadError) this.emit();
+        return;
+      }
+      this.dispatch(sessionId, { type: 'local.history', items });
     } catch (e) {
+      if (this.disposed) return;
+      if (quiet) {
+        // A read ahead that failed leaves nothing behind to count against the memory bound.
+        if (!this.loaded.has(sessionId) && !this.chats.has(sessionId)) this.recent.delete(sessionId);
+        return;
+      }
       this.loadErrors.set(sessionId, (e as Error).message);
       this.emit();
     }
@@ -456,7 +682,7 @@ export class ChatStore {
   /** Pull-to-refresh for one chat: the stored transcript, and any run the server has for it. */
   async refresh(sessionId: string): Promise<void> {
     if (this.streams.has(sessionId)) return this.streams.get(sessionId)?.wake?.();
-    await this.readHistory(sessionId, false);
+    await this.readFresh(sessionId, false);
     await this.resync();
   }
 
@@ -534,6 +760,7 @@ export class ChatStore {
     this.draftStore?.save(Object.fromEntries(this.drafts));
     this.pendingFiles.delete(sessionId);
     this.loaded.add(sessionId);
+    this.touch(sessionId);
     this.dispatch(sessionId, { type: 'local.send', text: display ?? trimmed, attachments: files.map((f) => f.name) });
     let reload = false;
     const handle = this.gateway.sendMessage(
@@ -623,7 +850,8 @@ export class ChatStore {
   }
 
   async stop(sessionId: string): Promise<void> {
-    // Stop means stop: queued messages go back to the message box instead of starting the next turn.
+    // Stop means stop: a message held for the reconnect and queued ones go back to the message box.
+    this.returnHeld(sessionId);
     const held = this.queued(sessionId);
     if (held.length > 0) {
       this.queues.delete(sessionId);
@@ -684,6 +912,18 @@ export class ChatStore {
     for (const handle of this.streams.values()) handle.abort();
     this.streams.clear();
     this.listeners.clear();
+    // Forget gateway and a gateway switch drop every transcript held in memory.
+    for (const timer of this.heldTimers.values()) clearTimeout(timer);
+    this.heldTimers.clear();
+    this.held.clear();
+    this.heldReconnected.clear();
+    this.chats.clear();
+    this.loaded.clear();
+    this.loadErrors.clear();
+    this.recent.clear();
+    this.reads.clear();
+    this.slowReads.clear();
+    this.queues.clear();
   }
 
   private emit(): void {

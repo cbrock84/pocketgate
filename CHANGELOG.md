@@ -15,9 +15,15 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Copy a chat's ID from Chat options, or from the chat's long-press menu on the Chats list.
 - Tap a picture in Files to see it full screen. Pinch or double-tap to zoom, drag to look around, and drag down to close. Save a copy from there too.
 - Read PDFs in Files on iPhone and iPad. Links inside a PDF don't open anything. PDFs over 15 MB, and PDFs on Android, offer Save a copy instead.
+- Chats you opened earlier open at once, then refresh quietly behind what you see. The top three chats on the Chats list are read ahead too, pinned ones first. Kept in memory only, for up to 20 chats, and cleared when you forget or switch gateways.
+- Keep typing while the connection is reconnecting: your message is kept, and Send when reconnected holds it until the connection is back and the agent is free. Take it back with its ✕. If the agent is still working or waiting on you once it reconnects, the message returns to the message box instead of sending.
+- When the agent asks you something and you scroll away from the question, a bar above the message box takes you back to it with Answer.
 
 ### Changed
 - New chat is a compose button at the top of the Chats list, beside the ••• menu, instead of a wide button at the bottom.
+
+### Fixed
+- Answering a question with several parts sends every answer on dashboard gateways, including Hermes 1.0 gateway sessions. Before, only the first answer reached your agent.
 
 ## [1.2.0] - 2026-12-12
 
