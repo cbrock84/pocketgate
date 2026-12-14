@@ -174,7 +174,16 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return withItem(state, (id) => ({ kind: 'assistant', id, text: action.text, streaming: false }));
 
     case 'local.history':
-      return { ...initialChatState, title: state.title, usage: state.usage, todos: state.todos, items: action.items, nextId: action.items.length + 1 };
+      // Ids never go back: the approval sheet keys its folder reading and its "decide later" set by
+      // item id, so a reload that handed out an earlier id again could show an old folder or hide a new approval.
+      return {
+        ...initialChatState,
+        title: state.title,
+        usage: state.usage,
+        todos: state.todos,
+        items: action.items,
+        nextId: Math.max(state.nextId, action.items.length + 1),
+      };
 
     case 'run.started':
       return { ...state, runId: action.runId, busy: true };

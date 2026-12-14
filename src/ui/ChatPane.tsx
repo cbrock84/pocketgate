@@ -24,7 +24,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { folderForApproval, type ApprovalFolder, type FolderReading } from '../core/chatFiles';
+import { folderForApproval, readApprovalFolder, type ApprovalFolder, type FolderReading } from '../core/chatFiles';
 import { MAX_QUEUED } from '../core/chatStore';
 import { suggestions } from '../core/slashCommands';
 import { statusSlot } from '../core/contextUsage';
@@ -307,18 +307,17 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
       setFolderReading({ ...key, path: null });
       return;
     }
-    let live = true;
-    gateway.chatFolder(id).then(
-      (got) => {
-        if (!live) return;
-        setFolderReading({ ...key, path: got });
-        setChatFolder(got);
+    const read = gateway.chatFolder.bind(gateway);
+    // Past 4 s the row says "Not reported" rather than "…"; a failed read says "Couldn't read".
+    return readApprovalFolder(
+      key,
+      () => read(id),
+      (reading, answered) => {
+        setFolderReading(reading);
+        if (answered) setChatFolder(reading.path);
       },
-      () => live && setFolderReading({ ...key, path: null }),
+      { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
     );
-    return () => {
-      live = false;
-    };
   }, [gateway, id, approvalId]);
   const sheetFolder = useMemo<ApprovalFolder | null>(
     () => (sheetItem ? folderForApproval(folderReading, { gatewayKey: gateway, sessionId: id, approvalId: sheetItem.id }) : null),

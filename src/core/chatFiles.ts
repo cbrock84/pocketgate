@@ -77,18 +77,62 @@ export function folderLabel(
 /**
  * One reading of the chat's folder, tagged with what it was read for: the
  * gateway (compared by identity), the chat, and the approval on screen when the
- * request went out. `path` is null when the gateway answered with no folder or
- * the request failed.
+ * request went out. `path` is null when the gateway answered with no folder, did
+ * not answer in time, or the request failed; `failed` marks the last.
  */
 export interface FolderReading {
   gatewayKey: unknown;
   sessionId: string;
   approvalId: string | null;
   path: string | null;
+  failed?: true;
 }
 
-/** What an approval knows about its folder: still being read, read, or not reported. */
-export type ApprovalFolder = { state: 'loading' } | { state: 'known'; path: string } | { state: 'unknown' };
+/** What an approval knows about its folder: still being read, read, not reported, or the read failed. */
+export type ApprovalFolder = { state: 'loading' } | { state: 'known'; path: string } | { state: 'unknown' } | { state: 'error' };
+
+/** How long the Folder row waits for the gateway before it says "Not reported". */
+export const FOLDER_READ_TIMEOUT_MS = 4000;
+
+export interface TimeoutTimers {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+/**
+ * Read the chat's folder for one approval and report each reading tagged with
+ * `key`. Past the deadline it reports "no folder", so the row never shows "…"
+ * forever; an answer that comes later still replaces it. A failed read is
+ * reported as failed. Returns a cancel: nothing is reported after it.
+ */
+export function readApprovalFolder(
+  key: Omit<FolderReading, 'path' | 'failed'>,
+  read: () => Promise<string | null>,
+  /** `answered` is true when the gateway answered, false for the deadline and for a failed read. */
+  report: (reading: FolderReading, answered: boolean) => void,
+  timers: TimeoutTimers,
+  timeoutMs: number = FOLDER_READ_TIMEOUT_MS,
+): () => void {
+  let live = true;
+  let deadline: unknown = timers.setTimeout(() => {
+    deadline = undefined;
+    if (live) report({ ...key, path: null }, false);
+  }, timeoutMs);
+  const settle = (reading: FolderReading, answered: boolean) => {
+    if (deadline !== undefined) timers.clearTimeout(deadline);
+    deadline = undefined;
+    if (live) report(reading, answered);
+  };
+  read().then(
+    (path) => settle({ ...key, path }, true),
+    () => settle({ ...key, path: null, failed: true }, false),
+  );
+  return () => {
+    live = false;
+    if (deadline !== undefined) timers.clearTimeout(deadline);
+    deadline = undefined;
+  };
+}
 
 /**
  * The folder for the approval on screen (1.3). A reading counts only when it
@@ -103,20 +147,22 @@ export function folderForApproval(
   if (!reading || reading.gatewayKey !== on.gatewayKey || reading.sessionId !== on.sessionId || reading.approvalId !== on.approvalId) {
     return { state: 'loading' };
   }
+  if (reading.failed) return { state: 'error' };
   return reading.path === null ? { state: 'unknown' } : { state: 'known', path: reading.path };
 }
 
 /** The approval sheet's Folder row. */
-export type FolderRow = { kind: 'loading' } | { kind: 'known'; text: string; full: string } | { kind: 'not-reported' };
+export type FolderRow = { kind: 'loading' } | { kind: 'known'; text: string; full: string } | { kind: 'not-reported' } | { kind: 'error' };
 
 /**
  * The Folder row for an approval, or null to leave it out. Once the row has
  * taken space on this approval (`reserved`), it keeps it, saying "Not reported"
- * when the folder turns out unknown, so the Allow hold below never moves under
- * a finger that may be on it.
+ * when the folder turns out unknown and "Couldn't read" when the read failed,
+ * so the Allow hold below never moves under a finger that may be on it.
  */
 export function folderRow(folder: ApprovalFolder, reserved: boolean, opts: { home?: string | null } = {}): FolderRow | null {
   if (folder.state === 'loading') return { kind: 'loading' };
+  if (folder.state === 'error') return reserved ? { kind: 'error' } : null;
   const label = folder.state === 'known' ? folderLabel(folder.path, opts) : null;
   if (label) return { kind: 'known', ...label };
   return reserved ? { kind: 'not-reported' } : null;

@@ -232,6 +232,7 @@ export function ApprovalSheet({ approval, sending, where, folder, home, onChoose
             {row?.kind === 'known' ? <Fact label="Folder" value={row.text} spoken={row.full} mono /> : null}
             {row?.kind === 'loading' ? <Fact label="Folder" value="…" a11yLabel="Folder loading" muted mono /> : null}
             {row?.kind === 'not-reported' ? <Fact label="Folder" value="Not reported" muted mono /> : null}
+            {row?.kind === 'error' ? <Fact label="Folder" value="Couldn’t read" muted mono /> : null}
             <Fact label="Scope" value="This once. Asked again next time." last />
           </View>
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { FOLDER_LABEL_MAX, fileKind, folderForApproval, folderLabel, folderRow, formatSize, joinFolder, parseFileText, parseDataUrl, parseListing, pathInReply, relativeTo, splitRel } from '../chatFiles';
+import { FOLDER_LABEL_MAX, FOLDER_READ_TIMEOUT_MS, fileKind, folderForApproval, folderLabel, folderRow, formatSize, joinFolder, parseFileText, parseDataUrl, parseListing, pathInReply, readApprovalFolder, relativeTo, splitRel, type FolderReading } from '../chatFiles';
 
 describe('joinFolder and relativeTo', () => {
   it('keeps every path inside the chat folder', () => {
@@ -192,6 +192,11 @@ describe('folderForApproval (a folder only for the approval it was read for)', (
     expect(folderForApproval({ gatewayKey: {}, sessionId: 's1', approvalId: 'a2', path: '/srv/other' }, on)).toEqual({ state: 'loading' });
   });
 
+  it('says the reading failed, apart from a folder that was not reported', () => {
+    expect(folderForApproval({ gatewayKey: gw, sessionId: 's1', approvalId: 'a2', path: null, failed: true }, on)).toEqual({ state: 'error' });
+    expect(folderForApproval({ gatewayKey: gw, sessionId: 's1', approvalId: 'a1', path: null, failed: true }, on)).toEqual({ state: 'loading' });
+  });
+
   it('shows the folder when the reading matches gateway, chat and approval', () => {
     expect(folderForApproval({ gatewayKey: gw, sessionId: 's1', approvalId: 'a2', path: '/srv/app' }, on)).toEqual({ state: 'known', path: '/srv/app' });
   });
@@ -208,8 +213,71 @@ describe('folderRow (the Allow hold never moves)', () => {
     expect(folderRow({ state: 'unknown' }, true)).toEqual({ kind: 'not-reported' });
     expect(folderRow({ state: 'known', path: '/srv/\u202Eppa' }, true)).toEqual({ kind: 'not-reported' });
   });
+  it('keeps a reserved row as "Couldn’t read" when the read failed', () => {
+    expect(folderRow({ state: 'error' }, true)).toEqual({ kind: 'error' });
+    expect(folderRow({ state: 'error' }, false)).toBeNull();
+  });
   it('leaves the row out when it never took space', () => {
     expect(folderRow({ state: 'unknown' }, false)).toBeNull();
     expect(folderRow({ state: 'known', path: 'relative' }, false)).toBeNull();
+  });
+});
+
+describe('readApprovalFolder (the Folder row never waits forever)', () => {
+  const key = { gatewayKey: {}, sessionId: 's1', approvalId: 'i3' };
+  function fakeTimers() {
+    let pending: { fn: () => void; ms: number } | null = null;
+    return {
+      timers: {
+        setTimeout: (fn: () => void, ms: number) => {
+          pending = { fn, ms };
+          return 1;
+        },
+        clearTimeout: () => {
+          pending = null;
+        },
+      },
+      fire: () => pending?.fn(),
+      get ms() {
+        return pending?.ms;
+      },
+    };
+  }
+  const settle = () => new Promise((r) => setTimeout(r, 0));
+
+  it('says "not reported" once the read takes longer than 4 s, and still takes a late answer', async () => {
+    const t = fakeTimers();
+    const seen: FolderReading[] = [];
+    let answer!: (p: string | null) => void;
+    readApprovalFolder(key, () => new Promise((r) => (answer = r)), (r) => seen.push(r), t.timers);
+    expect(FOLDER_READ_TIMEOUT_MS).toBe(4000);
+    expect(t.ms).toBe(4000);
+    expect(seen).toEqual([]);
+    t.fire();
+    expect(seen).toEqual([{ ...key, path: null }]);
+    answer('/srv/app');
+    await settle();
+    expect(seen.at(-1)).toEqual({ ...key, path: '/srv/app' });
+  });
+
+  it('marks a failed read as failed, not as a folder Hermes did not report', async () => {
+    const t = fakeTimers();
+    const seen: FolderReading[] = [];
+    readApprovalFolder(key, () => Promise.reject(new Error('offline')), (r) => seen.push(r), t.timers);
+    await settle();
+    expect(seen).toEqual([{ ...key, path: null, failed: true }]);
+    expect(t.ms).toBeUndefined(); // the deadline is cleared once the read settles
+  });
+
+  it('reports nothing after it is cancelled', async () => {
+    const t = fakeTimers();
+    const seen: FolderReading[] = [];
+    let answer!: (p: string | null) => void;
+    const cancel = readApprovalFolder(key, () => new Promise((r) => (answer = r)), (r) => seen.push(r), t.timers);
+    cancel();
+    t.fire();
+    answer('/srv/app');
+    await settle();
+    expect(seen).toEqual([]);
   });
 });

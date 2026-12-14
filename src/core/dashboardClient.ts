@@ -555,7 +555,7 @@ export class DashboardClient implements Gateway {
 
   /**
    * The chat's folder: the stored session's own cwd (GET /api/sessions/{id}), else the
-   * folder Hermes named when this app last resumed it. Every file route below goes
+   * folder Hermes named when this app resumed it on the socket that is still open. Every file route below goes
    * through joinFolder, so nothing outside this folder is asked for.
    */
   async chatFolder(sessionId: string): Promise<string | null> {
@@ -565,7 +565,11 @@ export class DashboardClient implements Gateway {
     } catch (e) {
       if (!(e instanceof HermesError) || e.status !== 404) throw e;
     }
-    return usableFolder(this.sessionCwds.get(sessionId)?.cwd);
+    // The same guard as completePath: only a folder Hermes named on the socket that is open now.
+    // After a restart Hermes no longer holds this chat's runtime, and the old folder may not be where it works.
+    const where = this.sessionCwds.get(sessionId);
+    if (!where || where.socket !== this.socket || where.socket.closed) return null;
+    return usableFolder(where.cwd);
   }
 
   /** A file route; a 404 means the file is gone or the gateway predates Hermes 1.0's file routes. */

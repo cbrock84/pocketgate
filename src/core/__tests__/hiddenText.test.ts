@@ -18,4 +18,15 @@ describe('revealHidden', () => {
     expect(r.hidden).toBe(5);
     expect(r.text).toBe('a⟨U+200B⟩b⟨U+2066⟩c⟨U+FEFF⟩d⟨U+001B⟩e⟨U+E0041⟩f');
   });
+
+  it('marks blank-looking fillers that render as a space but are not one', () => {
+    // Hangul fillers and the blank Braille pattern draw nothing, so `rm -rf /\u3164tmp` reads as `rm -rf / tmp`.
+    for (const ch of ['\u115F', '\u1160', '\u2800', '\u3164', '\uFFA0']) {
+      const r = revealHidden(`rm -rf /${ch}tmp`);
+      expect(r.hidden).toBe(1);
+      expect(r.text).toBe(`rm -rf /⟨U+${ch.codePointAt(0)!.toString(16).toUpperCase()}⟩tmp`);
+    }
+    // Real Hangul and Braille that draw something are left alone.
+    expect(revealHidden('echo 한글 ⠁').hidden).toBe(0);
+  });
 });
