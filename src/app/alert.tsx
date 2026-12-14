@@ -15,12 +15,14 @@ import { themed } from '../ui/theme';
 export default function AlertLink() {
   const styles = useStyles();
   const params = useLocalSearchParams<{ g?: string; s?: string }>();
-  const { book, state, switchTo } = useGatewayContext();
+  const { book, state, switchTo, openProblem } = useGatewayContext();
   const [problem, setProblem] = useState<string | null>(null);
   const [ask, setAsk] = useState<string | null>(null);
   const open = (gatewayId: string) => {
     setAsk(null);
     // Re-renders with the new gateway ready, and the effect runs again.
+    // Saved but not opened (bad address or key) sets openProblem; the effect below then goes to the
+    // start screen, which offers to update the gateway.
     switchTo(gatewayId).catch(() => setProblem('Couldn’t open that gateway. Unlock this device and try again.'));
   };
   const askName = ask ? (book.gateways.find((g) => g.id === ask)?.name ?? 'another gateway') : '';
@@ -28,6 +30,10 @@ export default function AlertLink() {
   const activeId = state.status === 'ready' && state.profile.mode === 'hermes' ? state.profile.gateway.id : null;
 
   useEffect(() => {
+    if (openProblem !== null && !activeId && !ask) {
+      router.replace('/');
+      return;
+    }
     if ('error' in target) {
       setProblem(target.error);
       return;
@@ -46,7 +52,7 @@ export default function AlertLink() {
     router.replace('/sessions');
     if (target.sessionId) router.push(`/chat/${encodeURIComponent(target.sessionId)}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeId, 'error' in target ? target.error : target.gatewayId]);
+  }, [activeId, openProblem, 'error' in target ? target.error : target.gatewayId]);
 
   return (
     <View style={styles.screen}>

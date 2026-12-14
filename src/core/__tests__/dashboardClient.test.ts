@@ -42,6 +42,32 @@ describe('dashboard client (D11)', () => {
     await expect(c.getMessages('gone')).rejects.toThrow(/Session not found/);
   });
 
+  it('closes a socket that finishes opening after dispose, and opens none afterwards (D102)', async () => {
+    const server = new FakeServer();
+    server.handlers['config.get'] = () => ({ value: 'manual' });
+    const c = client(server);
+    // A call starts the socket; the gateway is switched away before it is ready.
+    const inFlight = c.getApprovalPolicy();
+    // Step microtasks only until the socket exists, so it is still waiting for gateway.ready.
+    for (let i = 0; i < 20 && server.sockets.length === 0; i++) await Promise.resolve();
+    expect(server.sockets).toHaveLength(1);
+    c.dispose();
+    await expect(inFlight).rejects.toThrow(/closed/);
+    expect(server.last.open).toBe(false);
+    // A later call on the old client never reopens it.
+    await expect(c.getApprovalPolicy()).rejects.toThrow(/closed/);
+    expect(server.sockets).toHaveLength(1);
+  });
+
+  it('opens no socket when disposed before the socket address is known', async () => {
+    const server = new FakeServer();
+    const c = client(server);
+    const inFlight = c.getApprovalPolicy();
+    c.dispose();
+    await expect(inFlight).rejects.toThrow(/closed/);
+    expect(server.sockets).toHaveLength(0);
+  });
+
   it('refuses a plain-http address', () => {
     expect(
       () => new DashboardClient({ baseUrl: 'http://x', token: 't', fetch: okFetch(), openSocket: new FakeServer().open }),

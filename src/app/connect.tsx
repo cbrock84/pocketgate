@@ -1,12 +1,12 @@
 import * as Clipboard from 'expo-clipboard';
-import { router, useLocalSearchParams } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useHeaderHeight } from 'expo-router/react-navigation';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { signIn, type DashboardTokens } from '../core/dashboardAuth';
 import { detectTransport } from '../core/detect';
-import type { SavedGateway } from '../core/gatewayBook';
+import { addressTakenBy, addressTakenMessage, canSaveGateway, GATEWAY_LIMIT_MESSAGE, type SavedGateway } from '../core/gatewayBook';
 import { hasPairingParams, outsideLinkNotice, parsePairing, reviewPairing, type Pairing } from '../core/pairing';
 import { normalizeBaseUrl } from '../core/url';
 import { gatewayFor, pkce, streamingFetch, useGatewayContext } from '../platform/GatewayProvider';
@@ -28,7 +28,10 @@ const PAIR_COMMAND =
 export default function Connect() {
   const styles = useStyles();
   const t = useTheme();
-  const { connect: save, book } = useGatewayContext();
+  const { connect: save, book, state } = useGatewayContext();
+  // Read when work starts, not when it was set up: a pairing code is spent by the sign-in.
+  const lockedRef = useRef(state.status === 'locked');
+  lockedRef.current = state.status === 'locked';
   const reduceMotion = useReduceMotion();
   const headerHeight = useHeaderHeight();
   const params = useLocalSearchParams<Record<string, string>>();
@@ -81,10 +84,17 @@ export default function Connect() {
     }
     haptic.success();
     await save({ ...saved, name: label.trim() || (editing?.name ?? ''), id: editing?.id });
-    router.replace('/sessions');
+    // Opened from Settings, a Chats list is already underneath: go back to it rather than stack a second one.
+    router.dismissTo('/sessions');
   }
 
   async function run(work: () => Promise<void>) {
+    // The saved gateways could not be read, so the save would be refused after the gateway had been contacted
+    // and a pairing code spent. Back to the start screen, which asks for an unlock, before anything is sent.
+    if (lockedRef.current) {
+      router.replace('/');
+      return;
+    }
     setBusy(true);
     setMessage(null);
     try {
@@ -99,6 +109,12 @@ export default function Connect() {
   /** D14: a scanned or pasted code. Nothing to type. */
   function applyPairing(p: Pairing) {
     return run(async () => {
+      // D102: a fifth gateway is refused before anything is sent, so no sign-in is left unused on it.
+      // A code scanned from a saved gateway's edit screen replaces that entry, so it always fits.
+      if (!canSaveGateway(book, { id: editing?.id, baseUrl: p.baseUrl })) return setMessage(GATEWAY_LIMIT_MESSAGE);
+      // Another saved gateway's code scanned on this one's edit screen would leave two entries at one address.
+      const taken = addressTakenBy(book, { id: editing?.id, baseUrl: p.baseUrl });
+      if (taken) return setMessage(addressTakenMessage(taken));
       if (p.kind === 'tokens') {
         return finish(
           {
@@ -184,6 +200,9 @@ export default function Connect() {
   function connectTyped() {
     const check = normalizeBaseUrl(address);
     if (!check.ok) return setMessage(check.message);
+    if (!canSaveGateway(book, { id: editing?.id, baseUrl: check.baseUrl })) return setMessage(GATEWAY_LIMIT_MESSAGE);
+    const taken = addressTakenBy(book, { id: editing?.id, baseUrl: check.baseUrl });
+    if (taken) return setMessage(addressTakenMessage(taken));
     if (needsSignIn && (username.trim() === '' || password === '')) return setMessage('Enter the username and password.');
     return run(async () => {
       // D11: the server says which kind it is; the person is never asked.
@@ -216,6 +235,7 @@ export default function Connect() {
       return finish({ baseUrl: check.baseUrl, secret: apiKey.trim(), transport: detected.transport }, name);
     });
   }
+  if (state.status === 'locked') return <Redirect href="/" />;
   return (
     // SDK 58 draws edge to edge on Android, so the window does not resize for the keyboard there either:
     // without padding on both platforms the keyboard covers the fields being typed in and the Connect button.

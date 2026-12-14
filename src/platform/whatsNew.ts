@@ -26,7 +26,7 @@ export function useWhatsNew(): void {
   pathnameRef.current = pathname;
 
   useEffect(() => {
-    if (done.current || state.status === 'loading') return;
+    if (done.current || state.status === 'loading' || state.status === 'locked') return;
     if (state.status !== 'ready') {
       done.current = true;
       void AsyncStorage.getItem(KEY)

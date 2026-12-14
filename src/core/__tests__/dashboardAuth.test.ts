@@ -182,6 +182,15 @@ describe('a signed-in dashboard client', () => {
     expect(opened).toEqual(['wss://dash.example/api/ws?ticket=tk-1']);
     expect(opened[0]).not.toContain('at-0');
   });
+
+  it('asks a closed client for no connection ticket (D102)', async () => {
+    const d = gatedDashboard();
+    const { login } = await signedIn(d);
+    const client = new DashboardClient({ baseUrl: base, login, fetch: d.fetch, openSocket: () => { throw new Error('no socket'); } });
+    client.dispose();
+    await expect(client.createSession('x')).rejects.toThrow(/closed/);
+    expect(d.calls.filter((c) => c.url.includes('/api/auth/ws-ticket'))).toHaveLength(0);
+  });
 });
 
 describe('signing a device out', () => {

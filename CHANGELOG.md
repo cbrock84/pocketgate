@@ -23,12 +23,16 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Branch from here: touch and hold an agent reply to start a new chat with everything up to that reply. On the newest reply, Regenerate as new chat asks your message again in a new chat, so you can compare answers. The original chat stays as it is. Not yet on Hermes 1.0 gateway sessions, or on replies to messages with files.
 - Hide the chat list on iPad and other wide windows, so the open chat fills the window: tap the sidebar button at the top of the chat, or press Command-Shift-L. Tap it again to bring the list back. Pocketgate remembers your choice on this device, and the list comes back on its own whenever no chat is open.
 - Every approval shows the chat's working folder, when your gateway reports it. Long paths are shortened in the middle; VoiceOver reads the full path. In demo mode, the home folder shows as ~.
+- Switch gateways from the Chats list: tap the gateway name at the top and pick another saved gateway. Switching closes the old connection first, and each gateway keeps its own chats, pins, drafts and saved transcripts.
 
 ### Changed
 - New chat is a compose button at the top of the Chats list, beside the ••• menu, instead of a wide button at the bottom.
 - Settings is grouped into sections: Gateways, Connection, Alerts, Appearance & Reading, Privacy & Security, Help & Feedback, and About. Every setting works as before.
+- Pocketgate keeps up to four gateways. Gateways you saved before this update all stay, even past four; adding another needs one removed first.
+- Removing the gateway you are using opens the next saved gateway instead of signing you out. Removing the last one returns to the start screen.
 
 ### Fixed
+- Opening Pocketgate before unlocking your device since it restarted no longer shows the start screen as if nothing were saved. It now asks you to unlock the device and loads your gateways when you come back, and nothing can be saved until it has, so connecting or trying the demo can no longer replace your saved gateways.
 - Answering a question with several parts sends every answer on dashboard gateways, including Hermes 1.0 gateway sessions. Before, only the first answer reached your agent.
 
 ## [1.2.0] - 2026-12-12

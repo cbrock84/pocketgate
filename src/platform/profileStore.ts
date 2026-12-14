@@ -8,7 +8,7 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 import { shouldForgetLeftoverSignIns } from '../core/freshInstall';
-import { emptyBook, parseBook, type GatewayBook } from '../core/gatewayBook';
+import { emptyBook, gatewayDataKeys, parseBook, type GatewayBook } from '../core/gatewayBook';
 
 const KEY = 'pocketgate.gateways.v2';
 /** The single profile builds before D10 stored; read once, then removed. */
@@ -56,4 +56,19 @@ export async function loadBook(): Promise<GatewayBook> {
 
 export async function saveBook(book: GatewayBook): Promise<void> {
   await SecureStore.setItemAsync(KEY, JSON.stringify(book), OPTIONS);
+}
+
+/**
+ * Start over after the saved gateways could not be read (an Android keystore
+ * key that was lost for good): remove them, so the next save writes afresh.
+ */
+export async function deleteBook(): Promise<void> {
+  // Legacy first: if the second delete fails, nothing is migrated back on the next read.
+  await SecureStore.deleteItemAsync(LEGACY_KEY);
+  await SecureStore.deleteItemAsync(KEY);
+}
+
+/** Remove a forgotten gateway's drafts, Done marks and pins (plain storage, not the keychain). */
+export function forgetGatewayData(gatewayId: string): void {
+  void AsyncStorage.multiRemove(Object.values(gatewayDataKeys(gatewayId))).catch(() => undefined);
 }

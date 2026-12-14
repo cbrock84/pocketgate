@@ -1,7 +1,7 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect } from 'react';
 
-import { useChats } from '../../platform/GatewayProvider';
+import { useChats, useGatewayScope } from '../../platform/GatewayProvider';
 import { ChatPane } from '../../ui/ChatPane';
 import { useLayout } from '../../ui/useLayout';
 
@@ -14,12 +14,14 @@ import { useLayout } from '../../ui/useLayout';
 export default function Chat() {
   const { id, title } = useLocalSearchParams<{ id: string; title?: string }>();
   const { mode } = useLayout();
+  const scope = useGatewayScope();
   // The server names a chat after its first exchange; show that as soon as it arrives.
   const shown = useChats().get(id).title || title || 'Chat';
 
   useEffect(() => {
-    if (mode === 'twoPane') router.dismissTo({ pathname: '/sessions', params: { open: id, title: title ?? '' } });
-  }, [mode, id, title]);
+    // The gateway in use goes with the chat id, so the Chats list never opens it on another gateway (D102).
+    if (mode === 'twoPane') router.dismissTo({ pathname: '/sessions', params: { open: id, title: title ?? '', scope: scope ?? '' } });
+  }, [mode, id, title, scope]);
 
   return (
     <>

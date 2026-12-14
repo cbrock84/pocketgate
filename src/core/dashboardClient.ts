@@ -81,6 +81,8 @@ export interface DashboardClientOptions {
   timers?: { readyMs: number; callMs: number };
 }
 
+/** A call on a client closed by a gateway switch or sign-out. */
+const DISPOSED_MESSAGE = 'This gateway was closed. Open it again from Settings.';
 const DEFAULT_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000] as const;
 const MAX_RECONNECT_FAILURES = 45;
 const APPROVAL_CHOICES: readonly ApprovalChoice[] = ['once', 'session', 'always', 'deny'];
@@ -287,6 +289,8 @@ export class DashboardClient implements Gateway {
   private readonly retryDelays: readonly number[];
   private socket: RpcSocket | null = null;
   private connecting: Promise<RpcSocket> | null = null;
+  /** Set by dispose(); a disposed client opens no socket, even one already on its way. */
+  private disposed = false;
   /**
    * Approvals that arrived as `approval.request` events (Hermes 0.21), by request id, with the
    * runtime session they belong to. They are answered with `approval.respond`, not a JSON-RPC response.
@@ -726,15 +730,26 @@ export class DashboardClient implements Gateway {
 
   /** The shared socket, opened (or reopened) on demand. */
   private connection(): Promise<RpcSocket> {
+    // A closed client never opens another socket: a call after a switch or sign-out fails instead.
+    if (this.disposed) return Promise.reject(new HermesError(DISPOSED_MESSAGE));
     if (this.socket && !this.socket.closed) return Promise.resolve(this.socket);
     if (this.connecting) return this.connecting;
     this.connecting = this.socketUrl().then(
       (url) => {
+        if (this.disposed) {
+          this.connecting = null;
+          throw new HermesError(DISPOSED_MESSAGE);
+        }
         const socket = new RpcSocket(this.options.openSocket(url), this.options.timers);
         return socket.ready.then(
           () => {
-            this.socket = socket;
             this.connecting = null;
+            // Closed while this socket was opening: it must not stay open behind the next gateway.
+            if (this.disposed) {
+              socket.close();
+              throw new HermesError(DISPOSED_MESSAGE);
+            }
+            this.socket = socket;
             return socket;
           },
           (e: Error) => {
@@ -754,6 +769,7 @@ export class DashboardClient implements Gateway {
 
   /** Close the socket. Called when the person switches gateways or signs out. */
   dispose(): void {
+    this.disposed = true;
     this.socket?.close();
     this.socket = null;
   }

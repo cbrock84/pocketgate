@@ -2,10 +2,16 @@ import { describe, expect, it } from 'vitest';
 
 import {
   activeGateway,
+  addressTakenBy,
+  addressTakenMessage,
+  bookIsFull,
+  canSaveGateway,
   emptyBook,
   enterDemo,
   forgetGateway,
+  GATEWAY_LIMIT_MESSAGE,
   leave,
+  MAX_GATEWAYS,
   parseBook,
   renameGateway,
   saveGateway,
@@ -49,13 +55,29 @@ describe('saved gateways (D10)', () => {
     expect(switchGateway(book, 'nope')).toBe(book);
   });
 
-  it('forgets a gateway with its secret, and forgetting the active one signs out of it', () => {
+  it('forgets a gateway with its secret, and forgetting the active one opens the first left (D102)', () => {
     const book = saveGateway(saveGateway(emptyBook, home), vps);
+    const homeId = book.gateways[0]!.id;
     const vpsId = book.activeId!;
     const after = forgetGateway(book, vpsId);
     expect(after.gateways.map((g) => g.secret)).toEqual(['k1']);
+    expect(after.activeId).toBe(homeId);
+    expect(activeGateway(after)?.secret).toBe('k1');
+  });
+
+  it('forgetting the last gateway leaves none in use, for the start screen', () => {
+    const book = saveGateway(emptyBook, home);
+    const after = forgetGateway(book, book.activeId!);
+    expect(after.gateways).toEqual([]);
     expect(after.activeId).toBeNull();
     expect(activeGateway(after)).toBeNull();
+  });
+
+  it('forgetting one not in use keeps the active one', () => {
+    const book = saveGateway(saveGateway(emptyBook, home), vps);
+    const after = forgetGateway(book, book.gateways[0]!.id);
+    expect(after.activeId).toBe(book.activeId);
+    expect(after.gateways.map((g) => g.baseUrl)).toEqual(['https://vps.example.com']);
   });
 
   it('keeps saved gateways through demo mode and leaving', () => {
@@ -70,6 +92,120 @@ describe('saved gateways (D10)', () => {
     const id = book.gateways[0]!.id;
     expect(renameGateway(book, id, '  ').gateways[0]!.name).toBe('Home');
     expect(renameGateway(book, id, 'Office').gateways[0]!.name).toBe('Office');
+  });
+});
+
+const numbered = (n: number) => ({ name: `G${n}`, baseUrl: `https://g${n}.example`, secret: `s${n}`, transport: 'api' as const });
+function bookOf(count: number) {
+  let book = emptyBook;
+  for (let n = 1; n <= count; n++) book = saveGateway(book, numbered(n));
+  return book;
+}
+
+describe('the four-gateway cap (D102)', () => {
+  it('keeps up to four and refuses a fifth, changing nothing', () => {
+    const four = bookOf(MAX_GATEWAYS);
+    expect(MAX_GATEWAYS).toBe(4);
+    expect(four.gateways).toHaveLength(4);
+    expect(bookIsFull(four)).toBe(true);
+    expect(canSaveGateway(four, numbered(5))).toBe(false);
+    expect(saveGateway(four, numbered(5))).toBe(four);
+  });
+
+  it('three saved still has room', () => {
+    const three = bookOf(3);
+    expect(bookIsFull(three)).toBe(false);
+    expect(canSaveGateway(three, numbered(4))).toBe(true);
+  });
+
+  it('a full book can still sign in again, by address or by id, and rename', () => {
+    const four = bookOf(4);
+    const second = four.gateways[1]!;
+    expect(canSaveGateway(four, { baseUrl: second.baseUrl })).toBe(true);
+    const rotated = saveGateway(four, { ...numbered(2), name: '', secret: 's2-new' });
+    expect(rotated.gateways).toHaveLength(4);
+    expect(rotated.gateways[1]).toMatchObject({ id: second.id, secret: 's2-new', name: 'G2' });
+    const moved = saveGateway(four, { ...numbered(2), id: second.id, baseUrl: 'https://moved.example' });
+    expect(moved.gateways).toHaveLength(4);
+    expect(moved.gateways[1]).toMatchObject({ id: second.id, baseUrl: 'https://moved.example' });
+    expect(renameGateway(four, second.id, 'Office').gateways[1]!.name).toBe('Office');
+  });
+
+  it('removing one makes room again', () => {
+    const four = bookOf(4);
+    const three = forgetGateway(four, four.gateways[0]!.id);
+    expect(canSaveGateway(three, numbered(5))).toBe(true);
+    expect(saveGateway(three, numbered(5)).gateways).toHaveLength(4);
+  });
+
+  it('says so in plain words, naming the gateway word, not the server word', () => {
+    expect(GATEWAY_LIMIT_MESSAGE).toBe('Pocketgate keeps up to 4 gateways. Remove one in Settings to add another.');
+  });
+});
+
+describe('one address, one saved gateway', () => {
+  const both = saveGateway(saveGateway(emptyBook, home), vps);
+  const [homeId, vpsId] = both.gateways.map((g) => g.id) as [string, string];
+
+  it('refuses an edit that gives one gateway another one’s address, naming the one that has it', () => {
+    const input = { ...home, id: homeId, baseUrl: vps.baseUrl };
+    const taken = addressTakenBy(both, input);
+    expect(taken?.id).toBe(vpsId);
+    expect(addressTakenMessage(taken!)).toBe(
+      'vps.example.com already uses this address. Edit vps.example.com instead, or remove it in Settings first.',
+    );
+    expect(saveGateway(both, input)).toBe(both);
+  });
+
+  it('a new code for the same address, or an edit that keeps its own address, is not a clash', () => {
+    expect(addressTakenBy(both, { baseUrl: vps.baseUrl })).toBeUndefined();
+    expect(addressTakenBy(both, { id: vpsId, baseUrl: vps.baseUrl })).toBeUndefined();
+    expect(addressTakenBy(both, { id: homeId, baseUrl: 'https://moved.example' })).toBeUndefined();
+    const moved = saveGateway(both, { ...home, id: homeId, baseUrl: 'https://moved.example' });
+    expect(new Set(moved.gateways.map((g) => g.baseUrl)).size).toBe(2);
+  });
+});
+
+describe('migrating what earlier builds stored (D102)', () => {
+  // Exactly what 1.2.0 writes to the keychain under pocketgate.gateways.v2: one saved gateway.
+  const STORED_1_2_SINGLE =
+    '{"gateways":[{"id":"gw-mfx1k2-a1b2c3","name":"VPS","baseUrl":"https://hermes.example.com","secret":"at-live","transport":"dashboard","login":{"refreshToken":"rt-live","provider":"basic","username":"chris"},"alertId":"0123456789abcdef"}],"activeId":"gw-mfx1k2-a1b2c3","demo":false}';
+
+  it('opens the single saved gateway as the book’s active entry, every field and its id kept', () => {
+    const book = parseBook(STORED_1_2_SINGLE);
+    expect(book.gateways).toHaveLength(1);
+    expect(book.activeId).toBe('gw-mfx1k2-a1b2c3');
+    // The id is what pins, drafts and Done marks are filed under, so it must not change.
+    expect(activeGateway(book)).toEqual({
+      id: 'gw-mfx1k2-a1b2c3',
+      name: 'VPS',
+      baseUrl: 'https://hermes.example.com',
+      secret: 'at-live',
+      transport: 'dashboard',
+      login: { refreshToken: 'rt-live', provider: 'basic', username: 'chris' },
+      alertId: '0123456789abcdef',
+    });
+    // Writing it back is the same bytes: nothing is lost on the next save.
+    expect(JSON.stringify(book)).toBe(STORED_1_2_SINGLE);
+  });
+
+  it('keeps every gateway saved before the cap existed, and refuses only a new one', () => {
+    const stored = JSON.stringify(bookOf(4));
+    const raw = JSON.parse(stored);
+    raw.gateways.push({ id: 'gw-fifth', name: 'Fifth', baseUrl: 'https://g5.example', secret: 's5', transport: 'api' });
+    const book = parseBook(JSON.stringify(raw));
+    expect(book.gateways.map((g) => g.id)).toContain('gw-fifth');
+    expect(book.gateways).toHaveLength(5);
+    expect(canSaveGateway(book, numbered(6))).toBe(false);
+    expect(canSaveGateway(book, { baseUrl: 'https://g5.example' })).toBe(true);
+  });
+
+  it('a signed-out 1.2 book keeps its gateways and opens none', () => {
+    const raw = JSON.parse(STORED_1_2_SINGLE);
+    raw.activeId = null;
+    const book = parseBook(JSON.stringify(raw));
+    expect(book.gateways).toHaveLength(1);
+    expect(activeGateway(book)).toBeNull();
   });
 });
 

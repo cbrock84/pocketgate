@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { MarksStore } from '../core/chatMarks';
+import { gatewayDataKeys } from '../core/gatewayBook';
 
-const doneKey = (gatewayId: string) => `pocketgate.done.${gatewayId}`;
-const pinsKey = (gatewayId: string) => `pocketgate.pins.${gatewayId}`;
+const doneKey = (gatewayId: string) => gatewayDataKeys(gatewayId).done;
+const pinsKey = (gatewayId: string) => gatewayDataKeys(gatewayId).pins;
 
 /** Chats marked Done (D87) and pinned chats (1.2.x), kept on the phone per gateway. Not a secret, so plain storage. */
 export function marksStoreFor(gatewayId: string): MarksStore {
@@ -40,9 +41,4 @@ export function marksStoreFor(gatewayId: string): MarksStore {
       void task.catch(() => undefined);
     },
   };
-}
-
-/** Forget Done marks and pins for a gateway, when it is forgotten. */
-export function clearMarks(gatewayId: string): void {
-  void AsyncStorage.multiRemove([doneKey(gatewayId), pinsKey(gatewayId)]).catch(() => undefined);
 }

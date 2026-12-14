@@ -68,7 +68,12 @@ export default function Alerts() {
       setNtfyToken('');
       setAppToken('');
       setUserKey('');
-      if (v.alertId && gatewayId) void rememberAlertId(gatewayId, v.alertId);
+      // Not saved, a tapped alert from this host still opens Pocketgate, just not on this gateway; say so.
+      if (v.alertId && gatewayId) {
+        void rememberAlertId(gatewayId, v.alertId).catch(() =>
+          setError('Couldn’t save this gateway’s alert link. Unlock this device and open this screen again.'),
+        );
+      }
     },
     [gatewayId, rememberAlertId],
   );
