@@ -36,7 +36,7 @@ import {
   type SavedGateway,
 } from '../core/gatewayBook';
 import { GatewaySwitch, type CommitResult, type OpenGateway } from '../core/gatewaySwitch';
-import { GatewayWatcher, releasesWatch, stoppedOn, watchedNeeds, watchPlan, watchResume, type WatchedRecord, type WatchLine, type WatchReport, type WatchedWaiting } from '../core/gatewayWatch';
+import { GatewayWatcher, pruneWatched, releasesWatch, retryGivenUp, stoppedOn, watchedNeeds, watchedRecord, watchPlan, watchResume, type WatchedRecord, type WatchLine, type WatchReport, type WatchedWaiting } from '../core/gatewayWatch';
 import type { WaitingRow } from '../core/multiGateway';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
 import { refuseRedirects } from '../core/noRedirects';
@@ -305,16 +305,15 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       if (next !== 'active') return;
       setForeground(true);
       for (const w of watchingRef.current.values()) w.watcher?.resume();
-      // Back in front, a gateway the watch gave up on as out of reach is tried again; a signed-out one is not.
-      setWatched((m) => {
-        if (![...m.values()].some((w) => w.report.stopped && w.report.state === 'unreachable')) return m;
-        const next = new Map(m);
-        for (const [id, w] of m) if (w.report.stopped && w.report.state === 'unreachable') next.set(id, { ...w, report: { ...w.report, stopped: false } });
-        return next;
-      });
+      // Back in front, a gateway the watch gave up on as out of reach is tried again, at once; a signed-out one is not.
+      setWatched(retryGivenUp);
     });
     return () => sub.remove();
   }, []);
+  // A forgotten gateway's record goes: its saved entry (key, refresh token) is not kept in memory.
+  useEffect(() => {
+    setWatched((m) => pruneWatched(m, book));
+  }, [book]);
   // The gateway actually open, from the app's state (not only the one the book names).
   const openId = state.status === 'ready' && state.open.target !== 'demo' ? state.open.target.id : null;
   // A gateway once open is known afresh: what its watch last said (a stop included) goes, so signing in again
@@ -368,9 +367,10 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
             return;
           }
           const gateway = client.gateway;
+          const target = client.target;
           w.gateway = gateway;
           // The same connection as the last watch: its check time and rows carry over (`watchResume`).
-          const { previous, lastCheckAt } = watchResume(watchedRef.current.get(id), client.target);
+          const { previous, lastCheckAt } = watchResume(watchedRef.current.get(id), target);
           w.watcher = new GatewayWatcher({
             client: {
               listSessions: () => gateway.listSessions(),
@@ -383,10 +383,16 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
             timers: timeouts,
             isActive: () => AppState.currentState === 'active',
             // The entry as saved when the report comes, not as it was held: the client may have renewed its tokens.
+            // Kept only while that entry is still the connection this client was opened on (`watchedRecord`).
             onReport: (report, at) => {
               if (w.cancelled) return;
-              const entry = switcher.saved.gateways.find((g) => g.id === id);
-              if (entry) setWatched((m) => new Map(m).set(id, { report, entry, at }));
+              const record = watchedRecord(
+                target,
+                switcher.saved.gateways.find((g) => g.id === id),
+                report,
+                at,
+              );
+              if (record) setWatched((m) => new Map(m).set(id, record));
             },
             previous,
             lastCheckAt,

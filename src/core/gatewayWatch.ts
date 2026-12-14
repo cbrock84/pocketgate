@@ -22,6 +22,14 @@ import { hostMarks, mergeWaiting, type GatewayState, type GatewayWaiting, type W
 /** One check a minute: slower than the open gateway's 25 s (D81), since nothing is shown in place. */
 export const WATCH_EVERY_MS = 60_000;
 
+/**
+ * How long one check may take, the list and the live list together, before it
+ * counts as a failure (out of reach) and the socket is rested. A dashboard's
+ * list has no timeout of its own, and a check that never answered would hold
+ * the watch forever.
+ */
+export const WATCH_CHECK_TIMEOUT_MS = 30_000;
+
 /** Checks that fail in a row before a gateway is left alone until the app next comes to the front. */
 export const WATCH_MAX_FAILURES = 3;
 
@@ -89,7 +97,9 @@ export function releasesWatch(appState: string): boolean {
  * fails backs off, and after `maxFailures` in a row the watch stops. `stop`
  * (the gateway opened, was forgotten, or the app left for the background) ends
  * it at once: nothing more is reported, and a check still out does not rest a
- * client that may now be the open one.
+ * client that may now be the open one. A check that has not answered within
+ * `checkTimeoutMs` fails as out of reach, and its answer, if one comes later,
+ * is ignored.
  *
  * A watch started again for the same gateway (the app back from the
  * background) is given its last check time and rows: it checks no sooner than
@@ -103,7 +113,12 @@ export class GatewayWatcher {
   private checking = false;
   private failures = 0;
   private checkedAt: number | null;
+  /** Which check is current: one timed out or given up on is no longer, and what it answers later is ignored. */
+  private checkId = 0;
+  private checkTimer: unknown = null;
+  private checkStartedAt = 0;
   private readonly everyMs: number;
+  private readonly checkTimeoutMs: number;
   private readonly maxFailures: number;
   private readonly now: () => number;
 
@@ -116,6 +131,7 @@ export class GatewayWatcher {
       /** Each report, with the time of the check it came from (null before the first). */
       onReport(report: WatchReport, checkedAt: number | null): void;
       everyMs?: number;
+      checkTimeoutMs?: number;
       maxFailures?: number;
       now?: () => number;
       /** When this gateway was last checked, by an earlier watch on the same connection (`watchResume`). */
@@ -125,6 +141,7 @@ export class GatewayWatcher {
     },
   ) {
     this.everyMs = o.everyMs ?? WATCH_EVERY_MS;
+    this.checkTimeoutMs = o.checkTimeoutMs ?? WATCH_CHECK_TIMEOUT_MS;
     this.maxFailures = o.maxFailures ?? WATCH_MAX_FAILURES;
     this.now = o.now ?? Date.now;
     this.checkedAt = o.lastCheckAt ?? null;
@@ -151,10 +168,20 @@ export class GatewayWatcher {
    * The app is in front again: a check that came due while it was not (its
    * timer fired and did nothing) is made, no sooner than `everyMs` after the
    * last; one not yet due keeps its timer. Nothing while a check is out, or
-   * once the watch has stopped.
+   * once the watch has stopped, except that a check out for longer than
+   * `checkTimeoutMs` (the app was suspended and its timeout never fired) is
+   * given up on, the socket rested, and a new one made at once.
    */
   resume(): void {
-    if (this.cancelled || this.checking || this.timer !== null || this.state.stopped) return;
+    if (this.cancelled || this.state.stopped) return;
+    if (this.checking) {
+      if (this.now() - this.checkStartedAt < this.checkTimeoutMs) return;
+      this.endCheck();
+      this.o.client.rest?.();
+      void this.check();
+      return;
+    }
+    if (this.timer !== null) return;
     this.checkWhenDue();
   }
 
@@ -169,6 +196,15 @@ export class GatewayWatcher {
     this.cancelled = true;
     if (this.timer !== null) this.o.timers.clearTimeout(this.timer);
     this.timer = null;
+    this.endCheck();
+  }
+
+  /** The check out is over (answered, failed, timed out or given up on): what it answers later is ignored. */
+  private endCheck(): void {
+    this.checkId += 1;
+    this.checking = false;
+    if (this.checkTimer !== null) this.o.timers.clearTimeout(this.checkTimer);
+    this.checkTimer = null;
   }
 
   private publish(next: WatchReport): void {
@@ -186,14 +222,21 @@ export class GatewayWatcher {
 
   private async check(): Promise<void> {
     const { client } = this.o;
+    const id = ++this.checkId;
+    const current = () => !this.cancelled && id === this.checkId;
     this.checking = true;
+    this.checkStartedAt = this.now();
+    this.checkTimer = this.o.timers.setTimeout(() => {
+      this.checkTimer = null;
+      if (current()) this.failed(new Error('The watched gateway did not answer in time.'));
+    }, this.checkTimeoutMs);
     try {
       const sessions = await client.listSessions();
-      if (this.cancelled) return;
+      if (!current()) return;
       let waiting: WatchedWaiting[] | null = null;
       if (client.liveSessions) {
         const live = await client.liveSessions();
-        if (this.cancelled) return;
+        if (!current()) return;
         const byId = new Map(sessions.map((s) => [s.id, s]));
         waiting = live
           .filter((l) => l.waiting)
@@ -202,26 +245,31 @@ export class GatewayWatcher {
             return { sessionId: l.sessionId, itemId: 'waiting', kind: 'waiting' as const, title: s?.title ?? null, lastActive: s?.lastActive ?? null };
           });
       }
+      this.endCheck();
       this.failures = 0;
-      this.checking = false;
       this.checkedAt = this.now();
       client.rest?.();
       this.publish({ state: 'ready', waiting, stopped: false });
       this.schedule(this.everyMs);
     } catch (e) {
-      if (this.cancelled) return;
-      this.checking = false;
-      this.checkedAt = this.now();
-      client.rest?.();
-      if (signedOutBy(e)) {
-        this.publish({ state: 'signedOut', waiting: null, stopped: true });
-        return;
-      }
-      this.failures += 1;
-      const stopped = this.failures >= this.maxFailures;
-      this.publish({ state: 'unreachable', waiting: null, stopped });
-      if (!stopped) this.schedule(backoff(this.everyMs, this.failures));
+      if (!current()) return;
+      this.failed(e);
     }
+  }
+
+  /** A check failed, or timed out: signed out stops the watch; anything else backs off, and stops after `maxFailures`. */
+  private failed(e: unknown): void {
+    this.endCheck();
+    this.checkedAt = this.now();
+    this.o.client.rest?.();
+    if (signedOutBy(e)) {
+      this.publish({ state: 'signedOut', waiting: null, stopped: true });
+      return;
+    }
+    this.failures += 1;
+    const stopped = this.failures >= this.maxFailures;
+    this.publish({ state: 'unreachable', waiting: null, stopped });
+    if (!stopped) this.schedule(backoff(this.everyMs, this.failures));
   }
 }
 
@@ -284,11 +332,50 @@ export function stoppedOn(prior: WatchedRecord | undefined, current: SavedGatewa
  * What a watch started again for `entry` takes from the last one: its check
  * time, so it checks no sooner than a minute after it, and its rows, if it was
  * ready, so they stay on screen until the next check answers. Nothing when the
- * connection has changed since.
+ * connection has changed since, or when that watch had stopped.
  */
 export function watchResume(prior: WatchedRecord | undefined, entry: SavedGateway): { previous: WatchReport | null; lastCheckAt: number | null } {
-  if (!prior || !sameWatchedGateway(prior.entry, entry)) return { previous: null, lastCheckAt: null };
+  // After a stop there are no rows to keep on screen: it checks at once rather than show "checking" for a minute.
+  if (!prior || prior.report.stopped || !sameWatchedGateway(prior.entry, entry)) return { previous: null, lastCheckAt: null };
   return { previous: prior.report.state === 'ready' ? prior.report : null, lastCheckAt: prior.at };
+}
+
+/**
+ * Back in front: each watch given up on as out of reach is tried again, at
+ * once (its check time dropped, so `watchResume` does not hold the new watch
+ * back a minute with nothing to show). A signed-out one is not: its refresh
+ * token is spent. The same map when there is nothing to try again.
+ */
+export function retryGivenUp(records: ReadonlyMap<string, WatchedRecord>): ReadonlyMap<string, WatchedRecord> {
+  const gaveUp = (w: WatchedRecord) => w.report.stopped && w.report.state === 'unreachable';
+  if (![...records.values()].some(gaveUp)) return records;
+  const next = new Map(records);
+  for (const [id, w] of records) if (gaveUp(w)) next.set(id, { ...w, report: { ...w.report, stopped: false }, at: null });
+  return next;
+}
+
+/**
+ * Only the records of gateways still saved: a forgotten gateway's (its saved
+ * entry, with its key or refresh token) is not kept in memory. The same map
+ * when every one is still saved.
+ */
+export function pruneWatched(records: ReadonlyMap<string, WatchedRecord>, book: GatewayBook): ReadonlyMap<string, WatchedRecord> {
+  const saved = new Set(book.gateways.map((g) => g.id));
+  if ([...records.keys()].every((id) => saved.has(id))) return records;
+  const next = new Map<string, WatchedRecord>();
+  for (const [id, w] of records) if (saved.has(id)) next.set(id, w);
+  return next;
+}
+
+/**
+ * The record to keep for a report from a client opened on `target`, with
+ * `saved` the entry as saved now: that entry (its renewed tokens included),
+ * or null when it is no longer the connection the client was opened on (a new
+ * address, key or account since, or forgotten), so an old client's report is
+ * never recorded against a new connection.
+ */
+export function watchedRecord(target: SavedGateway, saved: SavedGateway | undefined, report: WatchReport, at: number | null): WatchedRecord | null {
+  return saved && sameWatchedGateway(target, saved) ? { report, entry: saved, at } : null;
 }
 
 /** A quiet line for a watched gateway that cannot be checked. */

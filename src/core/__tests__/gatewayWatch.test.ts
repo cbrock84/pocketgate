@@ -7,16 +7,21 @@ import { chatScope, emptyBook, enterDemo, leave, saveGateway, switchGateway, upd
 import { GatewaySwitch, type OpenGateway } from '../gatewaySwitch';
 import {
   GatewayWatcher,
+  pruneWatched,
   releasesWatch,
+  retryGivenUp,
   sameWatchedGateway,
   stoppedOn,
+  WATCH_CHECK_TIMEOUT_MS,
   WATCH_EVERY_MS,
   WATCH_MAX_FAILURES,
   watchedNeeds,
   watchedOpen,
   watchPlan,
+  watchedRecord,
   watchResume,
   type WatchClient,
+  type WatchedRecord,
   type WatchReport,
 } from '../gatewayWatch';
 import { HermesError } from '../hermesClient';
@@ -80,6 +85,13 @@ function fakeTimers() {
       p.fn();
       return p.ms;
     },
+    /** Fire the timer waiting for `ms`. */
+    fireMs: (ms: number) => {
+      const i = pending.findIndex((p) => p.ms === ms);
+      if (i < 0) throw new Error(`no timer for ${ms} ms`);
+      const [p] = pending.splice(i, 1);
+      p!.fn();
+    },
   };
 }
 
@@ -112,8 +124,8 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     const { w, t, last } = watch(client);
     w.start();
     expect(last()?.state).toBe('checking');
-    // No timer while a check is out: the next is set only once this one ends.
-    expect(t.pending).toHaveLength(0);
+    // While a check is out, only its timeout: the next check is set only once this one ends.
+    expect(t.pending.map((p) => p.ms)).toEqual([WATCH_CHECK_TIMEOUT_MS]);
     await settle();
     expect(last()?.state).toBe('ready');
     expect(t.pending.map((p) => p.ms)).toEqual([WATCH_EVERY_MS]);
@@ -291,6 +303,96 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
 });
 
 /**
+ * A check that never answers (a dashboard request with no timeout of its own)
+ * must not hold the watch forever: it times out as a failure, and resume
+ * starts a check left out past its timeout (the app suspended from 'inactive'
+ * with no 'background' event, so the timeout never fired).
+ */
+describe('a check that hangs', () => {
+  it('times out after its limit: out of reach, the socket rested, backing off as any failure', async () => {
+    let clock = 0;
+    const { client, calls } = fakeClient({ list: () => new Promise(() => undefined) });
+    const { w, t, last, times } = watch(client, { now: () => clock });
+    w.start();
+    expect(WATCH_CHECK_TIMEOUT_MS).toBeLessThanOrEqual(30_000);
+    clock = WATCH_CHECK_TIMEOUT_MS;
+    t.fireMs(WATCH_CHECK_TIMEOUT_MS);
+    await settle();
+    expect(last()).toEqual({ state: 'unreachable', waiting: null, stopped: false });
+    expect(times[times.length - 1]).toBe(WATCH_CHECK_TIMEOUT_MS);
+    expect(calls).toEqual(['list', 'rest']);
+    expect(t.pending.map((p) => p.ms)).toEqual([2 * WATCH_EVERY_MS]);
+  });
+
+  it('times out while the live list is out too', async () => {
+    const { client, calls } = fakeClient({ live: () => new Promise(() => undefined) });
+    const { w, t, last } = watch(client);
+    w.start();
+    await settle();
+    expect(calls).toEqual(['list', 'live']);
+    t.fireMs(WATCH_CHECK_TIMEOUT_MS);
+    await settle();
+    expect(last()?.state).toBe('unreachable');
+    expect(calls).toEqual(['list', 'live', 'rest']);
+  });
+
+  it('a timed-out check that answers late changes nothing: no report, no rest, no second timer', async () => {
+    let release!: (v: SessionSummary[]) => void;
+    const { client, calls } = fakeClient({ list: () => new Promise((r) => (release = r)) });
+    const { w, t, reports } = watch(client);
+    w.start();
+    t.fireMs(WATCH_CHECK_TIMEOUT_MS);
+    await settle();
+    const before = reports.length;
+    release([chat('s1', 1)]);
+    await settle();
+    expect(reports.length).toBe(before);
+    expect(calls).toEqual(['list', 'rest']);
+    expect(t.pending.map((p) => p.ms)).toEqual([2 * WATCH_EVERY_MS]);
+  });
+
+  it('a check that answers in time clears its timeout', async () => {
+    const { client } = fakeClient();
+    const { w, t } = watch(client);
+    w.start();
+    await settle();
+    expect(t.pending.map((p) => p.ms)).toEqual([WATCH_EVERY_MS]);
+  });
+
+  it('stopped while a check is out clears its timeout', () => {
+    const { client } = fakeClient({ list: () => new Promise(() => undefined) });
+    const { w, t } = watch(client);
+    w.start();
+    w.stop();
+    expect(t.pending).toHaveLength(0);
+  });
+
+  it('resume starts again a check out past its timeout (its timer never fired), resting the socket first', async () => {
+    let clock = 0;
+    let n = 0;
+    let releaseFirst!: (v: SessionSummary[]) => void;
+    const { client, calls } = fakeClient({ list: () => (++n === 1 ? new Promise((r) => (releaseFirst = r)) : Promise.resolve([chat('s1', 1)])) });
+    const { w, t, reports, last } = watch(client, { now: () => clock });
+    w.start();
+    // Not yet past the limit: resume leaves the check out alone.
+    clock = WATCH_CHECK_TIMEOUT_MS - 1;
+    w.resume();
+    expect(calls).toEqual(['list']);
+    clock = WATCH_CHECK_TIMEOUT_MS;
+    w.resume();
+    await settle();
+    expect(calls).toEqual(['list', 'rest', 'list', 'live', 'rest']);
+    expect(last()?.state).toBe('ready');
+    // The old check's timeout is gone; only the next check is set.
+    expect(t.pending.map((p) => p.ms)).toEqual([WATCH_EVERY_MS]);
+    const before = reports.length;
+    releaseFirst([]);
+    await settle();
+    expect(reports.length).toBe(before);
+  });
+});
+
+/**
  * Back in front (D122). iOS goes 'inactive' for Control Center, Face ID and
  * alerts: that is not leaving the app, so the watched clients stay. Only
  * 'background' releases them. On return no gateway is checked sooner than a
@@ -404,7 +506,7 @@ describe('back in front: no check sooner than the interval, and the last rows ke
     w.start();
     w.resume();
     expect(calls).toEqual(['list']);
-    expect(t.pending).toHaveLength(0);
+    expect(t.pending.map((p) => p.ms)).toEqual([WATCH_CHECK_TIMEOUT_MS]);
     release([]);
     await settle();
     const signedOut = fakeClient({ list: () => Promise.reject(new SignInExpired()) });
@@ -530,6 +632,62 @@ describe('a stopped watch, and the saved entry it stopped on', () => {
     expect(watchResume({ report: rows, entry: lab0, at: 42 }, { ...lab0, baseUrl: 'https://lab2.example.com' })).toEqual({ previous: null, lastCheckAt: null });
     expect(watchResume({ report: rows, entry: lab0, at: null }, lab0)).toEqual({ previous: rows, lastCheckAt: null });
     expect(watchResume(undefined, lab0)).toEqual({ previous: null, lastCheckAt: null });
+  });
+
+  it('watchResume: a watch started again after a stop checks at once, rather than "checking" for up to a minute', () => {
+    const stoppedAt = { report: { state: 'unreachable', waiting: null, stopped: true } as WatchReport, entry: lab0, at: 42 };
+    expect(watchResume(stoppedAt, lab0)).toEqual({ previous: null, lastCheckAt: null });
+    expect(watchResume({ ...stoppedAt, report: { state: 'signedOut', waiting: null, stopped: true } }, lab0)).toEqual({ previous: null, lastCheckAt: null });
+  });
+
+  it('retryGivenUp: back in front, a watch given up as out of reach is tried again at once; a signed-out one is not', () => {
+    const gaveUp: WatchedRecord = { report: { state: 'unreachable', waiting: null, stopped: true }, entry: lab0, at: 42 };
+    const signedOut: WatchedRecord = { report: { state: 'signedOut', waiting: null, stopped: true }, entry: signedIn, at: 7 };
+    const backingOff: WatchedRecord = { report: { state: 'unreachable', waiting: null, stopped: false }, entry: four.gateways[3]!, at: 9 };
+    const m = new Map([
+      [lab0.id, gaveUp],
+      [signedIn.id, signedOut],
+      [backingOff.entry.id, backingOff],
+    ]);
+    const next = retryGivenUp(m);
+    const retried = next.get(lab0.id)!;
+    expect(retried.report).toEqual({ state: 'unreachable', waiting: null, stopped: false });
+    expect(stoppedOn(retried, lab0)).toBe(false);
+    // Restarted, it checks at once, not a minute after the check that gave up.
+    expect(watchResume(retried, lab0)).toEqual({ previous: null, lastCheckAt: null });
+    expect(next.get(signedIn.id)).toBe(signedOut);
+    // One still backing off keeps its check time: no check sooner than its interval.
+    expect(next.get(backingOff.entry.id)).toBe(backingOff);
+    // Nothing given up: the same map, so nothing re-renders.
+    const none = new Map([[signedIn.id, signedOut]]);
+    expect(retryGivenUp(none)).toBe(none);
+  });
+
+  it('pruneWatched: a forgotten gateway’s record (its entry, its refresh token) is dropped', () => {
+    const rec = (entry: SavedGateway): WatchedRecord => ({ report: ready([]), entry, at: 1 });
+    const m = new Map([
+      [lab0.id, rec(lab0)],
+      [signedIn.id, rec(signedIn)],
+    ]);
+    const book: GatewayBook = { ...onHome, gateways: onHome.gateways.filter((g) => g.id !== vpsId) };
+    const next = pruneWatched(m, book);
+    expect([...next.keys()]).toEqual([lab0.id]);
+    expect(next.get(lab0.id)).toBe(m.get(lab0.id));
+    // Every one still saved: the same map, so nothing re-renders.
+    expect(pruneWatched(next, book)).toBe(next);
+    expect(pruneWatched(m, emptyBook).size).toBe(0);
+  });
+
+  it('watchedRecord: a report is kept only while the saved entry is the connection the client was opened on', () => {
+    const report = ready([waits('a', 1)]);
+    const renewed = { ...signedIn, secret: 'a2', login: { ...signedIn.login!, refreshToken: 'r2' } };
+    // Tokens the watched client renewed for itself: the same connection, and the entry as saved now is kept.
+    expect(watchedRecord(signedIn, renewed, report, 5)).toEqual({ report, entry: renewed, at: 5 });
+    // A new address or key since the client was opened: an old client's report is not recorded against it.
+    expect(watchedRecord(lab0, { ...lab0, baseUrl: 'https://lab2.example.com' }, report, 5)).toBeNull();
+    expect(watchedRecord(lab0, { ...lab0, secret: 'k3-new' }, report, 5)).toBeNull();
+    // Forgotten since.
+    expect(watchedRecord(lab0, undefined, report, 5)).toBeNull();
   });
 });
 
