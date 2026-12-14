@@ -103,8 +103,8 @@
       "status": "in-progress",
       "summary": "Stop switching. Chats and everything waiting on you, from every host, in one place. Each still runs on its own host.",
       "items": [
-        { "title": "Keep up to four gateways connected at once", "status": "in-progress" },
-        { "title": "One Needs you list and one Chats list across hosts, each row marked with its host", "status": "planned" },
+        { "title": "Watch up to four gateways at once", "status": "in-progress" },
+        { "title": "One Needs you list and one Chats list across hosts, each row marked with its host", "status": "in-progress" },
         { "title": "Every approval names the host it will run on (for the gateway in use; once several gateways are connected at once, each approval will name its own)", "status": "done" },
         { "title": "See each gateway's Hermes profiles in Settings: which one Chats shows, the default, and each profile's chat count and model", "status": "done" },
         { "title": "Unread and Working filters; chat rows show their step count, and the messaging app a chat came from, on gateways whose chat list carries them (Hermes 1.0)", "status": "done" },
@@ -137,7 +137,8 @@
         { "title": "Inbox: scheduled-job results as a filter in Chats; reply to one to keep going", "status": "planned" },
         { "title": "Tell Pocketgate's chats from CLI and terminal chats, filter by where a chat came from, or hide a source, once Pocketgate's own chats can be told apart on the gateway", "status": "planned" },
         { "title": "Chat rows show file counts, once your gateway's chat list is shown to carry them", "status": "planned" },
-        { "title": "All profiles' chats together in Chats, once Pocketgate names the profile on every request for another profile's chat and that has been tried on a live gateway with two profiles", "status": "planned" }
+        { "title": "All profiles' chats together in Chats, once Pocketgate names the profile on every request for another profile's chat and that has been tried on a live gateway with two profiles", "status": "planned" },
+        { "title": "Live gateways: other saved gateways stay fully connected while the app is open, so their chats update as they run and their approvals reach you without switching", "status": "planned" }
       ]
     },
     {

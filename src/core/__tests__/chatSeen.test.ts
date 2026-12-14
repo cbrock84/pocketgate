@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { ChatSeen, ListingQueue, MAX_MARKS, readSavedSeen, seenStoreUnlessDemo, writeSavedSeen, type SavedSeen, type SeenStore } from '../chatSeen';
+import { activityMarker } from '../chatMarks';
 import type { SessionSummary } from '../gateway';
 
 const chat = (id: string, lastActive: number, messageCount = 4): SessionSummary => ({ id, title: id, preview: null, lastActive, messageCount });
@@ -641,5 +642,67 @@ describe('the chat store keeps read marks per chat on screen', () => {
     const disk = memoryStore(null);
     expect(await launch(1_000_000, disk.store)).toBe(0);
     expect(await launch(1_090_000, disk.store)).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * A watched gateway's rows in the merged Chats list (D123) read the marks of the chat store held for it (D121) and
+ * never list it: Unread is read from what was saved and marked since, and only Done writes a mark, as Done does on
+ * the gateway in use. The same `ChatSeen` serves the gateway once it opens, so nothing is read or written twice.
+ */
+describe('isUnreadWatched: Unread on a gateway that is watched, not open', () => {
+  const row = (id: string, lastActive: number, messageCount = 2): SessionSummary => ({ id, title: id, preview: null, lastActive, messageCount });
+  const seenWith = async (initial: SavedSeen | null) => {
+    let current = initial;
+    const seen = new ChatSeen(() => undefined, { load: async () => current, save: (s) => (current = s) });
+    await seen.loaded;
+    return seen;
+  };
+  const saved = (marks: [string, string][], o: { reading?: string[]; listed?: boolean } = {}): SavedSeen => ({ marks, reading: o.reading ?? [], listed: o.listed ?? true });
+
+  it('unread when the saved mark differs from the row, or the chat has none', async () => {
+    const seen = await seenWith(saved([['a', activityMarker(row('a', 10))], ['b', activityMarker(row('b', 10))]]));
+    expect(seen.isUnreadWatched(row('a', 10))).toBe(false);
+    expect(seen.isUnreadWatched(row('b', 20))).toBe(true);
+    expect(seen.isUnreadWatched(row('new', 5))).toBe(true);
+  });
+
+  it('nothing is unread on a gateway never listed on this phone (its first listing takes every chat as read)', async () => {
+    expect((await seenWith(null)).isUnreadWatched(row('a', 1))).toBe(false);
+    expect((await seenWith(saved([], { listed: false }))).isUnreadWatched(row('a', 1))).toBe(false);
+  });
+
+  it('a chat that was on screen when the marks were saved is read', async () => {
+    expect((await seenWith(saved([], { reading: ['a'] }))).isUnreadWatched(row('a', 1))).toBe(false);
+  });
+
+  it('nothing is unread before what was saved is read', () => {
+    const seen = new ChatSeen(() => undefined, { load: () => new Promise(() => undefined), save: () => undefined });
+    expect(seen.isUnreadWatched(row('a', 1))).toBe(false);
+  });
+
+  it('`loaded` settles once what was saved is read, or could not be', async () => {
+    let answer!: (s: SavedSeen | null) => void;
+    const seen = new ChatSeen(() => undefined, { load: () => new Promise((r) => (answer = r)), save: () => undefined });
+    let settled = false;
+    void seen.loaded.then(() => (settled = true));
+    await settle();
+    expect(settled).toBe(false);
+    answer(saved([['a', 'x']]));
+    await settle();
+    expect(settled).toBe(true);
+    const failed = new ChatSeen(() => undefined, { load: () => Promise.reject(new Error('storage')), save: () => undefined });
+    await expect(failed.loaded).resolves.toBeUndefined();
+    expect(await new ChatSeen(() => undefined).loaded).toBeUndefined();
+  });
+
+  it('Done (markRead) takes the chat as read as it is now, and saves it', async () => {
+    let current: SavedSeen | null = saved([['a', 'old'], ['b', 'x']]);
+    const seen = new ChatSeen(() => undefined, { load: async () => current, save: (s) => (current = s) });
+    await seen.loaded;
+    expect(seen.isUnreadWatched(row('a', 30))).toBe(true);
+    seen.markRead(row('a', 30));
+    expect(seen.isUnreadWatched(row('a', 30))).toBe(false);
+    expect(current?.marks).toEqual([['b', 'x'], ['a', activityMarker(row('a', 30))]]);
   });
 });

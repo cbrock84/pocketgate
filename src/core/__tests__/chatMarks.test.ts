@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ApprovalAlerts, type ApprovalAlert } from '../approvalAlerts';
 import { ChatStore } from '../chatStore';
 import { DemoGateway } from '../demoGateway';
-import { ChatMarks, muteSeconds, mutedLabel } from '../chatMarks';
+import { ChatMarks, MARKS_READ_TIMEOUT_MS, muteSeconds, mutedLabel, settleWithin } from '../chatMarks';
 import type { PendingApproval } from '../chatStore';
 import type { SessionSummary } from '../gateway';
 import { demoHostAlerts } from '../demoHostAlerts';
@@ -40,6 +40,92 @@ describe('Done (D87)', () => {
     const marks = new ChatMarks(() => changed++, { load: async () => ({ a: '100:4' }), save: () => undefined });
     await Promise.resolve();
     await Promise.resolve();
+    expect(marks.isDone(chat('a', 100), false)).toBe(true);
+    expect(changed).toBe(1);
+  });
+});
+
+describe('reading the saved marks', () => {
+  it('`loaded` settles once both the Done marks and the pins are read, so nothing is judged before then', async () => {
+    let doneIn!: (v: Record<string, string>) => void;
+    let pinsIn!: (v: string[]) => void;
+    const marks = new ChatMarks(() => undefined, {
+      load: () => new Promise((r) => (doneIn = r)),
+      save: () => undefined,
+      loadPins: () => new Promise((r) => (pinsIn = r)),
+      savePins: () => undefined,
+    });
+    let loaded = false;
+    void marks.loaded.then(() => (loaded = true));
+    doneIn({});
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(loaded).toBe(false);
+    pinsIn([]);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(loaded).toBe(true);
+  });
+
+  it('settles when a read fails, or with no store at all: unreadable marks are none', async () => {
+    await expect(new ChatMarks(() => undefined, { load: () => Promise.reject(new Error('x')), save: () => undefined }).loaded).resolves.toBeUndefined();
+    await expect(new ChatMarks(() => undefined).loaded).resolves.toBeUndefined();
+  });
+});
+
+describe('a read of the saved marks that never answers', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+
+  it('settleWithin: settles when the read does, and clears its timer', async () => {
+    vi.useFakeTimers();
+    let done = false;
+    void settleWithin(Promise.resolve('x'), MARKS_READ_TIMEOUT_MS).then(() => (done = true));
+    await flush();
+    expect(done).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('settleWithin: a read that fails settles too, never rejects', async () => {
+    vi.useFakeTimers();
+    await expect(settleWithin(Promise.reject(new Error('x')), MARKS_READ_TIMEOUT_MS)).resolves.toBeUndefined();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('settleWithin: a read that never answers settles at the limit, not before', async () => {
+    vi.useFakeTimers();
+    let done = false;
+    void settleWithin(new Promise(() => undefined), MARKS_READ_TIMEOUT_MS).then(() => (done = true));
+    await vi.advanceTimersByTimeAsync(MARKS_READ_TIMEOUT_MS - 1);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toBe(true);
+  });
+
+  it('`loaded` settles after about two seconds with no marks, so rows waiting on it are not hidden forever', async () => {
+    vi.useFakeTimers();
+    let doneIn!: (v: Record<string, string>) => void;
+    let changed = 0;
+    const marks = new ChatMarks(() => changed++, {
+      load: () => new Promise((r) => (doneIn = r)),
+      save: () => undefined,
+      loadPins: () => new Promise(() => undefined),
+      savePins: () => undefined,
+    });
+    let loaded = false;
+    void marks.loaded.then(() => (loaded = true));
+    await vi.advanceTimersByTimeAsync(MARKS_READ_TIMEOUT_MS - 1);
+    expect(loaded).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(loaded).toBe(true);
+    expect(MARKS_READ_TIMEOUT_MS).toBe(2000);
+    expect(marks.pinnedIds()).toEqual([]);
+    expect(marks.isDone(chat('a', 100), false)).toBe(false);
+    // Marks that answer late still apply, and say so: they are merged as any read is, never lost or overwritten.
+    doneIn({ a: '100:4' });
+    await flush();
     expect(marks.isDone(chat('a', 100), false)).toBe(true);
     expect(changed).toBe(1);
   });

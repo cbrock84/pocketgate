@@ -147,6 +147,11 @@ export interface Gateway {
   resolveApproval(approval: ApprovalRequest, choice: ApprovalChoice): Promise<void>;
   /** Close any open connection. Called when the person switches gateways or signs out. */
   dispose?(): void;
+  /**
+   * Close an idle connection to save the battery; the next call opens it again (D122). A watched
+   * gateway rests between checks. Never cuts a run being watched or a call still out.
+   */
+  rest?(): void;
   /** How hard the agent thinks in this chat (Hermes `reasoning`), or null when the gateway can't say. Dashboard and demo only. */
   getEffort?(sessionId: string): Promise<EffortReading | null>;
   /** Set this chat's reasoning level; never the gateway's default. */

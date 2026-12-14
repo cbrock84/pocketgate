@@ -2,17 +2,21 @@
  * One Chats list and one Needs you list across saved gateways (1.3
  * groundwork, D121).
  *
- * Nothing on screen uses this yet: the owner has still to choose between
- * "watch" (the other gateways give their list and a waiting check only) and
- * "live" (each keeps a full chat store). Both need the same merge rules, which
- * live here and are tested:
+ * Needs you uses `mergeWaiting` and `hostMarks` for watched gateways (D122,
+ * `src/core/gatewayWatch.ts`); the merged Chats list uses `mergeChats` through
+ * `chatsAcross` (D123, `src/core/chatsAcross.ts`). The owner's choice between "watch" (the other gateways give their
+ * list and a waiting check only) and "live" (each keeps a full chat store) is
+ * pending (D119); watch, the recommended option, is what is built. Both need
+ * the same merge rules, which live here and are tested:
  *
  * - A row is one chat on one gateway (`rowKey`): two gateways' chats with the
  *   same id are two rows and never collide.
  * - Each row carries its gateway's mark (`hostMarks`), by saved name only, by
  *   the rule approvals use (`gatewayNameForApproval`, D111/D113). One gateway
- *   with no name fit to show reads "This gateway", as its approvals do; two or
- *   more read "Unnamed gateway 1", "Unnamed gateway 2"… in saved order.
+ *   with no name fit to show reads "This gateway" only when it is the one open,
+ *   as its approvals do; any other reads "Unnamed gateway", and two or more
+ *   read "Unnamed gateway 1", "Unnamed gateway 2"… in saved order. A gateway
+ *   that is not open is never "this" one.
  * - Pins, Done and the filter are each gateway's own (`chatGroups`, D110),
  *   applied before the merge; then the list is sorted by last activity.
  * - Only a gateway that is ready contributes rows; the others are reported
@@ -68,14 +72,17 @@ export function waitingKey(gatewayId: string, sessionId: string, itemId: string)
 
 /**
  * What each gateway is called on a merged row, for the gateways in saved
- * order. Every mark differs from every other (compared as `nameKey` does, so
- * case and look-alike letters count as the same): a name that is not fit to
- * show, or two names that read the same once cut to one line, are labelled in
- * place of the name; one such gateway reads "This gateway", two or more are
- * numbered by their place among them, skipping any number whose label would
- * read like a name shown beside it.
+ * order, `openId` being the gateway in use (null when none is, or the caller
+ * cannot say). Every mark differs from every other (compared as `nameKey`
+ * does, so case and look-alike letters count as the same): a name that is not
+ * fit to show, or two names that read the same once cut to one line, are
+ * labelled in place of the name. One such gateway reads "This gateway" when it
+ * is the one open, as its approvals do, and "Unnamed gateway" when it is not;
+ * two or more are numbered by their place among them. A label never reads like
+ * a name shown beside it: a number that would is skipped, and a lone
+ * "Unnamed gateway" that would is numbered.
  */
-export function hostMarks(gateways: readonly GatewayRef[]): Map<string, HostMark> {
+export function hostMarks(gateways: readonly GatewayRef[], openId: string | null = null): Map<string, HostMark> {
   const shown = new Map<string, HostMark>();
   for (const g of gateways) {
     if (g === 'demo') shown.set('demo', { gatewayId: 'demo', text: DEMO_HOST_NAME, neutral: false });
@@ -91,18 +98,22 @@ export function hostMarks(gateways: readonly GatewayRef[]): Map<string, HostMark
   for (const same of byKey.values()) if (same.length > 1) for (const m of same) m.neutral = true;
 
   const unnamed = [...shown.values()].filter((m) => m.neutral);
-  // One alone keeps "This gateway", the label `gatewayNameForApproval` gave it, so its rows and its approvals agree.
-  if (unnamed.length > 1) {
-    const taken = new Set([...shown.values()].filter((m) => !m.neutral).map((m) => nameKey(m.text)));
-    let n = 0;
-    for (const m of unnamed) {
-      let text: string;
-      do {
-        n += 1;
-        text = `${UNNAMED_GATEWAY_LABEL} ${n}`;
-      } while (taken.has(nameKey(text)));
-      m.text = text;
-    }
+  // The open gateway alone keeps "This gateway", the label `gatewayNameForApproval` gave it, so its rows and its
+  // approvals agree. Any other gateway is not "this" one, wherever it is shown.
+  if (unnamed.length === 1 && unnamed[0]!.gatewayId === openId) return shown;
+  const taken = new Set([...shown.values()].filter((m) => !m.neutral).map((m) => nameKey(m.text)));
+  if (unnamed.length === 1 && !taken.has(nameKey(UNNAMED_GATEWAY_LABEL))) {
+    unnamed[0]!.text = UNNAMED_GATEWAY_LABEL;
+    return shown;
+  }
+  let n = 0;
+  for (const m of unnamed) {
+    let text: string;
+    do {
+      n += 1;
+      text = `${UNNAMED_GATEWAY_LABEL} ${n}`;
+    } while (taken.has(nameKey(text)));
+    m.text = text;
   }
   return shown;
 }
@@ -111,6 +122,29 @@ export function hostMarks(gateways: readonly GatewayRef[]): Map<string, HostMark
 export function keepHost(filter: HostFilter, gateways: readonly { gateway: GatewayRef }[]): HostFilter {
   if (filter === 'all') return filter;
   return gateways.some((g) => idOf(g.gateway) === filter.gatewayId) ? filter : 'all';
+}
+
+/**
+ * The gateway filter as kept on this device (D123): every gateway, or one gateway by id. Read back with
+ * `parseHostFilter`; anything it cannot read is every gateway. A saved id that names a gateway no longer saved
+ * shows every gateway (`keepHost`).
+ */
+export function serializeHostFilter(filter: HostFilter): string {
+  return JSON.stringify(filter === 'all' ? 'all' : { gatewayId: filter.gatewayId });
+}
+
+export function parseHostFilter(raw: string | null): HostFilter {
+  if (raw === null) return 'all';
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const id = (v as { gatewayId?: unknown }).gatewayId;
+      if (typeof id === 'string' && id !== '') return { gatewayId: id };
+    }
+  } catch {
+    // Unreadable: every gateway.
+  }
+  return 'all';
 }
 
 /** One gateway's listing, and, when known, its own pins, Done marks and the rest (`GroupInput`). */
@@ -168,8 +202,16 @@ function byActivity<R>(rows: readonly R[], at: (r: R) => number | null): R[] {
  * others not ready, or the gateway filter), they keep that gateway's own order. Project (D118) is not offered here: a path on one
  * gateway is not the same folder as that path on another.
  */
-export function mergeChats<T extends SessionSummary>(gateways: readonly GatewayChats<T>[], filter: TabFilter, host: HostFilter = 'all'): MergedChats<T> {
-  const marks = hostMarks(gateways.map((g) => g.gateway));
+export function mergeChats<T extends SessionSummary>(
+  gateways: readonly GatewayChats<T>[],
+  filter: TabFilter,
+  host: HostFilter = 'all',
+  openId: string | null = null,
+): MergedChats<T> {
+  const marks = hostMarks(
+    gateways.map((g) => g.gateway),
+    openId,
+  );
   const only = keepHost(host, gateways);
   const out: MergedChats<T> = { pinned: [], rest: [], done: [], hosts: [] };
   let listing = 0;
@@ -240,8 +282,13 @@ export function mergeWaiting<W extends WaitingItem>(
   gateways: readonly GatewayWaiting<W>[],
   lastActive: (gatewayId: string, sessionId: string) => number | null = () => null,
   host: HostFilter = 'all',
+  /** The gateway in use, the only one whose lone neutral mark reads "This gateway" (`hostMarks`). */
+  openId: string | null = null,
 ): WaitingRow<W>[] {
-  const marks = hostMarks(gateways.map((g) => g.gateway));
+  const marks = hostMarks(
+    gateways.map((g) => g.gateway),
+    openId,
+  );
   const only = keepHost(host, gateways);
   const rows: WaitingRow<W>[] = [];
   for (const g of gateways) {

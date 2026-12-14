@@ -40,9 +40,23 @@ describe('hostMarks: what each gateway is called on a merged row', () => {
     expect(m.get('gw-lab')?.text).toBe('Lab');
   });
 
-  it('one gateway with no name fit to show reads "This gateway", as its approvals do', () => {
-    const m = hostMarks([home, bare1]);
+  it('one gateway with no name fit to show reads "This gateway" when it is the one open, as its approvals do', () => {
+    const m = hostMarks([home, bare1], 'gw-b1');
     expect(m.get('gw-b1')).toEqual({ gatewayId: 'gw-b1', text: NEUTRAL_HOST_NAME, neutral: true });
+  });
+
+  it('one such gateway that is not open never reads "This gateway": it is an unnamed gateway', () => {
+    expect(hostMarks([home, bare1], 'gw-home').get('gw-b1')).toEqual({ gatewayId: 'gw-b1', text: UNNAMED_GATEWAY_LABEL, neutral: true });
+    // Nothing open (or the caller cannot say): no gateway is "this" one.
+    expect(hostMarks([home, bare1]).get('gw-b1')?.text).toBe(UNNAMED_GATEWAY_LABEL);
+    expect(hostMarks([home, bare1], null).get('gw-b1')?.text).toBe(UNNAMED_GATEWAY_LABEL);
+  });
+
+  it('that label never reads like a saved name shown beside it: it is numbered past it', () => {
+    const named = { id: 'gw-n', name: 'unnamed GATEWAY', baseUrl: 'https://n.example.com' };
+    const m = hostMarks([named, bare1], 'gw-n');
+    expect(m.get('gw-n')?.text).toBe('unnamed GATEWAY');
+    expect(m.get('gw-b1')?.text).toBe(`${UNNAMED_GATEWAY_LABEL} 1`);
   });
 
   it('two or more such gateways are told apart by their place among them, in saved order', () => {
@@ -86,6 +100,13 @@ const homeChats: GatewayChats<SessionSummary> = { gateway: home, state: 'ready',
 const labChats: GatewayChats<SessionSummary> = { gateway: lab, state: 'ready', sessions: [chat('s1', 400), chat('l2', 200)] };
 
 describe('mergeChats: one Chats list across gateways', () => {
+  it('a lone unnamed gateway reads "This gateway" only when it is the one open', () => {
+    const b = { gateway: bare1, state: 'ready' as const, sessions: [chat('b', 500)] };
+    expect(marks(mergeChats([homeChats, b], 'all', 'all', 'gw-b1').rest)[0]).toBe('This gateway:b');
+    expect(marks(mergeChats([homeChats, b], 'all', 'all', 'gw-home').rest)[0]).toBe('Unnamed gateway:b');
+    expect(marks(mergeChats([homeChats, b], 'all').rest)[0]).toBe('Unnamed gateway:b');
+  });
+
   it('is sorted by last activity, each row marked with its gateway', () => {
     const merged = mergeChats([homeChats, labChats], 'all');
     expect(marks(merged.rest)).toEqual(['Lab:s1', 'Home:s1', 'Lab:l2', 'Home:h2']);
@@ -222,6 +243,8 @@ describe('mergeWaiting: one Needs you list across gateways', () => {
       { gateway: bare1, state: 'ready', items: [waitingOn('b1', 'i5', 'approval')] },
     ];
     expect(mergeWaiting(g).map((r) => r.sessionId)).toEqual(['h1', 'b1']);
-    expect(mergeWaiting(g, undefined, { gatewayId: 'gw-b1' }).map((r) => `${r.host.text}:${r.sessionId}`)).toEqual(['This gateway:b1']);
+    expect(mergeWaiting(g, undefined, { gatewayId: 'gw-b1' }, 'gw-b1').map((r) => `${r.host.text}:${r.sessionId}`)).toEqual(['This gateway:b1']);
+    // The same gateway, not open, is an unnamed gateway: "This gateway" names only the one in use.
+    expect(mergeWaiting(g, undefined, { gatewayId: 'gw-b1' }, 'gw-home').map((r) => `${r.host.text}:${r.sessionId}`)).toEqual(['Unnamed gateway:b1']);
   });
 });

@@ -25,7 +25,7 @@ interface Opened extends OpenGateway {
   held: Set<string>;
 }
 
-function rig(initial: GatewayBook | null, opts: { throwOnDispose?: string; throwOnOpen?: Set<string> } = {}) {
+function rig(initial: GatewayBook | null, opts: { throwOnDispose?: string; throwOnOpen?: Set<string>; nullOnOpen?: Set<string> } = {}) {
   const log: string[] = [];
   const written: GatewayBook[] = [];
   const published: { book: GatewayBook; open: Opened | null }[] = [];
@@ -68,6 +68,10 @@ function rig(initial: GatewayBook | null, opts: { throwOnDispose?: string; throw
         }
         const g = book.gateways.find((x) => x.id === book.activeId);
         if (!g) return null;
+        if (opts.nullOnOpen?.has(g.name)) {
+          log.push(`nothing ${g.name}`);
+          return null;
+        }
         if (opts.throwOnOpen?.has(g.name)) {
           log.push(`refused ${g.name}`);
           throw new Error(`cannot open ${g.name}`);
@@ -751,5 +755,125 @@ describe('holding a client for a gateway that is not open (D121)', () => {
     const r = rig(null);
     await expect(r.sw.hold(labId)).rejects.toThrow(BOOK_NOT_LOADED_MESSAGE);
     expect(r.calls.open).toBe(0);
+  });
+});
+
+/**
+ * Watch (1.3, D122): the D121 open items. Held clients go with a sign-out or the
+ * demo; a client held only while its gateway is not open stops being held once
+ * it opens, so a gateway switched away from is never kept with its streams; a
+ * held client that will not reopen is never reported as the open gateway's error;
+ * and nothing the watch does empties the cookie jar.
+ */
+describe('holds for watching (D122)', () => {
+  const opens = (r: ReturnType<typeof rig>, name: string) => r.log.filter((l) => l === `open ${name}`).length;
+
+  it('signing out closes every held client and ends every hold', async () => {
+    const r = rig(onHome);
+    await r.sw.hold(labId);
+    await r.sw.hold(homeId);
+    r.log.length = 0;
+    await r.sw.commit(leave);
+    expect(r.log).toEqual(expect.arrayContaining(['chats Lab', 'socket Lab', 'chats Home', 'socket Home']));
+    expect(r.sw.held.size).toBe(0);
+    r.agree();
+  });
+
+  it('entering the demo closes every held client too', async () => {
+    const r = rig(onHome);
+    await r.sw.hold(labId);
+    r.log.length = 0;
+    await r.sw.commit(enterDemo);
+    expect(r.log).toEqual(expect.arrayContaining(['chats Lab', 'socket Lab', 'chats Home', 'socket Home', 'open Demo']));
+    expect(r.sw.held.size).toBe(0);
+    // Back from the demo, nothing was kept: Lab opens afresh.
+    await r.sw.commit((b) => switchGateway(b, labId));
+    expect(opens(r, 'Lab')).toBe(1);
+  });
+
+  it('signed out or in the demo, nothing can be held', async () => {
+    const out = rig(leave(onHome));
+    expect(await out.sw.hold(labId)).toBeNull();
+    const demo = rig(enterDemo(onHome));
+    expect(await demo.sw.hold(labId)).toBeNull();
+    expect(out.sw.held.size + demo.sw.held.size).toBe(0);
+    expect(out.log.filter((l) => l.startsWith('open')).length + demo.log.filter((l) => l.startsWith('open')).length).toBe(0);
+  });
+
+  it('a hold until opened ends when the gateway opens: switching away later closes it, streams and all', async () => {
+    const r = rig(onHome);
+    const lab = await r.sw.hold(labId, { untilOpened: true });
+    await r.sw.commit((b) => switchGateway(b, labId));
+    expect(r.sw.open?.chats).toBe(lab?.chats);
+    r.log.length = 0;
+    await r.sw.commit((b) => switchGateway(b, homeId));
+    expect(r.log).toEqual(expect.arrayContaining(['chats Lab', 'socket Lab']));
+    expect(r.sw.held.has(labId)).toBe(false);
+    r.agree();
+  });
+
+  it('a hold until opened ends even when the gateway opens afresh (its held client had closed)', async () => {
+    const r = rig(onHome);
+    await r.sw.hold(labId, { untilOpened: true });
+    // A new key: the held client closes and is reopened, then the switch opens Lab.
+    await r.sw.commit((b) => switchGateway(saveGateway(b, { ...entry(b, labId), secret: 'k3-new' }), labId));
+    r.log.length = 0;
+    await r.sw.commit((b) => switchGateway(b, homeId));
+    expect(r.log).toEqual(expect.arrayContaining(['chats Lab', 'socket Lab']));
+    expect(r.sw.held.size).toBe(0);
+  });
+
+  it('a hold until opened on the gateway already open holds nothing', async () => {
+    const r = rig(onHome);
+    expect(await r.sw.hold(homeId, { untilOpened: true })).toBeNull();
+    await r.sw.commit((b) => switchGateway(b, labId));
+    expect(r.log).toContain('chats Home');
+    expect(r.sw.held.size).toBe(0);
+  });
+
+  it('a held client that will not reopen is not the open gateway’s error, and is no longer held', async () => {
+    const refuse = new Set<string>();
+    const r = rig(onHome, { throwOnOpen: refuse });
+    await r.sw.hold(labId);
+    // Lab's key changes while Home stays open: its held client closes and will not open again.
+    refuse.add('Lab');
+    const result = await r.sw.commit((b) => switchGateway(saveGateway(b, { ...entry(b, labId), secret: 'k3-new' }), homeId));
+    expect(r.log).toContain('refused Lab');
+    expect(result.error).toBeNull();
+    expect(r.sw.open?.label).toBe('Home');
+    expect(r.sw.held.has(labId)).toBe(false);
+    // The hold ended with it: Lab is not kept when it is later opened and left.
+    refuse.clear();
+    await r.sw.commit((b) => switchGateway(b, labId));
+    r.log.length = 0;
+    await r.sw.commit((b) => switchGateway(b, homeId));
+    expect(r.log).toContain('chats Lab');
+    r.agree();
+  });
+
+  it('a held client that opens nothing when reopened is no longer held, so it is not kept once opened and left', async () => {
+    const none = new Set<string>();
+    const r = rig(onHome, { nullOnOpen: none });
+    await r.sw.hold(labId);
+    none.add('Lab');
+    const result = await r.sw.commit((b) => switchGateway(saveGateway(b, { ...entry(b, labId), secret: 'k3-new' }), homeId));
+    expect(r.log).toContain('nothing Lab');
+    expect(result.error).toBeNull();
+    expect(r.sw.held.has(labId)).toBe(false);
+    none.clear();
+    await r.sw.commit((b) => switchGateway(b, labId));
+    r.log.length = 0;
+    await r.sw.commit((b) => switchGateway(b, homeId));
+    expect(r.log).toContain('chats Lab');
+    expect(r.sw.held.has(labId)).toBe(false);
+  });
+
+  it('holding, releasing and a held client’s own renewal never empty the cookie jar (a sign-in may be using it)', async () => {
+    const r = rig(onHome);
+    const vpsClient = await r.sw.hold(vpsId, { untilOpened: true });
+    await renewFrom(r, vpsClient, vpsId, 1);
+    await r.sw.release(vpsId);
+    await r.sw.hold(labId, { untilOpened: true });
+    expect(r.log).not.toContain('cookies');
   });
 });
