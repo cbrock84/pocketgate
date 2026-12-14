@@ -1,8 +1,22 @@
 import { describe, expect, it } from 'vitest';
 
 import { CARD_SHEET_WIDTH, SIDEBAR_WIDTH, TWO_PANE_MIN_WIDTH } from '../layout';
+import type { ApprovalRequest } from '../events';
 import {
   approvalTurn,
+  choiceTarget,
+  cursorFollowsFocus,
+  dismissApproval,
+  dismissedIn,
+  reviewApproval,
+  heldPane,
+  latchForApproval,
+  listHiddenNow,
+  pruneDismissals,
+  splitShortcuts,
+  splitWaiting,
+  NO_WAITING,
+  keepSheetPane,
   canOpenBeside,
   closeSecondary,
   dropChat,
@@ -173,7 +187,7 @@ describe('widths', () => {
     expect(splitFits(SPLIT_MIN_DETAIL_WIDTH - 1, false)).toBe(false);
   });
 
-  it('matches real windows: a 13-inch iPad in landscape fits with the list, an 11-inch one only without it, portrait never', () => {
+  it('matches real windows: a 13-inch iPad in landscape fits with the list, an 11-inch one and a 13-inch one in portrait only without it, an 11-inch one in portrait never', () => {
     expect(splitFits(1366, true)).toBe(true);
     expect(splitFits(1180, true)).toBe(false);
     expect(splitFits(1180, false)).toBe(true);
@@ -246,5 +260,151 @@ describe('labels', () => {
     expect(splitPaneLabel('primary', true, 'Disk check')).toBe('Left chat, Disk check, focused');
     expect(splitPaneLabel('secondary', false, 'Logs')).toBe('Right chat, Logs');
     expect(splitPaneLabel('secondary', false, '')).toBe('Right chat, Chat');
+  });
+});
+
+describe('approvals that stop waiting while the panes are collapsed', () => {
+  it('counts no pane as waiting while two chats are not on screen', () => {
+    expect(splitWaiting({ primary: true, secondary: false }, false)).toEqual(NO_WAITING);
+    expect(splitWaiting({ primary: true, secondary: true }, true)).toEqual({ primary: true, secondary: true });
+  });
+
+  it('a report from before a collapse never holds the sheet after the panes come back', () => {
+    // Left pane reported one waiting, then the window narrowed and it was answered with no report.
+    const stale = { primary: true, secondary: false };
+    const afterCollapse = splitWaiting(stale, false);
+    // Back to two panes: only what the panes report again counts; the right pane's approval gets the sheet.
+    const again = { ...afterCollapse, secondary: true };
+    expect(approvalTurn(null, again, 'primary')).toBe('secondary');
+  });
+});
+
+describe('the pane kept when the window narrows', () => {
+  it('keeps the pane whose approval is on screen, not the focused one', () => {
+    const s = focusPane(two(), 'secondary');
+    expect(splitView(s, false, 'primary')).toEqual({ split: false, panes: [{ side: 'primary', id: 'a', focused: true }], parked: 'b' });
+  });
+
+  it('keeps the focused pane when no approval is on screen', () => {
+    expect(splitView(two(), false, null)).toEqual(splitView(two(), false));
+  });
+
+  it('names the pane whose sheet is on screen', () => {
+    expect(heldPane({ primary: false, secondary: true })).toBe('secondary');
+    expect(heldPane({ primary: true, secondary: false })).toBe('primary');
+    expect(heldPane(NO_WAITING)).toBe(null);
+  });
+});
+
+describe('the text cursor follows the focused pane', () => {
+  it('moves the cursor across when the other pane had it', () => {
+    expect(cursorFollowsFocus('primary', 'secondary', false)).toEqual({ focus: 'secondary', blur: 'primary', owe: null });
+  });
+
+  it('never pops up a keyboard nobody was using', () => {
+    expect(cursorFollowsFocus(null, 'secondary', false)).toEqual({ focus: null, blur: null, owe: null });
+  });
+
+  it('leaves a cursor already in the focused pane alone', () => {
+    expect(cursorFollowsFocus('secondary', 'secondary', false)).toEqual({ focus: null, blur: null, owe: null });
+  });
+
+  it('under an approval sheet, takes the cursor out of the other pane and gives it back when the sheet closes', () => {
+    expect(cursorFollowsFocus('primary', 'secondary', true)).toEqual({ focus: null, blur: 'primary', owe: 'secondary' });
+  });
+});
+
+describe('the approval sheet stays where it opened', () => {
+  it('keeps the chat and the place it opened with until that approval is answered or put off', () => {
+    const first = latchForApproval(null, 'req-1', { chat: 'Logs', centerX: 900 });
+    expect(first).toEqual({ key: 'req-1', value: { chat: 'Logs', centerX: 900 } });
+    // A rotation or a swap moves the pane under it: the sheet stays put.
+    expect(latchForApproval(first, 'req-1', { chat: 'Disk check', centerX: 300 })).toBe(first);
+    // Leaving: the last values stay while it slides away.
+    const leaving = latchForApproval(first, null, { chat: 'Disk check', centerX: 300 });
+    expect(leaving?.value).toEqual({ chat: 'Logs', centerX: 900 });
+    // The same approval back after Decide later and a swap: it opens where its pane is now.
+    expect(latchForApproval(leaving, 'req-1', { chat: 'Logs', centerX: 300 })).toEqual({ key: 'req-1', value: { chat: 'Logs', centerX: 300 } });
+    // The next approval takes the pane as it is now.
+    expect(latchForApproval(first, 'req-2', { chat: 'Disk check', centerX: 300 })).toEqual({ key: 'req-2', value: { chat: 'Disk check', centerX: 300 } });
+  });
+
+  it('withdraws the two-chat shortcuts and the list toggle while a sheet is up', () => {
+    expect(splitShortcuts({ twoPane: true, secondary: true, listToggle: true, sheetUp: false })).toEqual({ switchChat: true, closeSecond: true, listToggle: true });
+    expect(splitShortcuts({ twoPane: true, secondary: true, listToggle: true, sheetUp: true })).toEqual({ switchChat: false, closeSecond: false, listToggle: false });
+    expect(splitShortcuts({ twoPane: true, secondary: false, listToggle: true, sheetUp: false })).toEqual({ switchChat: false, closeSecond: false, listToggle: true });
+    expect(splitShortcuts({ twoPane: false, secondary: true, listToggle: false, sheetUp: false })).toEqual({ switchChat: false, closeSecond: false, listToggle: false });
+  });
+
+  it('ignores a swap or close that would move the chat whose sheet is up', () => {
+    const s = two();
+    expect(keepSheetPane(s, swapPanes(s), 'secondary')).toBe(s);
+    expect(keepSheetPane(s, closeSecondary(s), 'secondary')).toBe(s);
+    expect(keepSheetPane(s, swapPanes(s), 'primary')).toBe(s);
+    // Focus alone moves no chat.
+    expect(keepSheetPane(s, focusPane(s, 'primary'), 'secondary')).toEqual(focusPane(s, 'primary'));
+    // No sheet up: anything goes.
+    expect(keepSheetPane(s, swapPanes(s), null)).toEqual(swapPanes(s));
+  });
+});
+
+describe('answering an approval', () => {
+  const req = (requestId: string, command = 'ls'): ApprovalRequest => ({ runId: 'r1', requestId, command, choices: ['once', 'deny'] });
+  const item = (approval: ApprovalRequest) => ({ id: 'item-1', approval });
+
+  it('answers the item on screen when it is the one shown', () => {
+    const a = req('q1');
+    const it1 = item(a);
+    expect(choiceTarget(a, it1, true)).toBe(it1);
+    // Same request, a fresh object (a resync): still the same approval.
+    expect(choiceTarget(req('q1'), it1, true)).toBe(it1);
+  });
+
+  it('answers nothing when the pane may not show its sheet', () => {
+    const a = req('q1');
+    expect(choiceTarget(a, item(a), false)).toBe(null);
+  });
+
+  it('answers nothing when the sheet shows a different request from the waiting item', () => {
+    expect(choiceTarget(req('q1'), item(req('q2')), true)).toBe(null);
+    expect(choiceTarget(req('q1', 'ls'), item(req('q1', 'rm -rf /')), true)).toBe(null);
+    expect(choiceTarget(null, item(req('q1')), true)).toBe(null);
+    expect(choiceTarget(req('q1'), null, true)).toBe(null);
+  });
+});
+
+describe('Decide later', () => {
+  it('stays with the chat across a swap', () => {
+    let m = dismissApproval(new Map(), 'a', 'item-1');
+    const s = swapPanes(two());
+    m = pruneDismissals(m, [s.primary, s.secondary]);
+    expect(dismissedIn(m, 'a').has('item-1')).toBe(true);
+    expect(dismissedIn(m, 'b').size).toBe(0);
+  });
+
+  it('is forgotten once the chat leaves both panes, so opening it again shows the sheet', () => {
+    const m = dismissApproval(new Map(), 'a', 'item-1');
+    expect(dismissedIn(pruneDismissals(m, ['b', null]), 'a').size).toBe(0);
+  });
+
+  it('Review brings a put-off approval back, in its own chat only', () => {
+    let m = dismissApproval(dismissApproval(new Map(), 'a', 'item-1'), 'b', 'item-1');
+    m = reviewApproval(m, 'a', 'item-1');
+    expect(dismissedIn(m, 'a').has('item-1')).toBe(false);
+    expect(dismissedIn(m, 'b').has('item-1')).toBe(true);
+    expect(reviewApproval(m, 'a', 'item-9')).toBe(m);
+  });
+
+  it('changes nothing when nothing is pruned', () => {
+    const m = dismissApproval(new Map(), 'a', 'item-1');
+    expect(pruneDismissals(m, ['a', 'b'])).toBe(m);
+  });
+});
+
+describe('the list hidden for Open beside', () => {
+  it('hides the list for this screen only, over the saved choice', () => {
+    expect(listHiddenNow(false, true)).toBe(true);
+    expect(listHiddenNow(true, null)).toBe(true);
+    expect(listHiddenNow(false, null)).toBe(false);
   });
 });

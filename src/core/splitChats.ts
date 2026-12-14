@@ -19,6 +19,7 @@
  *   any other scope starts empty. Nothing is saved between launches.
  */
 
+import type { ApprovalRequest } from './events';
 import { CARD_SHEET_WIDTH, chatPaneWidth, layoutFor, SIDEBAR_WIDTH } from './layout';
 
 export type PaneSide = 'primary' | 'secondary';
@@ -36,8 +37,9 @@ export interface SplitState {
  * Two chats need at least this much width beside the list (or the whole
  * window with the list hidden): two panes of 500 pt, about the narrowest a
  * transcript, a composer and its Steer and Queue buttons sit in comfortably.
- * A 13-inch iPad in landscape fits with the list showing; an 11-inch one fits
- * with the list hidden; no iPad in portrait fits.
+ * A 13-inch iPad in landscape fits with the list showing; an 11-inch one in
+ * landscape, and a 13-inch one in portrait (1,024), fit with the list hidden;
+ * an 11-inch iPad or an iPad mini in portrait does not fit.
  */
 export const SPLIT_MIN_DETAIL_WIDTH = 1000;
 /** The approval card keeps this far from the window's edges. */
@@ -147,8 +149,13 @@ export interface SplitView {
   parked: string | null;
 }
 
-/** What is on screen for a state, given whether two panes fit now. */
-export function splitView(s: SplitState, fits: boolean): SplitView {
+/**
+ * What is on screen for a state, given whether two panes fit now. Too narrow
+ * for two, the pane kept is `keep` when given (the pane whose approval sheet
+ * is up, so a rotation never takes the chat out from under its sheet), else
+ * the focused one.
+ */
+export function splitView(s: SplitState, fits: boolean, keep: PaneSide | null = null): SplitView {
   const p = settle(s);
   if (p.primary === null) return { split: false, panes: [], parked: null };
   if (p.secondary === null) return { split: false, panes: [{ side: 'primary', id: p.primary, focused: true }], parked: null };
@@ -162,8 +169,8 @@ export function splitView(s: SplitState, fits: boolean): SplitView {
       parked: null,
     };
   }
-  const shown = chatIn(p, p.focus)!;
-  return { split: false, panes: [{ side: p.focus, id: shown, focused: true }], parked: chatIn(p, otherPane(p.focus)) };
+  const side = keep ?? p.focus;
+  return { split: false, panes: [{ side, id: chatIn(p, side)!, focused: true }], parked: chatIn(p, otherPane(side)) };
 }
 
 /** Whether a chat row offers "Open beside": a window that can hold two, a chat open, and this chat not on screen. */
@@ -216,6 +223,144 @@ export function approvalTurn(current: PaneSide | null, waiting: Readonly<Record<
   if (waiting[focus]) return focus;
   const other = otherPane(focus);
   return waiting[other] ? other : null;
+}
+
+/** Which pane has an approval waiting to be shown, as the panes report it. */
+export type PaneFlags = Readonly<Record<PaneSide, boolean>>;
+
+export const NO_WAITING: PaneFlags = Object.freeze({ primary: false, secondary: false });
+
+/**
+ * The reports that count for `approvalTurn`: none while two chats are not on
+ * screen. A pane only reports while the panes are side by side, so anything
+ * reported before a collapse is stale by the time they come back (an approval
+ * answered in the single pane would otherwise hold the sheet for ever); the
+ * panes report again when they reappear.
+ */
+export function splitWaiting(reported: PaneFlags, split: boolean): PaneFlags {
+  return split ? reported : NO_WAITING;
+}
+
+/** The pane whose approval sheet is on screen now, if any. */
+export function heldPane(shown: PaneFlags): PaneSide | null {
+  if (shown.primary) return 'primary';
+  if (shown.secondary) return 'secondary';
+  return null;
+}
+
+/**
+ * A change to the panes made while an approval sheet is up (a swap, a close):
+ * ignored when it would move the chat whose sheet it is, or take it off
+ * screen, until that approval is answered or put off. Focus alone moves no chat.
+ */
+export function keepSheetPane(s: SplitState, next: SplitState, sheetPane: PaneSide | null): SplitState {
+  if (sheetPane === null) return next;
+  return chatIn(next, sheetPane) === chatIn(s, sheetPane) ? next : s;
+}
+
+/** Which of the screen's two-chat shortcuts are offered: none of them while an approval sheet is up. */
+export function splitShortcuts(o: { twoPane: boolean; secondary: boolean; listToggle: boolean; sheetUp: boolean }): {
+  switchChat: boolean;
+  closeSecond: boolean;
+  listToggle: boolean;
+} {
+  const both = o.twoPane && o.secondary && !o.sheetUp;
+  return { switchChat: both, closeSecond: both, listToggle: o.listToggle && !o.sheetUp };
+}
+
+export interface CursorMove {
+  /** The pane whose message box takes the text cursor now. */
+  focus: PaneSide | null;
+  /** The pane whose message box lets it go. */
+  blur: PaneSide | null;
+  /** The pane whose message box takes it once the approval sheet closes. */
+  owe: PaneSide | null;
+}
+
+/**
+ * The text cursor goes with the focused pane, so what is typed and what
+ * Cmd-Return sends are always the same chat. It moves only when the other
+ * pane's message box had it: focus changing never brings up a keyboard nobody
+ * was using. Under an approval sheet it leaves the other pane and comes back
+ * to the focused one when the sheet closes.
+ */
+export function cursorFollowsFocus(cursor: PaneSide | null, focus: PaneSide, sheetUp: boolean): CursorMove {
+  if (cursor === null || cursor === focus) return { focus: null, blur: null, owe: null };
+  return sheetUp ? { focus: null, blur: cursor, owe: focus } : { focus, blur: cursor, owe: null };
+}
+
+/** A value kept for one approval while its sheet is on screen. */
+export interface Latched<T> {
+  /** The approval the value was taken for; null once its sheet has left, so it comes back where its pane is then. */
+  readonly key: string | null;
+  readonly value: T;
+}
+
+/**
+ * What an approval sheet shows about its pane (the Chat row, where the card
+ * sits), taken when that approval appears and kept until it is answered or put
+ * off, and while it slides away: a rotation, a swap or the list showing never
+ * moves the card, or changes its chat, under a finger on Allow. `key` is the
+ * approval on screen, or null while none is.
+ */
+export function latchForApproval<T>(last: Latched<T> | null, key: string | null, live: T): Latched<T> | null {
+  if (key === null) return last === null || last.key === null ? last : { key: null, value: last.value };
+  if (last?.key === key) return last;
+  return { key, value: live };
+}
+
+/**
+ * The waiting item a choice on the sheet answers: only one the pane may show
+ * now, and only when the sheet is showing that same request. Otherwise
+ * nothing, so a press meant for one command never answers another.
+ */
+export function choiceTarget<I extends { approval: ApprovalRequest }>(displayed: ApprovalRequest | null, item: I | null, allowed: boolean): I | null {
+  if (!allowed || displayed === null || item === null) return null;
+  const a = item.approval;
+  if (displayed === a) return item;
+  return displayed.runId === a.runId && displayed.requestId === a.requestId && displayed.command === a.command ? item : null;
+}
+
+/** Approvals put off with Decide later, by chat, so a swap or a collapse keeps them put off. */
+export type Dismissals = ReadonlyMap<string, ReadonlySet<string>>;
+
+const NONE_DISMISSED: ReadonlySet<string> = new Set();
+
+export function dismissedIn(m: Dismissals, chat: string): ReadonlySet<string> {
+  return m.get(chat) ?? NONE_DISMISSED;
+}
+
+export function dismissApproval(m: Dismissals, chat: string, item: string): Dismissals {
+  const next = new Map(m);
+  next.set(chat, new Set(dismissedIn(m, chat)).add(item));
+  return next;
+}
+
+/** Review on the transcript's Waiting line: the sheet comes back for that approval. */
+export function reviewApproval(m: Dismissals, chat: string, item: string): Dismissals {
+  const had = dismissedIn(m, chat);
+  if (!had.has(item)) return m;
+  const next = new Map(m);
+  const left = new Set(had);
+  left.delete(item);
+  next.set(chat, left);
+  return next;
+}
+
+/** A chat that leaves both panes forgets what was put off, as a single pane always has: opening it again shows the sheet. */
+export function pruneDismissals(m: Dismissals, onScreen: readonly (string | null)[]): Dismissals {
+  const keep = [...m.keys()].filter((c) => onScreen.includes(c));
+  if (keep.length === m.size) return m;
+  return new Map(keep.map((c) => [c, m.get(c)!]));
+}
+
+/**
+ * Whether the Chats list is hidden now: Open beside can hide it for this
+ * screen only (`splitHidden`), over the choice saved on the device, so a
+ * relaunch shows the list as the person left it.
+ */
+export function listHiddenNow(saved: boolean, splitHidden: boolean | null): boolean {
+  return splitHidden ?? saved;
 }
 
 /** What VoiceOver says for a pane: which side, which chat, and whether the keyboard types into it. */

@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { rubberBand, sheetShouldDismiss } from '../core/gesture';
 import { CARD_SHEET_WIDTH } from '../core/layout';
 import { hostWhileShown } from '../core/approvalHost';
-import { sheetCardLeft } from '../core/splitChats';
+import { latchForApproval, sheetCardLeft, type Latched } from '../core/splitChats';
 import { folderRow, type ApprovalFolder, type FolderRow } from '../core/chatFiles';
 import { revealHidden } from '../core/hiddenText';
 import { useKeyCommands } from '../platform/keyCommands';
@@ -41,9 +41,12 @@ interface Props {
   chat?: string;
   /** Two chats side by side: the middle of this approval's pane, in window points, so the card sits over it. */
   centerX?: number;
-  onChoose(choice: ApprovalChoice): void;
+  /** `approval` is the request the sheet is showing, so the caller answers only that one. */
+  onChoose(choice: ApprovalChoice, approval: ApprovalRequest): void;
   /** Hide the sheet; the run keeps waiting and the transcript offers Review. */
   onDismiss(): void;
+  /** The sheet has finished leaving the screen. */
+  onGone?(): void;
 }
 
 /**
@@ -55,7 +58,7 @@ interface Props {
  * nothing but Allow ever approves. The sheet follows the finger, can be caught
  * while it moves, and keeps the finger's speed when let go (D29).
  */
-export function ApprovalSheet({ approval, sending, host, folder, home, chat, centerX, onChoose, onDismiss }: Props) {
+export function ApprovalSheet({ approval, sending, host, folder, home, chat, centerX, onChoose, onDismiss, onGone }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -72,6 +75,8 @@ export function ApprovalSheet({ approval, sending, host, folder, home, chat, cen
   heightRef.current = sheetHeight;
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
+  const goneRef = useRef(onGone);
+  goneRef.current = onGone;
   const reduceRef = useRef(reduceMotion);
   reduceRef.current = reduceMotion;
   const titleRef = useRef<ComponentRef<typeof Text>>(null);
@@ -111,10 +116,12 @@ export function ApprovalSheet({ approval, sending, host, folder, home, chat, cen
   const lastHost = useRef(host);
   lastHost.current = hostWhileShown(lastHost.current, host, visible);
   const shownHost = lastHost.current;
-  // The Chat row, kept the same way: the sheet leaving never shows another chat's title over this command.
-  const lastChat = useRef(chat);
-  lastChat.current = hostWhileShown(lastChat.current ?? '', chat ?? '', visible) || undefined;
-  const shownChat = lastChat.current;
+  // The Chat row and where the card sits are taken when this approval appears and kept until it is answered or
+  // put off (D114): a rotation, a swap or the list showing never moves the card, or changes its chat, under a finger.
+  const pane = useRef<Latched<{ chat?: string; centerX?: number }> | null>(null);
+  pane.current = latchForApproval(pane.current, approvalKey, { chat, centerX });
+  const shownChat = pane.current?.value.chat;
+  const shownCenterX = pane.current?.value.centerX;
 
   useEffect(() => {
     if (approval) setShown(approval);
@@ -125,7 +132,11 @@ export function ApprovalSheet({ approval, sending, host, folder, home, chat, cen
     if (reduceMotion) {
       // No travel: the sheet fades in place.
       Animated.timing(rise, { toValue: visible ? 1 : 0, duration: 200, useNativeDriver: true }).start(
-        ({ finished }) => finished && !visible && setShown(null),
+        ({ finished }) => {
+          if (!finished || visible) return;
+          setShown(null);
+          goneRef.current?.();
+        },
       );
       return;
     }
@@ -133,9 +144,11 @@ export function ApprovalSheet({ approval, sending, host, folder, home, chat, cen
       Animated.spring(rise, { toValue: 1, ...settleSpring, useNativeDriver: true }).start();
       return;
     }
-    Animated.timing(rise, { toValue: 0, duration: 220, easing: riseEasing, useNativeDriver: true }).start(
-      ({ finished }) => finished && setShown(null),
-    );
+    Animated.timing(rise, { toValue: 0, duration: 220, easing: riseEasing, useNativeDriver: true }).start(({ finished }) => {
+      if (!finished) return;
+      setShown(null);
+      goneRef.current?.();
+    });
   }, [approval, visible, reduceMotion, rise, drag]);
 
   // Only the header drags, so a finger that drifts while holding Allow never moves the sheet.
@@ -210,7 +223,7 @@ export function ApprovalSheet({ approval, sending, host, folder, home, chat, cen
         <Pressable accessibilityRole="button" accessibilityLabel="Decide later" style={StyleSheet.absoluteFill} onPress={onDismiss} />
       </Animated.View>
       <View
-        style={card ? [styles.cardWrap, centerX !== undefined && { alignItems: 'flex-start', paddingHorizontal: 0, paddingLeft: sheetCardLeft(centerX, layout.width) }] : styles.sheetWrap}
+        style={card ? [styles.cardWrap, shownCenterX !== undefined && { alignItems: 'flex-start', paddingHorizontal: 0, paddingLeft: sheetCardLeft(shownCenterX, layout.width) }] : styles.sheetWrap}
         pointerEvents="box-none"
       >
       <Animated.View
@@ -264,8 +277,8 @@ export function ApprovalSheet({ approval, sending, host, folder, home, chat, cen
           </View>
 
           <View style={styles.actions}>
-            {canAllow ? <HoldButton label="Hold to allow once" disabled={sending} strict={!!revealed && revealed.hidden > 0} onConfirm={() => onChoose('once')} /> : null}
-            <Button label="Deny" variant="secondary" disabled={sending} onPress={() => onChoose('deny')} />
+            {canAllow ? <HoldButton label="Hold to allow once" disabled={sending} strict={!!revealed && revealed.hidden > 0} onConfirm={() => onChoose('once', shown)} /> : null}
+            <Button label="Deny" variant="secondary" disabled={sending} onPress={() => onChoose('deny', shown)} />
             {sending ? (
               <Text accessibilityLiveRegion="polite" style={styles.sending}>
                 Sending your answer…

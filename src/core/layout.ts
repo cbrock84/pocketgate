@@ -46,6 +46,11 @@ export function listShown(mode: LayoutMode, hidden: boolean, chatOpen: boolean):
   return !(hidden && chatOpen);
 }
 
+/** The saved hide-list choice after the toggle: a list on screen is hidden, a hidden one is shown. */
+export function listHiddenAfterToggle(shownNow: boolean): boolean {
+  return shownNow;
+}
+
 /** Whether the chat's title bar offers the show/hide list button. */
 export function canHideList(mode: LayoutMode, chatOpen: boolean): boolean {
   return mode === 'twoPane' && chatOpen;

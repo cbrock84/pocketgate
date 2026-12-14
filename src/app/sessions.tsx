@@ -15,11 +15,24 @@ import type { ChatStatus } from '../core/chatStore';
 import type { SessionSummary } from '../core/gateway';
 import { revealHidden } from '../core/hiddenText';
 import { handedOverChat, hostOf } from '../core/gatewayBook';
-import { canHideList, listShown, SIDEBAR_WIDTH } from '../core/layout';
+import { canHideList, listHiddenAfterToggle, listShown, SIDEBAR_WIDTH } from '../core/layout';
 import {
   approvalTurn,
   canOpenBeside,
   closeSecondary,
+  cursorFollowsFocus,
+  dismissApproval,
+  dismissedIn,
+  heldPane,
+  keepSheetPane,
+  listHiddenNow,
+  NO_WAITING,
+  pruneDismissals,
+  reviewApproval,
+  splitShortcuts,
+  splitWaiting,
+  type Dismissals,
+  type PaneFlags,
   dropChat,
   emptySplit,
   focusPane,
@@ -45,7 +58,7 @@ import { setListHidden, useListHidden } from '../platform/listHidden';
 import { onPendingQuick, takePendingQuick } from '../platform/quickActions';
 import { useApprovalHost, useApprovalOwner, useChats, useGateway, useGatewayContext, useGatewayScope } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
-import { ChatPane, type BesideChoice } from '../ui/ChatPane';
+import { ChatPane, type BesideChoice, type ComposerHandle } from '../ui/ChatPane';
 import { GateGlyph } from '../ui/GateGlyph';
 import { haptic } from '../ui/haptics';
 import { ComposeIcon } from '../ui/Icons';
@@ -118,19 +131,37 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const chatOpen = split.primary !== null;
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
   // Hide the Chats list beside an open chat (1.3): remembered per device, and back whenever no chat is open.
-  const listHidden = useListHidden();
-  const showList = listShown(mode, listHidden, chatOpen);
+  // Open beside can hide it to make room (D114) for this screen only, never saved, so a relaunch shows the list
+  // as the person left it; closing the second chat gives it back, unless the person showed or hid it since.
+  const savedListHidden = useListHidden();
+  const [listHiddenForSplit, setListHiddenForSplit] = useState<boolean | null>(null);
+  const showList = listShown(mode, listHiddenNow(savedListHidden, listHiddenForSplit), chatOpen);
   const offerListToggle = canHideList(mode, chatOpen);
   // Room for two chats now, and on this window at all (with the list hidden).
   const besidePossible = twoPane && splitPossible(width);
-  const view = splitView(split, twoPane && splitFits(width, showList));
-  // Open beside hid the list to make room (D114): closing the second chat gives it back, unless the person
-  // has shown or hidden the list themselves since.
-  const listHiddenForSplit = useRef(false);
+  // Each pane says whether its approval sheet is on screen (D114). While one is, a narrowing window keeps that
+  // pane rather than the focused one, nothing moves its chat, and the two-chat shortcuts are withdrawn.
+  const [sheetsShown, setSheetsShown] = useState<PaneFlags>(NO_WAITING);
+  const reportSheet = useMemo(
+    () => ({
+      primary: (on: boolean) => setSheetsShown((cur) => (cur.primary === on ? cur : { ...cur, primary: on })),
+      secondary: (on: boolean) => setSheetsShown((cur) => (cur.secondary === on ? cur : { ...cur, secondary: on })),
+    }),
+    [],
+  );
+  const sheetPane = heldPane(sheetsShown);
+  const sheetPaneRef = useRef(sheetPane);
+  sheetPaneRef.current = sheetPane;
+  const view = splitView(split, twoPane && splitFits(width, showList), sheetPane);
   const toggleList = useCallback(() => {
-    listHiddenForSplit.current = false;
-    setListHidden(!showList);
+    setListHiddenForSplit(null);
+    setListHidden(listHiddenAfterToggle(showList));
   }, [showList]);
+  // A change the person makes to the panes: ignored while it would move the chat whose sheet is up.
+  const changePanes = useCallback(
+    (change: (s: SplitState) => SplitState) => setSplit((st) => keepSheetPane(st, change(st), sheetPaneRef.current)),
+    [setSplit],
+  );
   const reduceMotion = useReduceMotion();
   const sidebarWidth = useRef(new Animated.Value(showList ? SIDEBAR_WIDTH : 0)).current;
   useEffect(() => {
@@ -178,12 +209,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const openChatBeside = (id: string, title: string | null) => {
     if (!besidePossible) return openChat(id, title);
     noteTitle(id, title);
-    if (openBesideHidesList(width, showList)) {
-      listHiddenForSplit.current = true;
-      setListHidden(true);
-    }
+    if (openBesideHidesList(width, showList)) setListHiddenForSplit(true);
     haptic.light();
-    setSplit((st) => openBeside(st, id));
+    changePanes((st) => openBeside(st, id));
   };
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -287,15 +315,18 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   }, [selectedLive]);
 
   useEffect(() => {
-    if (split.secondary !== null || !listHiddenForSplit.current) return;
-    listHiddenForSplit.current = false;
-    setListHidden(false);
+    if (split.secondary === null) setListHiddenForSplit(null);
   }, [split.secondary]);
 
   // One approval sheet at a time across the two panes (D114): each pane says whether it has one waiting, and
   // the one on screen stays until it is answered or put off. The pane asking takes the focus, so the bar under
   // its title points at the chat the sheet belongs to.
-  const [approvalsWaiting, setApprovalsWaiting] = useState<Record<PaneSide, boolean>>({ primary: false, secondary: false });
+  // Panes report only while two chats are on screen (the callback is given only then), and the record starts
+  // over whenever they are not, so an approval answered in a collapsed pane never holds the sheet (`splitWaiting`).
+  const [approvalsWaiting, setApprovalsWaiting] = useState<PaneFlags>(NO_WAITING);
+  useEffect(() => {
+    if (!view.split) setApprovalsWaiting(NO_WAITING);
+  }, [view.split]);
   const reportWaiting = useMemo(
     () => ({
       primary: (w: boolean) => setApprovalsWaiting((cur) => (cur.primary === w ? cur : { ...cur, primary: w })),
@@ -304,11 +335,53 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     [],
   );
   const sheetTurnRef = useRef<PaneSide | null>(null);
-  const sheetTurn = view.split ? approvalTurn(sheetTurnRef.current, approvalsWaiting, split.focus) : null;
+  const sheetTurn = view.split ? approvalTurn(sheetTurnRef.current, splitWaiting(approvalsWaiting, view.split), split.focus) : null;
   sheetTurnRef.current = sheetTurn;
   useEffect(() => {
     if (sheetTurn) setSplit((st) => focusPane(st, sheetTurn));
   }, [sheetTurn]);
+  // The same for a sheet kept on screen while the window is too narrow for two: the pane kept is the focused
+  // one, so answering it never brings the other chat back in its place.
+  useEffect(() => {
+    if (sheetPane) setSplit((st) => focusPane(st, sheetPane));
+  }, [sheetPane]);
+
+  // The text cursor goes with the focused pane (D114), so what is typed and what Cmd-Return sends are the same
+  // chat: when focus moves (Cmd-\, or an approval taking it), the cursor moves too, but only if the other pane's
+  // message box had it, so no keyboard pops up unasked. Under a sheet it comes back when the sheet closes.
+  const composers = useRef<Record<PaneSide, ComposerHandle | null>>({ primary: null, secondary: null });
+  const registerComposer = useMemo(
+    () => ({
+      primary: (h: ComposerHandle | null) => {
+        composers.current.primary = h;
+      },
+      secondary: (h: ComposerHandle | null) => {
+        composers.current.secondary = h;
+      },
+    }),
+    [],
+  );
+  const lastFocus = useRef(split.focus);
+  useEffect(() => {
+    if (lastFocus.current === split.focus) return;
+    lastFocus.current = split.focus;
+    const c = composers.current;
+    const cursor: PaneSide | null = c.primary?.hasCursor() ? 'primary' : c.secondary?.hasCursor() ? 'secondary' : null;
+    const move = cursorFollowsFocus(cursor, split.focus, sheetPane !== null || sheetTurn !== null);
+    if (move.blur) c[move.blur]?.blur();
+    if (move.focus) c[move.focus]?.focus();
+    if (move.owe) c[move.owe]?.owe();
+  }, [split.focus, sheetPane, sheetTurn]);
+
+  // Decide later, by chat, so a swap or a collapse keeps an approval put off (D114). A chat that leaves both
+  // panes forgets, as a single pane always has, so opening it again shows the sheet.
+  const [dismissals, setDismissals] = useState<Dismissals>(new Map());
+  useEffect(() => setDismissals((m) => pruneDismissals(m, [split.primary, split.secondary])), [split.primary, split.secondary]);
+  const decideLaterFor = (chat: string) => ({
+    dismissed: dismissedIn(dismissals, chat),
+    dismiss: (item: string) => setDismissals((m) => dismissApproval(m, chat, item)),
+    review: (item: string) => setDismissals((m) => reviewApproval(m, chat, item)),
+  });
 
   // One chat per press: a second tap, or Cmd+N held down, while the server answers must not create another.
   const creating = useRef(false);
@@ -359,6 +432,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     ]);
   }
 
+  const shortcuts = splitShortcuts({ twoPane, secondary: split.secondary !== null, listToggle: offerListToggle, sheetUp: sheetPane !== null });
   useKeyCommands(
     [
       { input: 'n', modifiers: ['cmd'], title: 'New chat', run: () => void newChat() },
@@ -369,21 +443,24 @@ function ChatsScreen({ scope }: { scope: string | null }) {
         run: () => {
           // Searching needs the list: bring it back first.
           if (!showList) {
-            listHiddenForSplit.current = false;
+            setListHiddenForSplit(null);
             setListHidden(false);
           }
           searchRef.current?.focus();
         },
       },
-      ...(offerListToggle
+      // While an approval sheet is up none of these are offered (D114): the card never moves under a finger.
+      ...(shortcuts.listToggle
         ? [{ input: 'l', modifiers: ['cmd' as const, 'shift' as const], title: showList ? 'Hide chat list' : 'Show chat list', run: toggleList }]
         : []),
-      ...(twoPane && split.secondary !== null
+      ...(shortcuts.switchChat
         ? [
             // Two chats (D114): move the keyboard to the other one; on a window too narrow for both, show it instead.
-            { input: '\\', modifiers: ['cmd' as const], title: 'Switch chat', run: () => setSplit(toggleFocus) },
-            { input: 'w', modifiers: ['cmd' as const, 'shift' as const], title: 'Close second chat', run: () => setSplit(closeSecondary) },
+            { input: '\\', modifiers: ['cmd' as const], title: 'Switch chat', run: () => changePanes(toggleFocus) },
           ]
+        : []),
+      ...(shortcuts.closeSecond
+        ? [{ input: 'w', modifiers: ['cmd' as const, 'shift' as const], title: 'Close second chat', run: () => changePanes(closeSecondary) }]
         : []),
       { input: ',', modifiers: ['cmd'], title: 'Settings', run: () => router.push('/settings') },
       { input: 'r', modifiers: ['cmd'], title: 'Refresh', run: () => void load() },
@@ -775,6 +852,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
                     title={paneTitle(p.id)}
                     showTitleBar
                     onOpenChat={openChat}
+                    decideLater={decideLaterFor(p.id)}
+                    onSheetShown={reportSheet[p.side]}
                     listToggle={i === 0 && offerListToggle ? { hidden: !showList, onToggle: toggleList } : undefined}
                     split={
                       besidePossible || split.secondary !== null
@@ -784,10 +863,12 @@ function ChatsScreen({ scope }: { scope: string | null }) {
                             focused: p.focused,
                             onFocus: () => setSplit((st) => focusPane(st, p.side)),
                             sheetTurn: !view.split || sheetTurn === p.side,
-                            onApprovalWaiting: reportWaiting[p.side],
+                            // Given only while two chats are on screen, so the pane reports again each time they are.
+                            onApprovalWaiting: view.split ? reportWaiting[p.side] : undefined,
+                            registerComposer: registerComposer[p.side],
                             sheetCenterX: paneCenterX(width, showList, p.side, view.split),
-                            onClose: p.side === 'secondary' ? () => setSplit(closeSecondary) : undefined,
-                            onSwap: p.side === 'secondary' ? () => setSplit(swapPanes) : undefined,
+                            onClose: p.side === 'secondary' ? () => changePanes(closeSecondary) : undefined,
+                            onSwap: p.side === 'secondary' ? () => changePanes(swapPanes) : undefined,
                             beside: besidePossible && split.secondary === null ? { choices: besideChoices, onPick: (id) => openChatBeside(id, titleOf(id)), onNew: () => void newChat(true) } : undefined,
                           }
                         : undefined
