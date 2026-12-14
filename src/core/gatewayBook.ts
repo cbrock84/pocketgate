@@ -88,15 +88,31 @@ export function addressTakenMessage(existing: SavedGateway): string {
  * and Greek look-alikes read as the Latin letters they pass for (`nameKey`).
  * An approval names the gateway it runs on, so two gateways must never share
  * a name that looks the same. The entry being saved or renamed (the same id,
- * or for a save the same address) is never a clash with itself. An empty name
- * is the gateway's address, which is never refused here: the address rule
- * already decides that one.
+ * or for a save the same address) is never a clash with itself, and keeping
+ * that entry's own name, in any case, is never a new clash: a book saved
+ * before names were unique may hold two entries called "Home", and signing
+ * one in again under its own name must not spend a pairing code for nothing.
+ * An empty name is the gateway's address, which is never refused here: the
+ * address rule already decides that one.
  */
 export function nameTakenBy(book: GatewayBook, input: { id?: string; baseUrl?: string; name: string }): SavedGateway | undefined {
   if (input.name.trim() === '') return undefined;
   const target = entryFor(book, input);
   const key = nameKey(input.name);
+  if (target !== undefined && nameKey(target.name) === key) return undefined;
   return book.gateways.find((g) => g.id !== target?.id && nameKey(g.name) === key);
+}
+
+/**
+ * The name a pairing code's suggested name is saved under (D113): the
+ * suggestion, or an empty name when it looks like another saved gateway's,
+ * which saves the gateway under its address (or, for a code scanned on a saved
+ * gateway's edit screen, keeps that entry's name). Nobody typed the
+ * suggestion, so it is never a reason to refuse a code; a name the person
+ * typed is still refused (`nameTakenBy`).
+ */
+export function pairingName(book: GatewayBook, input: { id?: string; baseUrl: string; name: string }): string {
+  return nameTakenBy(book, input) ? '' : input.name.trim();
 }
 
 /** Shown when a save or rename would give a gateway a name another one already has, or one that looks the same. */

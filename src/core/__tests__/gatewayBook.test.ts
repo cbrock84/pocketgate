@@ -16,6 +16,7 @@ import {
   nameTakenBy,
   NameTakenError,
   nameTakenMessage,
+  pairingName,
   parseBook,
   renameGateway,
   sameConnection,
@@ -213,6 +214,28 @@ describe('one name, one saved gateway: no two names that look the same', () => {
     expect(nameTakenBy(both, { name: '', baseUrl: 'https://other.example' })).toBeUndefined();
   });
 
+  it('a hidden character inside a name does not make it another name', () => {
+    // A zero-width space in the middle: without hidden characters removed it would read "ho me".
+    expect(nameKey('Ho\u200bme')).toBe(nameKey('Home'));
+    expect(nameTakenBy(both, { name: 'Ho\u200bme', baseUrl: 'https://third.example' })?.id).toBe(homeId);
+  });
+
+  it('Greek and Cyrillic capitals and small letters fold alike', () => {
+    // Greek capitals and small letters, final sigma included, are one name.
+    expect(nameKey('\u039d\u0391\u03a3')).toBe(nameKey('\u03bd\u03b1\u03c3'));
+    const greek = saveGateway(emptyBook, { ...home, name: '\u039d\u0391\u03a3' });
+    expect(nameTakenBy(greek, { name: '\u03bd\u03b1\u03c3', baseUrl: 'https://third.example' })).toBeDefined();
+    // Greek capital Nu passes for a Latin N, upper or lower case.
+    expect(nameKey('\u039dAS')).toBe(nameKey('nas'));
+    expect(nameKey('\u03bdas')).toBe(nameKey('NAS'));
+    // Cyrillic capitals and small letters: НОМЕ, номе and home are one name.
+    expect(nameKey('\u041d\u041e\u041c\u0415')).toBe(nameKey('\u043d\u043e\u043c\u0435'));
+    expect(nameKey('\u043d\u043e\u043c\u0435')).toBe(nameKey('home'));
+    // Greek capital Eta and small eta both pass for H.
+    expect(nameKey('\u0397ome')).toBe(nameKey('home'));
+    expect(nameKey('\u03b7ome')).toBe(nameKey('Home'));
+  });
+
   it('says so calmly, naming the gateway that has the name', () => {
     expect(nameTakenMessage(both.gateways[0]!)).toBe(
       'Another gateway is already called Home, or a name that looks the same. Choose a different name so you can tell them apart.',
@@ -220,6 +243,60 @@ describe('one name, one saved gateway: no two names that look the same', () => {
     const error = new NameTakenError(both.gateways[0]!);
     expect(error).toBeInstanceOf(Error);
     expect(error.message).toBe(nameTakenMessage(both.gateways[0]!));
+  });
+});
+
+describe('books saved before names were unique (D113)', () => {
+  // Two entries already called "Home", as a book saved before D113 may hold.
+  const legacy = parseBook(
+    JSON.stringify({
+      gateways: [
+        { id: 'gw-a', name: 'Home', baseUrl: 'https://a.example', secret: 'ka', transport: 'api' },
+        { id: 'gw-b', name: 'home', baseUrl: 'https://b.example', secret: 'kb', transport: 'api' },
+        { id: 'gw-c', name: 'Lab', baseUrl: 'https://c.example', secret: 'kc', transport: 'api' },
+      ],
+      activeId: 'gw-a',
+      demo: false,
+    }),
+  );
+
+  it('signing in again with the name an entry already has is not a clash, so the code is not wasted', () => {
+    const repair = { name: 'Home', baseUrl: 'https://a.example', secret: 'ka-new', transport: 'api' as const };
+    expect(nameTakenBy(legacy, repair)).toBeUndefined();
+    const saved = saveGateway(legacy, repair);
+    expect(saved).not.toBe(legacy);
+    expect(saved.gateways.find((g) => g.id === 'gw-a')?.secret).toBe('ka-new');
+    // By id too, as the edit screen saves, and in another case.
+    expect(nameTakenBy(legacy, { id: 'gw-a', baseUrl: 'https://a.example', name: 'HOME' })).toBeUndefined();
+  });
+
+  it('a rename that keeps an entry’s own name, in any case, is allowed', () => {
+    expect(renameGateway(legacy, 'gw-b', 'Home').gateways[1]!.name).toBe('Home');
+    expect(renameGateway(legacy, 'gw-a', 'HOME').gateways[0]!.name).toBe('HOME');
+  });
+
+  it('a new name that clashes is still refused, on save and on rename', () => {
+    expect(nameTakenBy(legacy, { id: 'gw-a', name: 'Lab' })?.id).toBe('gw-c');
+    expect(renameGateway(legacy, 'gw-a', 'lab')).toBe(legacy);
+    expect(saveGateway(legacy, { name: 'Lab', baseUrl: 'https://a.example', secret: 'x', transport: 'api' })).toBe(legacy);
+    // Another entry taking the duplicated name is a clash.
+    expect(renameGateway(legacy, 'gw-c', 'Home')).toBe(legacy);
+  });
+});
+
+describe('a pairing code’s suggested name (D113)', () => {
+  const both = saveGateway(saveGateway(emptyBook, home), { ...vps, name: 'VPS' });
+
+  it('is kept when no saved gateway looks the same', () => {
+    expect(pairingName(both, { baseUrl: 'https://third.example', name: ' Office ' })).toBe('Office');
+  });
+
+  it('is dropped when it clashes, so the gateway saves under its address and the code is not wasted', () => {
+    const name = pairingName(both, { baseUrl: 'https://third.example', name: 'home' });
+    expect(name).toBe('');
+    const saved = saveGateway(both, { name, baseUrl: 'https://third.example', secret: 'k3', transport: 'api' });
+    expect(saved.gateways).toHaveLength(3);
+    expect(saved.gateways[2]!.name).toBe('third.example');
   });
 });
 

@@ -8,7 +8,7 @@ import { signIn, type DashboardTokens } from '../core/dashboardAuth';
 import { isConnectLink, prefillFromLink } from '../core/connectLink';
 import { detectTransport } from '../core/detect';
 import { accessFromDraft, draftAt, editDraft, emptyDraft, type AccessDraft, type GatewayAccess } from '../core/gatewayAccess';
-import { addressTakenBy, addressTakenMessage, canSaveGateway, GATEWAY_LIMIT_MESSAGE, nameTakenBy, nameTakenMessage, type SavedGateway } from '../core/gatewayBook';
+import { addressTakenBy, addressTakenMessage, canSaveGateway, GATEWAY_LIMIT_MESSAGE, nameTakenBy, nameTakenMessage, pairingName, type SavedGateway } from '../core/gatewayBook';
 import { hasPairingParams, outsideLinkNotice, parsePairing, reviewPairing, type Pairing } from '../core/pairing';
 import { normalizeBaseUrl } from '../core/url';
 import { fetchFor, gatewayFor, pkce, useGatewayContext } from '../platform/GatewayProvider';
@@ -124,17 +124,18 @@ export default function Connect() {
   }
 
   /** D14: a scanned or pasted code. Nothing to type. */
-  function applyPairing(p: Pairing) {
+  function applyPairing(scanned: Pairing) {
     return run(async () => {
       // D102: a fifth gateway is refused before anything is sent, so no sign-in is left unused on it.
       // A code scanned from a saved gateway's edit screen replaces that entry, so it always fits.
+      // D113: the code's name is a suggestion nobody typed, and this flow has no name field. One that looks like
+      // another saved gateway's is dropped, so the gateway saves under its address (or keeps the name of the entry
+      // being edited) and the code is not wasted. It can be renamed in Settings.
+      const p = { ...scanned, name: pairingName(book, { id: editing?.id, baseUrl: scanned.baseUrl, name: scanned.name }) };
       if (!canSaveGateway(book, { id: editing?.id, baseUrl: p.baseUrl })) return setMessage(GATEWAY_LIMIT_MESSAGE);
       // Another saved gateway's code scanned on this one's edit screen would leave two entries at one address.
       const taken = addressTakenBy(book, { id: editing?.id, baseUrl: p.baseUrl });
       if (taken) return setMessage(addressTakenMessage(taken));
-      // D113: a name that looks like another gateway's is refused before a code is spent on it.
-      const named = nameTakenBy(book, { id: editing?.id, baseUrl: p.baseUrl, name: p.name });
-      if (named) return setMessage(nameTakenMessage(named));
       const chosen = accessFor(p.baseUrl);
       if (!chosen.ok) return setMessage(chosen.message);
       const access = chosen.access;

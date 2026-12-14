@@ -69,17 +69,29 @@ describe('gatewayNameForApproval: the saved name, never an address', () => {
     }
   });
 
-  it('a name mixing Latin with Cyrillic or Greek letters reads "This gateway"', () => {
-    // "Home" with a Cyrillic о, and with a Greek ο: each looks exactly like "Home".
-    for (const name of ['H\u043eme', 'H\u03bfme', 'Lab \u0414\u043e\u043c']) {
+  it('a word mixing Latin with Cyrillic or Greek letters reads "This gateway"', () => {
+    // "Home" with a Cyrillic о, and with a Greek ο: each looks exactly like "Home". Also beside another word.
+    for (const name of ['H\u043eme', 'H\u03bfme', 'Lab H\u043eme', 'H\u043eme-Lab']) {
       expect(gatewayNameForApproval({ name, baseUrl: 'https://h.example.com' }), name).toEqual({ text: NEUTRAL_HOST_NAME, neutral: true });
     }
-    // One script, or Latin beside a script with no Latin look-alikes, is shown.
-    for (const name of ['\u0414\u043e\u043c', '\u03a3\u03c0\u03af\u03c4\u03b9', 'Home \u5bb6', 'Caf\u00e9 2']) {
+    // One script per word is shown, even with words in two scripts ("Дом Mac", "Мой NAS", "Σπίτι NAS", "Lab α").
+    for (const name of [
+      '\u0414\u043e\u043c',
+      '\u03a3\u03c0\u03af\u03c4\u03b9',
+      'Home \u5bb6',
+      'Caf\u00e9 2',
+      '\u0414\u043e\u043c Mac',
+      '\u041c\u043e\u0439 NAS',
+      '\u03a3\u03c0\u03af\u03c4\u03b9 NAS',
+      'Lab \u03b1',
+      'Lab \u0414\u043e\u043c',
+      'NAS (\u0434\u043e\u043c)',
+    ]) {
       expect(gatewayNameForApproval({ name, baseUrl: 'https://h.example.com' }).neutral, name).toBe(false);
     }
     expect(mixedScript('H\u043eme')).toBe(true);
     expect(mixedScript('Home')).toBe(false);
+    expect(mixedScript('\u0414\u043e\u043c Mac')).toBe(false);
   });
 
   it('a long name is cut by characters a person sees, never through an emoji', () => {

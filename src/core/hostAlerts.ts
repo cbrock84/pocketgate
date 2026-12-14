@@ -236,7 +236,7 @@ export function changeFrom(before: HostAlertsView, form: {
  * user@host, a scheme with or without `//` (`http:box`), an IP address, dotted
  * or spaced (`192 168 1 5`), `localhost`, a dotted host name such as
  * `box.tail1234.ts.net` in any script (`пример.рф`), a name with a port such
- * as `nas:8642`, a slash path such as `tailnet/box`, or this gateway's own
+ * as `nas:8642`, a slash path with a dot or digit such as `tail1234/box`, or this gateway's own
  * host. Alerts pass through ntfy or Pushover and Apple and show on the Lock
  * Screen, so a name that reads as one is never put in them.
  *
@@ -303,21 +303,33 @@ const LABEL_PORT = /^[a-z][a-z0-9-]*:[0-9]{1,5}$/;
 const SCHEME = /(?:^|[^a-z0-9+.-])(?:https?|wss?|ftps?|sftp|ssh|file|smb|afp|nfs|vnc|rdp|telnet|mailto):[^ \t\n\r\f\v]/;
 const SPACES = /[ \t\n\r\f\v]+/;
 
-/** Exactly four numbers of up to 255 in a row, apart only by spaces (`192 168 1 5`); five or more is not an address. */
+/**
+ * Exactly four numbers of up to 255 in a row, apart only by spaces, read as an
+ * IP address when one of them is over 9 (`192 168 1 5`, `Home 10 0 0 5`) or
+ * they are the whole name (`1 2 3 4`). Five or more is not an address, and
+ * neither are four small numbers after a word (`Rack 1 2 3 4`).
+ */
 function spacedIpv4(t: string): boolean {
-  let run = 0;
-  for (const word of [...t.split(SPACES), '']) {
+  const words = t.split(SPACES).filter((w) => w !== '');
+  let run: number[] = [];
+  for (const word of [...words, '']) {
     if (/^[0-9]{1,3}$/.test(word) && Number(word) <= 255) {
-      run += 1;
+      run.push(Number(word));
       continue;
     }
-    if (run === 4) return true;
-    run = 0;
+    if (run.length === 4 && (run.some((n) => n > 9) || words.length === 4)) return true;
+    run = [];
   }
   return false;
 }
 
-/** A path of at least two parts of two or more host characters, one with a letter (`tailnet/box`); `24/7` is not. */
+/**
+ * A path of at least two parts of two or more host characters, one with a
+ * letter and one with a dot or digit (`tail1234/box`, `nas/vm2`); `24/7`,
+ * `Dev/Test`, `CI/CD` and `and/or` are not. A slash between two plain words
+ * reads the same whether it names a host or not, so only a part shaped like a
+ * host or an address counts.
+ */
 function slashPath(t: string): boolean {
   for (const piece of t.split(/[^a-z0-9./-]+/)) {
     if (!piece.includes('/')) continue;
@@ -325,7 +337,7 @@ function slashPath(t: string): boolean {
       .split('/')
       .map((p) => p.replace(/^[.-]+|[.-]+$/g, ''))
       .filter((p) => p !== '');
-    if (parts.length >= 2 && parts.every((p) => p.length >= 2) && parts.some((p) => /[a-z]/.test(p))) return true;
+    if (parts.length >= 2 && parts.every((p) => p.length >= 2) && parts.some((p) => /[a-z]/.test(p)) && parts.some((p) => /[0-9.]/.test(p))) return true;
   }
   return false;
 }

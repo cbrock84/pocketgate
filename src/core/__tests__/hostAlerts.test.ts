@@ -159,10 +159,11 @@ describe('alerts name a gateway, never its address (D99, D105)', () => {
 
   it('catches Unicode host names, dot look-alikes, spaced IPs, schemes without // and slash paths', () => {
     // Also in the shared vectors; named here so a failure says which kind of address slipped through.
-    for (const text of ['пример.рф', '例え.jp', 'box‧ts‧net', '192 168 1 5', 'http:evil', 'tailnet/box']) {
+    for (const text of ['пример.рф', '例え.jp', 'box‧ts‧net', '192 168 1 5', '1 2 3 4', 'Home 10 0 0 5', 'http:evil', 'tail1234/box', '10.0.0.5/hermes', 'box.lan/api']) {
       expect(looksLikeAddress(text), text).toBe(true);
     }
-    for (const text of ['24/7', 'Дом', 'Home · Lab', 'Rack 1 2 3', 'Work: lab']) {
+    // A slash between words with no dot or digit, and four small numbers after a word, are not addresses.
+    for (const text of ['24/7', 'Дом', 'Home · Lab', 'Rack 1 2 3', 'Rack 1 2 3 4', 'Work: lab', 'Dev/Test', 'Home/Office', 'CI/CD', 'TCP/IP', 'and/or']) {
       expect(looksLikeAddress(text), text).toBe(false);
     }
   });

@@ -491,26 +491,37 @@ def _host_letters(t: str) -> str:
 
 
 def _spaced_ipv4(t: str) -> bool:
-    """Exactly four numbers of up to 255 in a row, apart only by spaces (192 168 1 5); five or more is not."""
-    run = 0
-    for word in _SPACES.split(t) + [""]:
+    """Exactly four numbers of up to 255 in a row, apart only by spaces, read as an IP address when one of them
+    is over 9 (192 168 1 5, Home 10 0 0 5) or they are the whole label (1 2 3 4). Five or more is not, and
+    neither are four small numbers after a word (Rack 1 2 3 4). The same rule as spacedIpv4 in
+    src/core/hostAlerts.ts."""
+    words = [w for w in _SPACES.split(t) if w]
+    run: list = []
+    for word in words + [""]:
         if re.fullmatch(r"[0-9]{1,3}", word, re.ASCII) and int(word) <= 255:
-            run += 1
+            run.append(int(word))
             continue
-        if run == 4:
+        if len(run) == 4 and (any(n > 9 for n in run) or len(words) == 4):
             return True
-        run = 0
+        run = []
     return False
 
 
 def _slash_path(t: str) -> bool:
-    """A path of at least two parts of two or more host characters, one with a letter (tailnet/box); 24/7 is not."""
+    """A path of at least two parts of two or more host characters, one with a letter and one with a dot or
+    digit (tail1234/box, nas/vm2); 24/7, Dev/Test, CI/CD and and/or are not. The same rule as slashPath in
+    src/core/hostAlerts.ts."""
     for piece in re.split(r"[^a-z0-9./-]+", t, flags=re.ASCII):
         if "/" not in piece:
             continue
         parts = [p.strip(".-") for p in piece.split("/")]
         parts = [p for p in parts if p]
-        if len(parts) >= 2 and all(len(p) >= 2 for p in parts) and any(re.search(r"[a-z]", p) for p in parts):
+        if (
+            len(parts) >= 2
+            and all(len(p) >= 2 for p in parts)
+            and any(re.search(r"[a-z]", p) for p in parts)
+            and any(re.search(r"[0-9.]", p) for p in parts)
+        ):
             return True
     return False
 
@@ -536,7 +547,7 @@ def _token_is_address(token: str) -> bool:
 def looks_like_address(text: str) -> bool:
     """Whether a label reads as an address: a URL, user@host, a scheme with or without // (http:box), an IP
     address dotted or spaced (192 168 1 5), localhost, a dotted host name in any script (пример.рф), a name
-    with a port such as nas:8642, or a slash path such as tailnet/box (D99, D105).
+    with a port such as nas:8642, or a slash path with a dot or digit such as tail1234/box (D99, D105).
 
     Alerts pass through ntfy or Pushover and Apple and show on the Lock Screen, so such a label is left
     out of them. The text is NFKC-normalized, fullwidth forms folded and dot look-alikes (U+2027, the middle

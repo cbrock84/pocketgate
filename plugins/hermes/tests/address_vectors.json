@@ -52,8 +52,13 @@
     "http:evil",
     "HTTPS:box",
     "ssh:nas",
-    "tailnet/box",
-    "Home tailnet/box"
+    "tail1234/box",
+    "Home tail1234/box",
+    "nas/vm2",
+    "10.0.0.5/hermes",
+    "box.lan/api",
+    "1 2 3 4",
+    " 1 2 3 4 "
   ],
   "notAddress": [
     "Home",
@@ -74,6 +79,14 @@
     "Home \u00b7 Lab",
     "Rack 1 2 3",
     "VPS 1 2 3 4 5",
-    "Work: http"
+    "Work: http",
+    "Dev/Test",
+    "Home/Office",
+    "CI/CD",
+    "TCP/IP",
+    "and/or",
+    "Rack 1 2 3 4",
+    "Rack 1 2 3 4 5",
+    "1 2 3 4 Rack"
   ]
 }
