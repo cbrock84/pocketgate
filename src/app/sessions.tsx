@@ -8,9 +8,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { prefetchOrder } from '../core/transcriptCache';
 import { ListingQueue } from '../core/chatSeen';
 import { MUTE_CHOICES, muteSeconds, mutedLabel, type MuteChoice } from '../core/chatMarks';
-import { CHAT_FILTERS, chatGroups, filterCounts, keepFilter, projectChoices, type ChatFilter, type GroupInput, type ProjectChoice } from '../core/chatFilters';
+import { CHAT_FILTERS, chatGroups, filterCounts, keepFilter, projectChoices, projectMenuItem, type ChatFilter, type GroupInput, type ProjectChoice } from '../core/chatFilters';
 import { rowFacts } from '../core/chatRowFacts';
-import { cutText } from '../core/textCut';
 import { shortWhen, withDayHeaders } from '../core/dayGroups';
 import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { ChatStatus } from '../core/chatStore';
@@ -531,9 +530,20 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     done: (s) => chats.marks.isDone(s, chats.statusOf(s.id) === 'needs'),
     unread: (s) => chats.seen.isUnread(s),
   };
-  // Project is offered only when the list rows carry folders (Hermes 1.0 dashboard); a folder no longer listed falls back to All.
-  const projects = projectChoices(sessions ?? []);
+  // Project is offered only when the list rows carry folders (Hermes 1.0 dashboard). Its counts leave out
+  // Needs you, as the filter does; recomputed only when the listing or the set of waiting chats changes.
+  const waitingKey = [...waiting].sort().join('\n');
+  const projects = useMemo(
+    () => projectChoices(sessions ?? [], (id) => waiting.has(id)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sessions, waitingKey],
+  );
   const filter = keepFilter(chosenFilter, projects);
+  // A chosen folder that leaves the listing falls back to All, and stays there when it comes back.
+  const projectGone = sessions !== null && typeof chosenFilter === 'object' && filter === 'all';
+  useEffect(() => {
+    if (projectGone) setFilter('all');
+  }, [projectGone]);
   const groups = chatGroups(groupInput, filter);
   const counts = filterCounts(groupInput);
   const pinnedChats = searching ? [] : groups.pinned;
@@ -1115,14 +1125,14 @@ function ProjectMenu({
   const styles = useStyles();
   const on = chosen !== undefined;
   const current = on ? choices.find((c) => c.key === chosen) : undefined;
-  const chats = (n: number) => `${n} ${n === 1 ? 'chat' : 'chats'}`;
+  // Every string here is built in core (projectChoices, projectMenuItem): the menu draws a subtitle on iOS only.
+  const platform = Platform.OS === 'ios' ? 'ios' : 'android';
   return (
     <MenuView
       title="Show one project"
       actions={choices.map((c, i) => ({
         id: `project.${i}`,
-        title: c.label,
-        subtitle: c.path === null ? chats(c.count) : `${revealHidden(c.path).text} · ${chats(c.count)}`,
+        ...projectMenuItem(c, platform),
         state: on && c.key === chosen ? ('on' as const) : ('off' as const),
       }))}
       onPressAction={({ nativeEvent }) => {
@@ -1135,12 +1145,12 @@ function ProjectMenu({
         accessible
         accessibilityRole="button"
         accessibilityState={{ selected: on }}
-        accessibilityLabel={current ? `Project: ${current.path === null ? current.label : revealHidden(current.path).text}` : 'Project'}
+        accessibilityLabel={current ? `Project: ${current.fullPath ?? current.title}` : 'Project'}
         accessibilityHint="Shows the chats in one folder"
         style={styles.filterTarget}
       >
         <Text numberOfLines={1} style={[styles.filterChip, on && styles.filterChipOn]} maxFontSizeMultiplier={1.6}>
-          {current ? cutText(current.label, 24) : 'Project'} ▾
+          {current ? current.chip : 'Project'} ▾
         </Text>
       </View>
     </MenuView>

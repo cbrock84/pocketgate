@@ -19,7 +19,9 @@
  */
 
 import type { SessionSummary } from './gateway';
+import { cutMiddle, FOLDER_LABEL_MAX } from './chatFiles';
 import { revealHidden } from './hiddenText';
+import { cutText } from './textCut';
 
 /** One folder's chats; `project: null` is the chats whose row carried no usable folder. */
 export interface ProjectFilter {
@@ -88,16 +90,21 @@ export function filterCounts<T extends SessionSummary>(input: GroupInput<T>): Re
   return { all: count('all'), unread: count('unread'), working: count('working') };
 }
 
-/** A drive letter or a `\\` share: there a backslash separates folders; elsewhere it is part of a name. */
-const windowsStyle = (p: string) => /^[A-Za-z]:/.test(p) || p.startsWith('\\\\');
+/**
+ * A drive letter: there a backslash separates folders; elsewhere it is part of a name.
+ * No `\\` share reaches here: `usableFolder` keeps only POSIX and drive-letter paths.
+ */
+const windowsStyle = (p: string) => /^[A-Za-z]:/.test(p);
 
 /**
- * One folder as Project groups it: a trailing separator never matters, and on a
- * Windows-style path (a drive letter or a `\\` share) neither case nor the kind of
- * slash does. Elsewhere case is part of the name (`sameFolder`, D115).
+ * One folder as Project groups it: the same characters however they are composed
+ * (NFC), and a run of separators or a trailing one never matters; on a
+ * Windows-style path (a drive letter) neither case nor the kind of slash does.
+ * Elsewhere case is part of the name (`sameFolder`, D115).
  */
 export function folderKey(path: string): string {
-  const p = windowsStyle(path) ? path.replace(/\\/g, '/').toLowerCase() : path;
+  const nfc = path.normalize('NFC');
+  const p = (windowsStyle(nfc) ? nfc.replace(/\\/g, '/').toLowerCase() : nfc).replace(/\/{2,}/g, '/');
   return p.replace(/\/+$/, '') || p;
 }
 
@@ -107,37 +114,80 @@ export function projectLabel(path: string): string {
   return revealHidden(parts[parts.length - 1] ?? path).text;
 }
 
+/** Longest path a Project menu item shows before its middle is cut, as on an approval (`FOLDER_LABEL_MAX`). */
+export const PROJECT_PATH_MAX = FOLDER_LABEL_MAX;
+
+/** Longest text on the Project chip once a folder is chosen. */
+export const PROJECT_CHIP_MAX = 24;
+
+const UNKNOWN_TITLE = 'Folder not known';
+
 export interface ProjectChoice {
   /** What `ProjectFilter.project` holds for it; null for Folder not known. */
   key: string | null;
-  /** The whole path, as the newest chat in it named it; null for Folder not known. */
+  /** The whole path, raw, as the newest chat in it named it; null for Folder not known. Never shown as is. */
   path: string | null;
-  label: string;
+  /** The folder's last part, hidden characters as markers; "Folder not known" for chats with no folder. */
+  title: string;
+  /** The whole path, hidden characters as markers, its middle cut to `PROJECT_PATH_MAX`; null for Folder not known. */
+  detail: string | null;
+  /** The whole path, hidden characters as markers, uncut, for VoiceOver; null for Folder not known. */
+  fullPath: string | null;
+  /** The chip's text when chosen: the title, or the path (middle cut) when another listed choice has the same title; at most `PROJECT_CHIP_MAX`. */
+  chip: string;
+  /** Chats the filter would show: in the list, pinned or Done; not under Needs you. */
   count: number;
+  countText: string;
 }
 
+const countText = (n: number) => (n === 0 ? 'Only under Needs you' : `${n} recent ${n === 1 ? 'chat' : 'chats'}`);
+
 /**
- * The folders the listed chats work in, each once, newest chat first, with Folder
- * not known last when some rows carry no folder. Null when no row carries one:
- * the gateway does not report folders, and Project is not offered.
+ * The folders the listed (recent) chats work in, each once, newest chat first,
+ * with Folder not known last when some rows carry no folder. Null when no row
+ * carries one: the gateway does not report folders, and Project is not offered.
+ * A count leaves out chats waiting under Needs you (`waiting`), as the filter does.
  */
-export function projectChoices(sessions: readonly SessionSummary[]): ProjectChoice[] | null {
-  const byKey = new Map<string, ProjectChoice>();
+export function projectChoices(sessions: readonly SessionSummary[], waiting: (sessionId: string) => boolean = () => false): ProjectChoice[] | null {
+  const byKey = new Map<string, { path: string; count: number }>();
   let unknown = 0;
+  let unknownRows = 0;
   for (const s of sessions) {
+    const n = waiting(s.id) ? 0 : 1;
     if (s.folder === undefined) {
-      unknown += 1;
+      unknownRows += 1;
+      unknown += n;
       continue;
     }
     const key = folderKey(s.folder);
     const seen = byKey.get(key);
-    if (seen) seen.count += 1;
-    else byKey.set(key, { key, path: s.folder, label: projectLabel(s.folder), count: 1 });
+    if (seen) seen.count += n;
+    else byKey.set(key, { path: s.folder, count: n });
   }
   if (byKey.size === 0) return null;
-  const out = [...byKey.values()];
-  if (unknown > 0) out.push({ key: null, path: null, label: 'Folder not known', count: unknown });
+  const out: ProjectChoice[] = [...byKey].map(([key, { path, count }]) => {
+    const fullPath = revealHidden(path.normalize('NFC')).text;
+    const detail = cutMiddle(fullPath, PROJECT_PATH_MAX);
+    return { key, path, title: projectLabel(path.normalize('NFC')), detail, fullPath, chip: '', count, countText: countText(count) };
+  });
+  if (unknownRows > 0) out.push({ key: null, path: null, title: UNKNOWN_TITLE, detail: null, fullPath: null, chip: UNKNOWN_TITLE, count: unknown, countText: countText(unknown) });
+  for (const c of out) {
+    if (c.key === null) continue;
+    const shared = out.some((o) => o !== c && o.title === c.title);
+    c.chip = shared && c.fullPath ? cutMiddle(c.fullPath, PROJECT_CHIP_MAX) : cutText(c.title, PROJECT_CHIP_MAX);
+  }
   return out;
+}
+
+/**
+ * One Project menu item. `@react-native-menu/menu` draws a subtitle on iOS only,
+ * so elsewhere the path and count go in the title, the path standing for the
+ * name (its middle cut keeps the name at the end).
+ */
+export function projectMenuItem(c: ProjectChoice, platform: 'ios' | 'android'): { title: string; subtitle?: string } {
+  const where = c.detail ?? 'No folder reported';
+  if (platform === 'ios') return { title: c.title, subtitle: `${where} · ${c.countText}` };
+  return { title: `${c.detail ?? c.title} · ${c.countText}` };
 }
 
 /** The filter to show: a Project filter whose folder is no longer listed falls back to All. */
