@@ -226,7 +226,8 @@ export class DemoGateway implements Gateway {
     return true;
   }
 
-  async forkChat(sessionId: string, count: number): Promise<{ sessionId: string; title: string }> {
+  // The demo counts messages, as a legacy dashboard does; the stored row a gateway session needs is unused here.
+  async forkChat(sessionId: string, count: number, _throughRowId?: number | null): Promise<{ sessionId: string; title: string }> {
     const source = this.find(sessionId);
     const kept: HistoryMessage[] = [];
     let visible = 0;

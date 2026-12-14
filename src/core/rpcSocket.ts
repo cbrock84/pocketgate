@@ -38,6 +38,8 @@ export class RpcError extends Error {
   constructor(
     message: string,
     readonly code?: number,
+    /** The error's `data` object when the server sent one (Hermes puts a refusal's `reason` and fresh fences there). */
+    readonly data?: Record<string, unknown>,
   ) {
     super(message);
     this.name = 'RpcError';
@@ -188,7 +190,10 @@ export class RpcSocket {
       this.pending.delete(frame.id);
       if (frame.error !== undefined) {
         const e = asRecord(frame.error);
-        entry.reject(new RpcError(typeof e.message === 'string' ? e.message : 'The dashboard refused the request.', typeof e.code === 'number' ? e.code : undefined));
+        const data = e.data !== null && typeof e.data === 'object' && !Array.isArray(e.data) ? (e.data as Record<string, unknown>) : undefined;
+        entry.reject(
+          new RpcError(typeof e.message === 'string' ? e.message : 'The dashboard refused the request.', typeof e.code === 'number' ? e.code : undefined, data),
+        );
       } else {
         entry.resolve(frame.result);
       }

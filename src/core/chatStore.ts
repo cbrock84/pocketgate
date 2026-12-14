@@ -872,7 +872,7 @@ export class ChatStore {
     // The first message has nothing before it to keep: the edit simply starts a new chat.
     const fork =
       address.count > 0
-        ? await this.gateway.forkChat(sessionId, address.count)
+        ? await this.gateway.forkChat(sessionId, address.count, address.beforeRowId)
         : await this.gateway.createSession().then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
     await this.load(fork.sessionId).catch(() => undefined);
     this.send(fork.sessionId, trimmed);
@@ -908,7 +908,7 @@ export class ChatStore {
   /** A new chat with everything up to and including this reply. The original is untouched. */
   async branchFrom(sessionId: string, itemId: string): Promise<{ sessionId: string; title: string }> {
     const address = await this.locateReply(sessionId, itemId);
-    const fork = await this.gateway.forkChat!(sessionId, address.through);
+    const fork = await this.gateway.forkChat!(sessionId, address.through, address.throughRowId);
     await this.load(fork.sessionId).catch(() => undefined);
     return fork;
   }
@@ -923,7 +923,7 @@ export class ChatStore {
     // The chat's first message has nothing before it to keep: it simply starts a new chat.
     const fork =
       address.before > 0
-        ? await this.gateway.forkChat!(sessionId, address.before)
+        ? await this.gateway.forkChat!(sessionId, address.before, address.beforeRowId)
         : await this.gateway.createSession().then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
     await this.load(fork.sessionId).catch(() => undefined);
     this.send(fork.sessionId, address.promptText);

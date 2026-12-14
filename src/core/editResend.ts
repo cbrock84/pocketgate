@@ -21,6 +21,11 @@ export interface TranscriptRow {
   text: string;
   /** A timeline marker Hermes stores as a user row (`display_kind`): copied by a branch, never a message the person typed. */
   marker?: boolean;
+  /**
+   * Whether the row is still active, when the gateway says (Hermes 1.0 rows carry `active`; a
+   * compressed-away row reads 0). A gateway-mode branch copies only active rows (D124).
+   */
+  active?: boolean;
 }
 
 /**
@@ -35,6 +40,8 @@ export interface TurnAddress {
   count: number;
   /** The edited user message's stored row, for Replace from here. */
   rowId: number | null;
+  /** The last row shown before the edited message, for a gateway-mode branch; null when it has no active stored row (D124). */
+  beforeRowId: number | null;
 }
 
 type Json = Record<string, unknown>;
@@ -61,12 +68,27 @@ export function parseTranscriptRows(body: unknown): TranscriptRow[] {
       text: textOf(o.content ?? o.text),
     };
     if (typeof o.display_kind === 'string' && o.display_kind !== '') row.marker = true;
+    if ('active' in o) row.active = o.active === 1 || o.active === true;
     return row;
   });
 }
 
 const visible = (r: TranscriptRow) => (r.role === 'user' || r.role === 'assistant') && r.text.trim() !== '';
 const same = (a: string, b: string) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
+
+/**
+ * The stored row a gateway-mode branch copies through (`through_message_id`, D124): the last
+ * row shown before `end`, the same rows a legacy branch counts. Null when there is none, or when
+ * the gateway did not say it is still active: Hermes refuses a row that is not.
+ */
+function lastShownRowId(rows: readonly TranscriptRow[], end: number): number | null {
+  for (let i = end - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    if (!visible(r)) continue;
+    return r.active === true ? r.rowId : null;
+  }
+  return null;
+}
 
 /** The edited message's stored row, or its place from the newest message for one sent here and not yet read back. */
 export function editTarget(items: readonly ChatItem[], itemId: string): EditTarget | null {
@@ -91,7 +113,7 @@ export function locateTurn(rows: readonly TranscriptRow[], target: EditTarget, t
   const index = userRowIndex(rows, target, text);
   if (index < 0) return null;
   const count = rows.slice(0, index).filter(visible).length;
-  return { count, rowId: rows[index]!.rowId };
+  return { count, rowId: rows[index]!.rowId, beforeRowId: lastShownRowId(rows, index) };
 }
 
 /** The stored row of a message the person typed, or -1 when it is missing or reads differently. */
@@ -137,6 +159,10 @@ export interface ReplyAddress {
   before: number;
   /** That message, sent again in the new chat. */
   promptText: string;
+  /** The reply's own stored row, for a gateway-mode branch; null when it has no active stored row (D124). */
+  throughRowId: number | null;
+  /** The last row shown before the message that produced the reply, for a gateway-mode regenerate (D124). */
+  beforeRowId: number | null;
 }
 
 /**
@@ -216,6 +242,8 @@ export function locateReply(rows: readonly TranscriptRow[], target: ReplyTarget)
     through: rows.slice(0, index + 1).filter(visible).length,
     before: rows.slice(0, start).filter(visible).length,
     promptText: target.promptText,
+    throughRowId: lastShownRowId(rows, index + 1),
+    beforeRowId: lastShownRowId(rows, start),
   };
 }
 
