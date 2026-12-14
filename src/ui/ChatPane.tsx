@@ -29,7 +29,7 @@ import { MAX_QUEUED } from '../core/chatStore';
 import { suggestions } from '../core/slashCommands';
 import { statusSlot } from '../core/contextUsage';
 import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
-import { choiceTarget, splitPaneLabel, type PaneSide } from '../core/splitChats';
+import { choiceTarget, composerTakesFocus, cursorBackAfterSheet, cursorOwedOnClose, splitPaneLabel, type PaneSide } from '../core/splitChats';
 import { admit, MAX_ATTACHMENTS, sizeLabel } from '../core/attachmentRules';
 import { detectLongPaste, pastedFile, putBack, removePasted, type PastedSpan } from '../core/longPaste';
 import { withQuote } from '../core/quote';
@@ -111,6 +111,8 @@ export interface SplitPane {
   onFocus(): void;
   /** Whether this pane's approval may be on screen: one sheet at a time (`approvalTurn`). */
   sheetTurn: boolean;
+  /** The other pane holds the approval sheet (`sheetHeldElsewhere`): this pane leaves the focus and the cursor alone. */
+  sheetElsewhere?: boolean;
   /**
    * Tells the screen whether this pane has an approval waiting to be shown. Given only while two chats are on
    * screen; the pane reports again whenever it is given anew, so nothing reported before a collapse lingers.
@@ -383,20 +385,25 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   useEffect(() => (onSheetShown ? () => onSheetShown(false) : undefined), [onSheetShown]);
 
   // The text cursor goes with the focused pane (D114): the screen moves it through this handle, and the message
-  // box takes it back after this pane's sheet closes if it had it, or was owed it, when the sheet opened.
+  // box takes it back after this pane's sheet closes if it had it, or was owed it, when the sheet opened. Only
+  // with two chats on screen: a single pane never takes the cursor after a sheet, as it never has.
   const inputFocused = useRef(false);
   const cursorOwed = useRef(false);
   const cursorAtSheet = useRef(false);
   const cursorBack = useRef(false);
   const sheetWasShown = useRef(false);
+  const splitShown = !!split?.shown;
+  const cursorPane = { split: splitShown, focused: !!split?.focused, sheetElsewhere: !!split?.sheetElsewhere };
   useEffect(() => {
-    if (sheetShown && !sheetWasShown.current) cursorAtSheet.current = inputFocused.current;
+    if (sheetShown && !sheetWasShown.current) cursorAtSheet.current = splitShown && inputFocused.current;
     if (!sheetShown && sheetWasShown.current) {
-      cursorBack.current = cursorAtSheet.current || cursorOwed.current;
+      cursorBack.current = cursorOwedOnClose({ split: splitShown, hadCursor: cursorAtSheet.current, owed: cursorOwed.current });
       cursorAtSheet.current = false;
       cursorOwed.current = false;
     }
     sheetWasShown.current = sheetShown;
+    // Taken only as the sheet opens and closes, from whether two chats are on screen at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sheetShown]);
   const registerComposer = split?.registerComposer;
   useEffect(() => {
@@ -1125,8 +1132,9 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
             accessibilityLabel="Message your agent"
             onFocus={() => {
               inputFocused.current = true;
-              // Typing into a chat makes it the focused one, so Cmd-Return sends what is being typed.
-              if (split?.shown && !split.focused) split.onFocus();
+              // Typing into a chat makes it the focused one, so Cmd-Return sends what is being typed; never while the
+              // other pane's sheet is up, which keeps the focus until it closes.
+              if (split && composerTakesFocus(cursorPane)) split.onFocus();
             }}
             onBlur={() => {
               inputFocused.current = false;
@@ -1168,6 +1176,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
         host={host?.text ?? ''}
         folder={sheetFolder}
         home={home}
+        chatId={id}
         chat={split?.shown ? title || 'Chat' : undefined}
         centerX={split?.shown ? split.sheetCenterX : undefined}
         onChoose={(choice, displayed) => {
@@ -1188,9 +1197,10 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
         }}
         onDismiss={() => sheetItem && dismiss(sheetItem.id)}
         onGone={() => {
-          if (!cursorBack.current) return;
+          const owed = cursorBack.current;
           cursorBack.current = false;
-          input.current?.focus();
+          // Only while this pane is still the focused one and the other pane's sheet has not come up (D114).
+          if (cursorBackAfterSheet({ ...cursorPane, owed })) input.current?.focus();
         }}
       />
       <ActiveChatsSheet

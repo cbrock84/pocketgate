@@ -237,8 +237,20 @@ export const NO_WAITING: PaneFlags = Object.freeze({ primary: false, secondary: 
  * answered in the single pane would otherwise hold the sheet for ever); the
  * panes report again when they reappear.
  */
-export function splitWaiting(reported: PaneFlags, split: boolean): PaneFlags {
-  return split ? reported : NO_WAITING;
+export function splitWaiting(reported: PaneFlags, split: boolean, held: PaneSide | null = null): PaneFlags {
+  if (!split) return NO_WAITING;
+  return held === null || reported[held] ? reported : { ...reported, [held]: true };
+}
+
+/**
+ * Which pane's approval may be on screen now (`approvalTurn` over `splitWaiting`), or null while two chats are
+ * not side by side. `held` is the pane whose sheet is on screen this moment: widening from one pane to two with a
+ * sheet up, the panes have not reported again yet, so the turn starts from the sheet already up rather than
+ * dropping it for a frame.
+ */
+export function paneSheetTurn(o: { current: PaneSide | null; reported: PaneFlags; split: boolean; held: PaneSide | null; focus: PaneSide }): PaneSide | null {
+  if (!o.split) return null;
+  return approvalTurn(o.current ?? o.held, splitWaiting(o.reported, true, o.held), o.focus);
 }
 
 /** The pane whose approval sheet is on screen now, if any. */
@@ -287,6 +299,75 @@ export interface CursorMove {
 export function cursorFollowsFocus(cursor: PaneSide | null, focus: PaneSide, sheetUp: boolean): CursorMove {
   if (cursor === null || cursor === focus) return { focus: null, blur: null, owe: null };
   return sheetUp ? { focus: null, blur: cursor, owe: focus } : { focus, blur: cursor, owe: null };
+}
+
+/** Whether the other pane holds the approval sheet: its sheet is on screen, or the turn has passed to it. */
+export function sheetHeldElsewhere(side: PaneSide, sheetPane: PaneSide | null, sheetTurn: PaneSide | null): boolean {
+  return (sheetPane !== null && sheetPane !== side) || (sheetTurn !== null && sheetTurn !== side);
+}
+
+/** Where a pane stands, for the text cursor (D114). */
+export interface CursorPane {
+  /** Two chats side by side. */
+  split: boolean;
+  /** This pane is the focused one. */
+  focused: boolean;
+  /** The other pane holds the approval sheet (`sheetHeldElsewhere`). */
+  sheetElsewhere: boolean;
+}
+
+/**
+ * Whether typing into a pane's message box makes it the focused pane: only with two chats on screen, and never
+ * while the other pane holds the sheet, so the sheet's pane keeps the focus (and its accent bar) until it closes.
+ */
+export function composerTakesFocus(p: CursorPane): boolean {
+  return p.split && !p.focused && !p.sheetElsewhere;
+}
+
+/**
+ * When a pane's sheet closes: whether its message box is owed the cursor, because it had it when the sheet
+ * opened or focus moved to it under the sheet. Only with two chats on screen; a single pane never takes the
+ * cursor after a sheet, as it never has.
+ */
+export function cursorOwedOnClose(o: { split: boolean; hadCursor: boolean; owed: boolean }): boolean {
+  return o.split && (o.hadCursor || o.owed);
+}
+
+/**
+ * Once a pane's sheet has gone: whether its message box takes the cursor back. Only when it is owed it, two
+ * chats are on screen, the pane is still the focused one, and the other pane does not hold the next sheet, so
+ * answering one pane's approval never takes the focus from the pane whose sheet came up next.
+ */
+export function cursorBackAfterSheet(o: CursorPane & { owed: boolean }): boolean {
+  return o.owed && o.split && o.focused && !o.sheetElsewhere;
+}
+
+/**
+ * What an approval sheet is keyed on: the chat, the run and the request (its id, else its command). Two chats,
+ * or two runs, asking for the same command are two approvals, so one never inherits the other's latched Chat
+ * row or place, or skips its haptic. The parts are encoded as a JSON array, so no id or command can run into
+ * the next part.
+ */
+export function approvalSheetKey(approval: ApprovalRequest, chatId: string | undefined): string {
+  return JSON.stringify([chatId ?? '', approval.runId, approval.requestId ?? approval.command ?? 'approval']);
+}
+
+/** Where the approval card sits, and the window size it was placed for. */
+export interface CardPlacement {
+  readonly centerX?: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * Where the card sits: latched like the Chat row (`latchForApproval`), but taken again over its pane when the
+ * window really changes size (a rotation, a resize in Split View or Stage Manager), so it is not left clamped to
+ * an edge over the wrong place. A change to the panes alone (the list showing, a collapse with the same window)
+ * never moves it.
+ */
+export function latchPlacement(last: Latched<CardPlacement> | null, key: string | null, live: CardPlacement): Latched<CardPlacement> | null {
+  if (key !== null && last?.key === key && (last.value.width !== live.width || last.value.height !== live.height)) return { key, value: live };
+  return latchForApproval(last, key, live);
 }
 
 /** A value kept for one approval while its sheet is on screen. */

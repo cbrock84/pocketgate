@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { rubberBand, sheetShouldDismiss } from '../core/gesture';
 import { CARD_SHEET_WIDTH } from '../core/layout';
 import { hostWhileShown } from '../core/approvalHost';
-import { latchForApproval, sheetCardLeft, type Latched } from '../core/splitChats';
+import { approvalSheetKey, latchForApproval, latchPlacement, sheetCardLeft, type CardPlacement, type Latched } from '../core/splitChats';
 import { folderRow, type ApprovalFolder, type FolderRow } from '../core/chatFiles';
 import { revealHidden } from '../core/hiddenText';
 import { useKeyCommands } from '../platform/keyCommands';
@@ -39,6 +39,8 @@ interface Props {
    * plain which pane is asking. Left out with one chat on screen, and the sheet is as it was.
    */
   chat?: string;
+  /** The chat this approval belongs to, so two chats asking for the same command are two approvals here. */
+  chatId?: string;
   /** Two chats side by side: the middle of this approval's pane, in window points, so the card sits over it. */
   centerX?: number;
   /** `approval` is the request the sheet is showing, so the caller answers only that one. */
@@ -58,7 +60,7 @@ interface Props {
  * nothing but Allow ever approves. The sheet follows the finger, can be caught
  * while it moves, and keeps the finger's speed when let go (D29).
  */
-export function ApprovalSheet({ approval, sending, host, folder, home, chat, centerX, onChoose, onDismiss, onGone }: Props) {
+export function ApprovalSheet({ approval, sending, host, folder, home, chat, chatId, centerX, onChoose, onDismiss, onGone }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -85,7 +87,8 @@ export function ApprovalSheet({ approval, sending, host, folder, home, chat, cen
   const visible = approval !== null;
 
   // A blocking prompt: feel it, hear it, and put the screen reader on it.
-  const approvalKey = approval ? (approval.requestId ?? approval.command ?? 'approval') : null;
+  // Keyed on the chat and run as well as the request (`approvalSheetKey`, D114).
+  const approvalKey = approval ? approvalSheetKey(approval, chatId) : null;
   useEffect(() => {
     if (!approvalKey) return;
     haptic.warning();
@@ -117,11 +120,14 @@ export function ApprovalSheet({ approval, sending, host, folder, home, chat, cen
   lastHost.current = hostWhileShown(lastHost.current, host, visible);
   const shownHost = lastHost.current;
   // The Chat row and where the card sits are taken when this approval appears and kept until it is answered or
-  // put off (D114): a rotation, a swap or the list showing never moves the card, or changes its chat, under a finger.
-  const pane = useRef<Latched<{ chat?: string; centerX?: number }> | null>(null);
-  pane.current = latchForApproval(pane.current, approvalKey, { chat, centerX });
-  const shownChat = pane.current?.value.chat;
-  const shownCenterX = pane.current?.value.centerX;
+  // put off (D114): a swap or the list showing never moves the card, or changes its chat, under a finger. A real
+  // change of window size (a rotation) puts the card back over its pane; the Chat row stays (`latchPlacement`).
+  const chatRow = useRef<Latched<string | undefined> | null>(null);
+  chatRow.current = latchForApproval(chatRow.current, approvalKey, chat);
+  const shownChat = chatRow.current?.value;
+  const place = useRef<Latched<CardPlacement> | null>(null);
+  place.current = latchPlacement(place.current, approvalKey, { centerX, width: layout.width, height: layout.height });
+  const shownCenterX = place.current?.value.centerX;
 
   useEffect(() => {
     if (approval) setShown(approval);

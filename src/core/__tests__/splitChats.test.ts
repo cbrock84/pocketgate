@@ -3,7 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { CARD_SHEET_WIDTH, SIDEBAR_WIDTH, TWO_PANE_MIN_WIDTH } from '../layout';
 import type { ApprovalRequest } from '../events';
 import {
+  approvalSheetKey,
   approvalTurn,
+  composerTakesFocus,
+  cursorBackAfterSheet,
+  cursorOwedOnClose,
+  latchPlacement,
+  paneSheetTurn,
+  sheetHeldElsewhere,
   choiceTarget,
   cursorFollowsFocus,
   dismissApproval,
@@ -406,5 +413,115 @@ describe('the list hidden for Open beside', () => {
     expect(listHiddenNow(false, true)).toBe(true);
     expect(listHiddenNow(true, null)).toBe(true);
     expect(listHiddenNow(false, null)).toBe(false);
+  });
+});
+
+describe('QC round 2: the cursor and focus around the approval sheet', () => {
+  it('knows when another pane holds the sheet, from the sheet on screen or the turn handed on', () => {
+    expect(sheetHeldElsewhere('primary', 'secondary', null)).toBe(true);
+    expect(sheetHeldElsewhere('primary', null, 'secondary')).toBe(true);
+    // Left answered, its sheet still sliding away, the turn already on the right.
+    expect(sheetHeldElsewhere('primary', 'primary', 'secondary')).toBe(true);
+    expect(sheetHeldElsewhere('primary', 'primary', 'primary')).toBe(false);
+    expect(sheetHeldElsewhere('primary', null, null)).toBe(false);
+  });
+
+  it('typing into a pane focuses it, but never while the other pane holds the sheet', () => {
+    expect(composerTakesFocus({ split: true, focused: false, sheetElsewhere: false })).toBe(true);
+    expect(composerTakesFocus({ split: true, focused: false, sheetElsewhere: true })).toBe(false);
+    expect(composerTakesFocus({ split: true, focused: true, sheetElsewhere: false })).toBe(false);
+    expect(composerTakesFocus({ split: false, focused: false, sheetElsewhere: false })).toBe(false);
+  });
+
+  it('after the left sheet is answered and the right one appears, the left pane does not take the cursor back', () => {
+    // The left pane had the cursor when its sheet opened.
+    const owed = cursorOwedOnClose({ split: true, hadCursor: true, owed: false });
+    expect(owed).toBe(true);
+    // By the time its sheet has gone, focus is on the right pane, whose sheet is up.
+    expect(cursorBackAfterSheet({ split: true, owed, focused: false, sheetElsewhere: true })).toBe(false);
+    // Focused but the other pane's sheet is up (focus not moved yet): still no.
+    expect(cursorBackAfterSheet({ split: true, owed, focused: true, sheetElsewhere: true })).toBe(false);
+    // Nothing else on screen and still focused: it comes back.
+    expect(cursorBackAfterSheet({ split: true, owed, focused: true, sheetElsewhere: false })).toBe(true);
+    // Focus moved to the other pane with no sheet there: the cursor stays where the focus is.
+    expect(cursorBackAfterSheet({ split: true, owed, focused: false, sheetElsewhere: false })).toBe(false);
+    // Not owed: never.
+    expect(cursorBackAfterSheet({ split: true, owed: false, focused: true, sheetElsewhere: false })).toBe(false);
+  });
+
+  it('a single pane never takes the cursor after a sheet, as it never did', () => {
+    expect(cursorOwedOnClose({ split: false, hadCursor: true, owed: false })).toBe(false);
+    expect(cursorOwedOnClose({ split: false, hadCursor: false, owed: true })).toBe(false);
+    expect(cursorBackAfterSheet({ split: false, owed: true, focused: true, sheetElsewhere: false })).toBe(false);
+    expect(cursorBackAfterSheet({ split: false, owed: true, focused: false, sheetElsewhere: false })).toBe(false);
+  });
+
+  it('a cursor owed by a focus move under the sheet comes back too', () => {
+    expect(cursorOwedOnClose({ split: true, hadCursor: false, owed: true })).toBe(true);
+    expect(cursorOwedOnClose({ split: true, hadCursor: false, owed: false })).toBe(false);
+  });
+});
+
+describe('QC round 2: widening with a sheet up', () => {
+  it('keeps the sheet on its pane in the commit the panes come back, before they report again', () => {
+    // Collapsed with the right pane's sheet up; the window widens; nothing reported yet.
+    expect(paneSheetTurn({ current: null, reported: NO_WAITING, split: true, held: 'secondary', focus: 'secondary' })).toBe('secondary');
+    // Even with focus on the other pane.
+    expect(paneSheetTurn({ current: null, reported: NO_WAITING, split: true, held: 'secondary', focus: 'primary' })).toBe('secondary');
+    // And when the focused pane reports one waiting first: the sheet already up keeps the turn, never swapped under a finger.
+    expect(paneSheetTurn({ current: null, reported: { primary: true, secondary: false }, split: true, held: 'secondary', focus: 'primary' })).toBe('secondary');
+  });
+
+  it('is the plain turn otherwise', () => {
+    expect(paneSheetTurn({ current: null, reported: { primary: true, secondary: true }, split: true, held: null, focus: 'secondary' })).toBe('secondary');
+    expect(paneSheetTurn({ current: 'primary', reported: { primary: false, secondary: true }, split: true, held: null, focus: 'primary' })).toBe('secondary');
+    expect(paneSheetTurn({ current: null, reported: { primary: true, secondary: false }, split: false, held: 'primary', focus: 'primary' })).toBe(null);
+    expect(paneSheetTurn({ current: null, reported: NO_WAITING, split: true, held: null, focus: 'primary' })).toBe(null);
+  });
+});
+
+describe('QC round 2: one latch per approval in one chat', () => {
+  const ask = (over: Partial<ApprovalRequest> = {}): ApprovalRequest => ({ runId: 'r1', command: 'rm -rf build', choices: ['once', 'deny'], ...over });
+
+  it('two chats asking for the same command never share a latch', () => {
+    expect(approvalSheetKey(ask(), 'chat-a')).not.toBe(approvalSheetKey(ask(), 'chat-b'));
+    expect(approvalSheetKey(ask({ runId: 'r1' }), 'chat-a')).not.toBe(approvalSheetKey(ask({ runId: 'r2' }), 'chat-a'));
+  });
+
+  it('is the same for the same request in the same chat', () => {
+    expect(approvalSheetKey(ask(), 'chat-a')).toBe(approvalSheetKey(ask(), 'chat-a'));
+    expect(approvalSheetKey(ask({ requestId: 'q1', command: 'ls' }), 'chat-a')).toBe(approvalSheetKey(ask({ requestId: 'q1', command: 'pwd' }), 'chat-a'));
+    expect(approvalSheetKey(ask({ requestId: 'q1' }), 'chat-a')).not.toBe(approvalSheetKey(ask({ requestId: 'q2' }), 'chat-a'));
+  });
+
+  it('a chat id or run id cannot run into the request part', () => {
+    expect(approvalSheetKey(ask({ runId: 'a', command: 'b c' }), undefined)).not.toBe(approvalSheetKey(ask({ runId: 'a b', command: 'c' }), undefined));
+  });
+});
+
+describe('QC round 2: the card re-centres when the window changes size', () => {
+  const at = (centerX: number | undefined, width = 1366, height = 1024) => ({ centerX, width, height });
+
+  it('keeps its place while the window keeps its size, whatever the panes do', () => {
+    const first = latchPlacement(null, 'k', at(1025));
+    expect(first).toEqual({ key: 'k', value: at(1025) });
+    // The list showing or the panes collapsing for another reason: no move.
+    expect(latchPlacement(first, 'k', at(800))).toBe(first);
+    expect(latchPlacement(first, 'k', at(undefined))).toBe(first);
+  });
+
+  it('takes its pane again on a real size change (a rotation)', () => {
+    const first = latchPlacement(null, 'k', at(1025));
+    expect(latchPlacement(first, 'k', at(undefined, 1024, 1366))).toEqual({ key: 'k', value: at(undefined, 1024, 1366) });
+    expect(latchPlacement(first, 'k', at(700, 1180, 1024))).toEqual({ key: 'k', value: at(700, 1180, 1024) });
+    // A Stage Manager window made taller or shorter only.
+    expect(latchPlacement(first, 'k', at(683, 1366, 800))).toEqual({ key: 'k', value: at(683, 1366, 800) });
+  });
+
+  it('stays put while sliding away, and a new approval takes the pane as it is', () => {
+    const first = latchPlacement(null, 'k', at(1025));
+    const leaving = latchPlacement(first, null, at(300, 1024, 1366));
+    expect(leaving?.value).toEqual(at(1025));
+    expect(latchPlacement(first, 'k2', at(300))).toEqual({ key: 'k2', value: at(300) });
   });
 });

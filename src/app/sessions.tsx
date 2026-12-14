@@ -17,7 +17,8 @@ import { revealHidden } from '../core/hiddenText';
 import { handedOverChat, hostOf } from '../core/gatewayBook';
 import { canHideList, listHiddenAfterToggle, listShown, SIDEBAR_WIDTH } from '../core/layout';
 import {
-  approvalTurn,
+  paneSheetTurn,
+  sheetHeldElsewhere,
   canOpenBeside,
   closeSecondary,
   cursorFollowsFocus,
@@ -30,7 +31,6 @@ import {
   pruneDismissals,
   reviewApproval,
   splitShortcuts,
-  splitWaiting,
   type Dismissals,
   type PaneFlags,
   dropChat,
@@ -335,7 +335,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     [],
   );
   const sheetTurnRef = useRef<PaneSide | null>(null);
-  const sheetTurn = view.split ? approvalTurn(sheetTurnRef.current, splitWaiting(approvalsWaiting, view.split), split.focus) : null;
+  // Widening from one pane to two with a sheet up, the panes have not reported again yet: the turn starts from
+  // the sheet already up (`paneSheetTurn`), so it stays on screen rather than dropping for a frame.
+  const sheetTurn = paneSheetTurn({ current: sheetTurnRef.current, reported: approvalsWaiting, split: view.split, held: sheetPane, focus: split.focus });
   sheetTurnRef.current = sheetTurn;
   useEffect(() => {
     if (sheetTurn) setSplit((st) => focusPane(st, sheetTurn));
@@ -383,6 +385,10 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     review: (item: string) => setDismissals((m) => reviewApproval(m, chat, item)),
   });
 
+  // What a new chat opens with is read after the server answers, not before: the window may have rotated, or the
+  // list shown or hidden, while it was being created.
+  const opener = useRef({ openChat, openChatBeside, twoPane });
+  opener.current = { openChat, openChatBeside, twoPane };
   // One chat per press: a second tap, or Cmd+N held down, while the server answers must not create another.
   const creating = useRef(false);
   const [creatingChat, setCreatingChat] = useState(false);
@@ -393,9 +399,10 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     try {
       const s = await gateway.createSession();
       haptic.light();
-      if (beside) openChatBeside(s.id, 'New chat');
-      else openChat(s.id, 'New chat');
-      if (twoPane) void load();
+      const now = opener.current;
+      if (beside) now.openChatBeside(s.id, 'New chat');
+      else now.openChat(s.id, 'New chat');
+      if (now.twoPane) void load();
     } catch (e) {
       haptic.error();
       setError((e as Error).message);
@@ -863,6 +870,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
                             focused: p.focused,
                             onFocus: () => setSplit((st) => focusPane(st, p.side)),
                             sheetTurn: !view.split || sheetTurn === p.side,
+                            sheetElsewhere: sheetHeldElsewhere(p.side, sheetPane, sheetTurn),
                             // Given only while two chats are on screen, so the pane reports again each time they are.
                             onApprovalWaiting: view.split ? reportWaiting[p.side] : undefined,
                             registerComposer: registerComposer[p.side],
