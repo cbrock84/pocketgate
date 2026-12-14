@@ -25,7 +25,7 @@ export interface PhoneMarks {
   pinnedIds: readonly string[];
   /** As `ChatMarks.isDone` answers: never while waiting, never when pinned. */
   isDone(s: SessionSummary, waiting: boolean): boolean;
-  /** As its saved read marks say (`savedUnread`). */
+  /** As its read marks say, never listing it (`ChatSeen.isUnreadWatched`). */
   isUnread(s: SessionSummary): boolean;
 }
 

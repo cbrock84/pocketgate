@@ -76,32 +76,6 @@ export function writeSavedSeen(seen: SavedSeen): string {
 }
 
 /**
- * Unread on a gateway that is watched, not open (D123), read from its saved marks without listing it: a chat is
- * unread when its saved mark differs from the row, as `ChatSeen.isUnread` says on the gateway in use. Nothing is
- * unread on a gateway never listed on this phone (its first listing takes every chat as read), and a chat that
- * was on screen when the marks were saved is read (the next listing there takes it as it ended up).
- */
-export function savedUnread(saved: SavedSeen | null): (s: SessionSummary) => boolean {
-  if (!saved || !saved.listed) return () => false;
-  const marks = new Map(saved.marks);
-  const reading = new Set(saved.reading);
-  return (s) => !reading.has(s.id) && marks.get(s.id) !== activityMarker(s);
-}
-
-/**
- * The saved marks with one chat taken as read as it is now, most recent last, at most `MAX_MARKS` (Done on a
- * watched gateway's row, D123: Done marks a chat read, D109). Null, nothing to write, on a gateway never listed
- * on this phone: its first listing takes every chat as read anyway. `saved` is left as it was.
- */
-export function markReadIn(saved: SavedSeen | null, s: SessionSummary): SavedSeen | null {
-  if (!saved || !saved.listed) return null;
-  const marks = saved.marks.filter(([id]) => id !== s.id);
-  marks.push([s.id, activityMarker(s)]);
-  while (marks.length > MAX_MARKS) marks.shift();
-  return { ...saved, marks };
-}
-
-/**
  * Demo mode keeps no read marks: its chats are made anew, dated now, on every launch, so saved marks would call
  * every chat unread from the second launch (D109). Unread works in memory there.
  */
@@ -172,11 +146,16 @@ export class ChatSeen {
     private readonly store?: SeenStore,
   ) {
     this.ready = !store;
-    store?.load().then(
-      (saved) => this.restore(saved),
-      () => this.restore(null),
-    );
+    this.loaded = store
+      ? store.load().then(
+          (saved) => this.restore(saved),
+          () => this.restore(null),
+        )
+      : Promise.resolve();
   }
+
+  /** Settles once what was saved has been read (or could not be). Never rejects. */
+  readonly loaded: Promise<void>;
 
   private restore(saved: SavedSeen | null): void {
     if (saved) {
@@ -263,6 +242,18 @@ export class ChatSeen {
   markRead(s: SessionSummary): void {
     this.setMark(s.id, activityMarker(s));
     this.persist();
+  }
+
+  /**
+   * Unread on a gateway that is watched, not open (D123): from the marks alone, since it is never listed while
+   * watched. Nothing is unread before what was saved is read, nor on a gateway never listed on this phone (its first
+   * listing takes every chat as read), and a chat that was on screen when the marks were saved is read (the next
+   * listing there takes it as it ended up). Otherwise as `isUnread`.
+   */
+  isUnreadWatched(s: SessionSummary): boolean {
+    if (!this.ready || !this.listedBefore) return false;
+    if (this.open.has(s.id) || this.closed.has(s.id)) return false;
+    return this.seen.get(s.id) !== activityMarker(s);
   }
 
   isUnread(s: SessionSummary): boolean {

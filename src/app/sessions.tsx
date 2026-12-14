@@ -264,14 +264,14 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SessionSummary[] | null>(null);
-  const { state, book, switchTo, watched } = useGatewayContext();
+  const { state, book, switchTo, watched, watchedChats } = useGatewayContext();
   const gatewayName = state.status === 'ready' && state.profile.mode === 'hermes' ? state.profile.gateway.name : null;
   // The gateway actually open (not the demo), whose chats this screen's store holds.
   const openId = state.status === 'ready' && state.open.target !== 'demo' ? state.open.target.id : null;
   // The gateway filter (D123): every gateway, or one; kept on this device.
   const hostChoice = useHostFilter();
-  // The watched gateways' pins, Done and read marks, each under its own id, for their rows (D123).
-  const watchedMarks = useWatchedMarks(book.gateways.filter((g) => g.id !== openId && watched.has(g.id)).map((g) => g.id));
+  // The watched gateways' pins, Done and read marks, each its held chat store's own, for their rows (D123).
+  const watchedMarks = useWatchedMarks(watchedChats);
   const canSearch = typeof gateway.searchSessions === 'function';
 
   // Search runs on the dashboard (D11); a short pause after typing keeps it to one request.

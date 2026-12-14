@@ -122,9 +122,10 @@ export function releasesWatch(appState: string): boolean {
 
 /**
  * Checks one watched gateway: on `start`, then every `everyMs` while the app
- * is in front, one check at a time. Lists first (plain requests), then asks
- * the live list where the client has one (a dashboard's socket), then rests
- * the client so the socket does not stay open between checks. A check that
+ * is in front, one check at a time. Asks the live list first where the
+ * client has one (it opens a dashboard's socket), then lists (plain requests,
+ * with each chat's newest reply from that open socket, D123), then rests the
+ * client so the socket does not stay open between checks. A check that
  * fails backs off, and after `maxFailures` in a row the watch stops. `stop`
  * (the gateway opened, was forgotten, or the app left for the background) ends
  * it at once: nothing more is reported, and a check still out does not rest a
@@ -264,13 +265,19 @@ export class GatewayWatcher {
       if (current()) this.failed(new Error('The watched gateway did not answer in time.'));
     }, this.checkTimeoutMs);
     try {
+      // The live list first: on a dashboard it opens the socket, and the listing asks that socket for each chat's
+      // newest reply only when it is already open (`DashboardClient.lastReplies`). Listed first, after the last
+      // check's rest, the rows would never carry one (D123). The same two requests, then the rest.
+      let live: LiveSession[] | null = null;
+      if (client.liveSessions) {
+        live = await client.liveSessions();
+        if (!current()) return;
+      }
       const sessions = await client.listSessions();
       if (!current()) return;
       let waiting: WatchedWaiting[] | null = null;
       let working: string[] | null = null;
-      if (client.liveSessions) {
-        const live = await client.liveSessions();
-        if (!current()) return;
+      if (live) {
         const byId = new Map(sessions.map((s) => [s.id, s]));
         waiting = live
           .filter((l) => l.waiting)

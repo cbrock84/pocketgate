@@ -162,6 +162,11 @@ interface GatewayContextValue {
    * saved, gone with the gateway's record when it is forgotten.
    */
   watched: ReadonlyMap<string, WatchReport>;
+  /**
+   * The chat store held for each gateway in `watched` (D121), by gateway id: its rows' pins, Done and read marks
+   * are that store's own (D123, `useWatchedMarks`), the store that opening the gateway promotes.
+   */
+  watchedChats: ReadonlyMap<string, ChatStore>;
 }
 
 const GatewayContext = createContext<GatewayContextValue | null>(null);
@@ -424,16 +429,20 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     [],
   );
   // Reports only for saved gateways that are not in use: a forgotten gateway's, or the one just opened, go.
-  const watched = useMemo(() => {
+  const [watched, watchedChats] = useMemo(() => {
     const out = new Map<string, WatchReport>();
+    const stores = new Map<string, ChatStore>();
     for (const g of book.gateways) {
       const w = watchedState.get(g.id);
       if (!w || g.id === openId) continue;
       // A stopped watch is shown while its connection is the one it stopped on; any other report only while watched.
       if (planKey.split('\n').includes(g.id) || stoppedOn(w, g)) out.set(g.id, w.report);
+      // Its held store, if it is still held: a report comes only after its hold, so this is read again with it.
+      const held = switcher.held.get(g.id);
+      if (out.has(g.id) && held && held.target !== 'demo') stores.set(g.id, held.chats);
     }
-    return out;
-  }, [book, watchedState, openId, planKey]);
+    return [out, stores] as const;
+  }, [book, watchedState, openId, planKey, switcher]);
 
   // Returning to the app reconnects any run stream the OS dropped while suspended (D9).
   const chats = state.status === 'ready' ? state.chats : null;
@@ -540,8 +549,9 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       },
       openProblem,
       watched,
+      watchedChats,
     };
-  }, [state, read, lockedOut, book, switcher, readBook, openProblem, watched]);
+  }, [state, read, lockedOut, book, switcher, readBook, openProblem, watched, watchedChats]);
   return <GatewayContext.Provider value={value}>{children}</GatewayContext.Provider>;
 }
 

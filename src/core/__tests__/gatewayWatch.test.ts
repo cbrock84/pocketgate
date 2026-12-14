@@ -193,15 +193,50 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     expect(last()).toMatchObject({ state: 'ready', waiting: null, working: null, stopped: false });
   });
 
-  it('lists before it opens the socket, and closes the socket after every check', async () => {
+  it('asks the live list first, then lists, then closes the socket: one of each per check', async () => {
     const { client, calls } = fakeClient();
     const { w, t } = watch(client);
     w.start();
     await settle();
-    expect(calls).toEqual(['list', 'live', 'rest']);
+    expect(calls).toEqual(['live', 'list', 'rest']);
     t.fire();
     await settle();
-    expect(calls).toEqual(['list', 'live', 'rest', 'list', 'live', 'rest']);
+    expect(calls).toEqual(['live', 'list', 'rest', 'live', 'list', 'rest']);
+  });
+
+  it('lists while the socket is open, so a dashboard’s rows carry their newest reply (D123)', async () => {
+    // As `DashboardClient`: the live list opens the socket, the listing asks it for the newest replies only when it
+    // is already open, and rest closes it.
+    let open = false;
+    const calls: string[] = [];
+    const client: WatchClient = {
+      liveSessions: async () => {
+        calls.push('live');
+        open = true;
+        return [{ sessionId: 's1', waiting: true }];
+      },
+      listSessions: async () => {
+        calls.push(open ? 'list (socket open)' : 'list (socket closed)');
+        const row = chat('s1', 100);
+        return [open ? { ...row, lastReply: 'the newest reply' } : row];
+      },
+      rest: () => {
+        calls.push('rest');
+        open = false;
+      },
+    };
+    const { w, t, last } = watch(client);
+    w.start();
+    await settle();
+    expect(calls).toEqual(['live', 'list (socket open)', 'rest']);
+    expect(last()?.chats?.[0]?.lastReply).toBe('the newest reply');
+    // The live list's titles still come from the listing.
+    expect(last()?.waiting).toEqual([{ sessionId: 's1', itemId: 'waiting', kind: 'waiting', title: 's1', lastActive: 100 }]);
+    // The next check opens the socket again before it lists.
+    t.fire();
+    await settle();
+    expect(calls).toEqual(['live', 'list (socket open)', 'rest', 'live', 'list (socket open)', 'rest']);
+    expect(last()?.chats?.[0]?.lastReply).toBe('the newest reply');
   });
 
   it('a sign-in that expired stops the watch: no retry, no sign-in screen, the socket closed', async () => {
@@ -211,7 +246,7 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     await settle();
     expect(last()).toEqual({ state: 'signedOut', waiting: null, stopped: true });
     expect(t.pending).toHaveLength(0);
-    expect(calls).toEqual(['list', 'rest']);
+    expect(calls).toEqual(['live', 'list', 'rest']);
   });
 
   it('a refused API key reads as signed out too', async () => {
@@ -325,7 +360,7 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     active = false;
     t.fire();
     await settle();
-    expect(calls).toEqual(['list', 'live', 'rest']);
+    expect(calls).toEqual(['live', 'list', 'rest']);
     expect(t.pending).toHaveLength(0);
   });
 
@@ -334,12 +369,13 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     const { client, calls } = fakeClient({ list: () => new Promise((r) => (release = r)) });
     const { w, t, reports } = watch(client);
     w.start();
+    await settle();
     const before = reports.length;
     w.stop();
     release([chat('s1', 1)]);
     await settle();
     expect(reports.length).toBe(before);
-    expect(calls).toEqual(['list']);
+    expect(calls).toEqual(['live', 'list']);
     expect(t.pending).toHaveLength(0);
   });
 
@@ -349,13 +385,13 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     const { w, t, reports } = watch(client);
     w.start();
     await settle();
-    expect(calls).toEqual(['list', 'live']);
+    expect(calls).toEqual(['live']);
     const before = reports.length;
     w.stop();
     release([{ sessionId: 's2', waiting: true }]);
     await settle();
     expect(reports.length).toBe(before);
-    expect(calls).toEqual(['list', 'live']);
+    expect(calls).toEqual(['live']);
     expect(t.pending).toHaveLength(0);
   });
 
@@ -364,12 +400,13 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     const { client, calls } = fakeClient({ list: () => new Promise((_, rej) => (fail = rej)) });
     const { w, t, reports } = watch(client);
     w.start();
+    await settle();
     const before = reports.length;
     w.stop();
     fail(new HermesError('Could not reach the gateway.'));
     await settle();
     expect(reports.length).toBe(before);
-    expect(calls).toEqual(['list']);
+    expect(calls).toEqual(['live', 'list']);
     expect(t.pending).toHaveLength(0);
   });
 
@@ -408,13 +445,14 @@ describe('a check that hangs', () => {
     const { client, calls } = fakeClient({ list: () => new Promise(() => undefined) });
     const { w, t, last, times } = watch(client, { now: () => clock });
     w.start();
+    await settle();
     expect(WATCH_CHECK_TIMEOUT_MS).toBeLessThanOrEqual(30_000);
     clock = WATCH_CHECK_TIMEOUT_MS;
     t.fireMs(WATCH_CHECK_TIMEOUT_MS);
     await settle();
     expect(last()).toEqual({ state: 'unreachable', waiting: null, stopped: false });
     expect(times[times.length - 1]).toBe(WATCH_CHECK_TIMEOUT_MS);
-    expect(calls).toEqual(['list', 'rest']);
+    expect(calls).toEqual(['live', 'list', 'rest']);
     expect(t.pending.map((p) => p.ms)).toEqual([2 * WATCH_EVERY_MS]);
   });
 
@@ -423,11 +461,11 @@ describe('a check that hangs', () => {
     const { w, t, last } = watch(client);
     w.start();
     await settle();
-    expect(calls).toEqual(['list', 'live']);
+    expect(calls).toEqual(['live']);
     t.fireMs(WATCH_CHECK_TIMEOUT_MS);
     await settle();
     expect(last()?.state).toBe('unreachable');
-    expect(calls).toEqual(['list', 'live', 'rest']);
+    expect(calls).toEqual(['live', 'rest']);
   });
 
   it('a timed-out check that answers late changes nothing: no report, no rest, no second timer', async () => {
@@ -435,13 +473,14 @@ describe('a check that hangs', () => {
     const { client, calls } = fakeClient({ list: () => new Promise((r) => (release = r)) });
     const { w, t, reports } = watch(client);
     w.start();
+    await settle();
     t.fireMs(WATCH_CHECK_TIMEOUT_MS);
     await settle();
     const before = reports.length;
     release([chat('s1', 1)]);
     await settle();
     expect(reports.length).toBe(before);
-    expect(calls).toEqual(['list', 'rest']);
+    expect(calls).toEqual(['live', 'list', 'rest']);
     expect(t.pending.map((p) => p.ms)).toEqual([2 * WATCH_EVERY_MS]);
   });
 
@@ -468,14 +507,15 @@ describe('a check that hangs', () => {
     const { client, calls } = fakeClient({ list: () => (++n === 1 ? new Promise((r) => (releaseFirst = r)) : Promise.resolve([chat('s1', 1)])) });
     const { w, t, reports, last } = watch(client, { now: () => clock });
     w.start();
+    await settle();
     // Not yet past the limit: resume leaves the check out alone.
     clock = WATCH_CHECK_TIMEOUT_MS - 1;
     w.resume();
-    expect(calls).toEqual(['list']);
+    expect(calls).toEqual(['live', 'list']);
     clock = WATCH_CHECK_TIMEOUT_MS;
     w.resume();
     await settle();
-    expect(calls).toEqual(['list', 'rest', 'list', 'live', 'rest']);
+    expect(calls).toEqual(['live', 'list', 'rest', 'live', 'list', 'rest']);
     expect(last()?.state).toBe('ready');
     // The old check's timeout is gone; only the next check is set.
     expect(t.pending.map((p) => p.ms)).toEqual([WATCH_EVERY_MS]);
@@ -509,7 +549,7 @@ describe('back in front: no check sooner than the interval, and the last rows ke
     expect(t.pending.map((p) => p.ms)).toEqual([WATCH_EVERY_MS - 20_000]);
     t.fire();
     await settle();
-    expect(calls).toEqual(['list', 'live', 'rest']);
+    expect(calls).toEqual(['live', 'list', 'rest']);
   });
 
   it('a watch started again after the interval checks at once', async () => {
@@ -518,7 +558,7 @@ describe('back in front: no check sooner than the interval, and the last rows ke
     const { w } = watch(client, { now: () => clock, lastCheckAt: clock - WATCH_EVERY_MS });
     w.start();
     await settle();
-    expect(calls).toEqual(['list', 'live', 'rest']);
+    expect(calls).toEqual(['live', 'list', 'rest']);
   });
 
   it('started again with its last rows: shows them, never "checking", while it checks again', async () => {
@@ -527,6 +567,8 @@ describe('back in front: no check sooner than the interval, and the last rows ke
     const { client } = fakeClient({ list: () => new Promise((r) => (release = r)) });
     const { w, reports } = watch(client, { previous });
     w.start();
+    expect(reports).toEqual([previous]);
+    await settle();
     expect(reports).toEqual([previous]);
     release([chat('s2', 200)]);
     await settle();
@@ -625,8 +667,9 @@ describe('back in front: no check sooner than the interval, and the last rows ke
     const { client, calls } = fakeClient({ list: () => new Promise((r) => (release = r)) });
     const { w, t } = watch(client, { now: () => 0 });
     w.start();
+    await settle();
     w.resume();
-    expect(calls).toEqual(['list']);
+    expect(calls).toEqual(['live', 'list']);
     expect(t.pending.map((p) => p.ms)).toEqual([WATCH_CHECK_TIMEOUT_MS]);
     release([]);
     await settle();
