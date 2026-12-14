@@ -132,6 +132,71 @@ describe('ChatStore', () => {
     expect(store.get(id).busy).toBe(false);
   });
 
+  it('reads the transcript again when a read from before the turn is still in flight as the turn reloads', async () => {
+    const { demo, store, id } = await setup();
+    const answers: ((m: { id: string; role: 'user' | 'assistant'; content: string }[]) => void)[] = [];
+    demo.getMessages = () => new Promise((r) => answers.push(r));
+    const sent: string[] = [];
+    let emit!: (e: Parameters<Parameters<typeof demo.sendMessage>[2]>[0]) => void;
+    let end!: () => void;
+    demo.sendMessage = (_sid, text, onEvent) => {
+      sent.push(text);
+      emit = onEvent;
+      return { done: new Promise<void>((r) => (end = r)), abort: () => end() };
+    };
+    void store.load(id);
+    store.send(id, 'go');
+    emit({ type: 'run.started', runId: 'r1' });
+    emit({ type: 'assistant.delta', delta: 'partial' });
+    expect(store.queue(id, 'after')).toBe(true);
+    emit({ type: 'history.reload' });
+    emit({ type: 'done' });
+    end();
+    await new Promise((r) => setTimeout(r, 0));
+    // The read from before the turn answers with the old transcript: it must not be the last word.
+    answers[0]!([]);
+    await until(() => answers.length === 2);
+    expect(sent).toEqual(['go']);
+    answers[1]!([
+      { id: 'u', role: 'user', content: 'go' },
+      { id: 'a', role: 'assistant', content: 'the whole reply' },
+    ]);
+    await until(() => sent.length === 2);
+    expect(store.get(id).items.some((i) => i.kind === 'assistant' && i.text === 'the whole reply')).toBe(true);
+    expect(sent).toEqual(['go', 'after']);
+  });
+
+  it('never reads again while a turn is streaming: the stream reloads when it ends', async () => {
+    const { demo, store, id } = await setup();
+    const answers: ((m: never[]) => void)[] = [];
+    demo.getMessages = () => new Promise((r) => answers.push(r));
+    demo.sendMessage = (_sid, _text, onEvent) => {
+      onEvent({ type: 'run.started', runId: 'r1' });
+      return { done: new Promise<void>(() => undefined), abort: () => undefined };
+    };
+    void store.load(id);
+    store.send(id, 'go');
+    answers[0]!([]);
+    for (let i = 0; i < 5; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(answers.length).toBe(1);
+  });
+
+  it('keeps a chat shown in two panes in memory until both have closed it', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    demo.getMessages = async () => [];
+    const store = new ChatStore(demo);
+    await store.load('c');
+    const left = store.showing('c');
+    const right = store.showing('c');
+    left();
+    left();
+    for (let i = 0; i < 25; i++) await store.load(`a${i}`);
+    expect(store.cachedChats()).toContain('c');
+    right();
+    for (let i = 0; i < 25; i++) await store.load(`b${i}`);
+    expect(store.cachedChats()).not.toContain('c');
+  });
+
   it('wakes every live stream when the app returns to the foreground', async () => {
     const { demo, store, id } = await setup();
     let woken = 0;

@@ -162,6 +162,27 @@ function questionsOf(p: Json): ClarifyQuestion[] {
   return out;
 }
 
+/**
+ * The one `answer` string that `clarify.respond` carries (gateway sessions and
+ * older event-style servers both take a single answer per prompt id). One
+ * question sends its answer as typed or picked. Several questions in one prompt
+ * send every answer, each after its question on its own line, instead of only
+ * the first; one left blank says so. Nothing answered at all is the documented
+ * skip: an empty string.
+ */
+export function singleAnswer(prompt: PromptRequest, answer: PromptAnswer): string {
+  if (answer.kind === 'value') return answer.value;
+  if (answer.kind !== 'clarify') return '';
+  const questions = prompt.questions ?? [];
+  if (questions.length <= 1) {
+    const qid = questions[0]?.qid;
+    return (qid !== undefined ? answer.answers[qid] : undefined) ?? Object.values(answer.answers)[0] ?? '';
+  }
+  const given = questions.map((q) => answer.answers[q.qid] ?? null);
+  if (given.every((a) => a === null || a.trim() === '')) return '';
+  return questions.map((q, i) => `${q.question}\n${given[i]?.trim() || '(no answer)'}`).join('\n\n');
+}
+
 /** A server request other than an approval, as the card the chat shows. */
 export function promptOf(request: ServerRequest): PromptRequest {
   const p = request.params;
@@ -826,13 +847,13 @@ export class DashboardClient implements Gateway {
     const socket = await this.connection();
     const gatewayPrompt = this.gatewayPrompts.get(prompt.requestId);
     if (gatewayPrompt?.kind === 'clarify') {
-      // One question per prompt; several picked choices go back as one line. An empty answer is the documented skip.
-      const text = answer.kind === 'clarify' ? (Object.values(answer.answers)[0] ?? '') : answer.kind === 'value' ? answer.value : '';
+      // One `answer` per prompt id: several picked choices go back as one line, several questions as one
+      // answer with each after its question (singleAnswer). An empty answer is the documented skip.
       await socket.call('clarify.respond', {
         session_id: gatewayPrompt.sessionId,
         execution_generation: gatewayPrompt.generation,
         prompt_id: prompt.requestId,
-        answer: text ?? '',
+        answer: singleAnswer(prompt, answer),
       });
       this.gatewayPrompts.delete(prompt.requestId);
       return;
@@ -841,8 +862,8 @@ export class DashboardClient implements Gateway {
     if (legacy) {
       const base = { session_id: legacy.sessionId, request_id: prompt.requestId };
       if (legacy.kind === 'clarify') {
-        const first = answer.kind === 'clarify' ? (Object.values(answer.answers)[0] ?? '') : '';
-        await socket.call('clarify.respond', { ...base, answer: first });
+        // The same single `answer` field as a gateway session: every question's answer goes, not only the first.
+        await socket.call('clarify.respond', { ...base, answer: answer.kind === 'clarify' ? singleAnswer(prompt, answer) : '' });
       } else if (legacy.kind === 'sudo') {
         await socket.call('sudo.respond', { ...base, password: answer.kind === 'value' ? answer.value : '' });
       } else {

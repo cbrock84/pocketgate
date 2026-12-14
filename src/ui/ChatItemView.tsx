@@ -37,12 +37,14 @@ interface Props {
   onDraft?(text: string): void;
   /** Quote this message in the message box (1.2.x), from its long-press menu. Never sends. */
   onQuote?(text: string): void;
+  /** A question card brought into view by the docked bar takes focus when this changes. */
+  focusSignal?: number;
 }
 
 /** SF Symbols exist on iOS only; Android menus go without icons. */
 const symbol = (name: string) => (Platform.OS === 'ios' ? name : undefined);
 
-export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer, onEdit, editAction = false, onDraft, onQuote }: Props) {
+export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer, onEdit, editAction = false, onDraft, onQuote, focusSignal }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const reading = useReadingMetrics();
@@ -113,7 +115,7 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer,
     case 'reasoning':
       return <Reasoning text={row.text} streaming={row.streaming} />;
     case 'prompt':
-      return <PromptCard item={row} onAnswer={onAnswer} />;
+      return <PromptCard item={row} onAnswer={onAnswer} focusSignal={focusSignal} />;
     case 'approval': {
       const { status, approval } = row;
       const waiting = status === 'pending' || status === 'sending';

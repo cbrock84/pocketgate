@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ChatEvent, PromptRequest } from '../events';
-import { promptOf } from '../dashboardClient';
+import { promptOf, singleAnswer } from '../dashboardClient';
 import { client, collect, FakeServer, tick } from './fakeDashboard';
 
 function promptIn(events: ChatEvent[]): PromptRequest {
@@ -115,6 +115,30 @@ describe('server prompts other than approvals', () => {
     await c.answerPrompt(prompt, { kind: 'clarify', answers: { q1: 'yes' } });
     expect(responded).toEqual([{ session_id: 'rt-1', request_id: 'c-1', answer: 'yes' }]);
     expect(server.last.sent.some((f) => f.id === 'c-1')).toBe(false);
+    server.last.event('message.complete', 'rt-1', 9, { text: 'ok', status: 'complete' });
+    await handle.done;
+  });
+
+  it('sends every answer when an older server’s question event asks several questions', async () => {
+    const server = new FakeServer();
+    const responded: Record<string, unknown>[] = [];
+    server.handlers['clarify.respond'] = (p) => (responded.push(p), {});
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      sock.event('clarify.request', 'rt-1', 1, {
+        request_id: 'c-2',
+        questions: [
+          { qid: 'a', question: 'Which branch?', choices: ['main', 'dev'] },
+          { qid: 'b', question: 'Which checks?', choices: ['lint', 'test'], multi_select: true },
+        ],
+      });
+      return {};
+    };
+    const c = client(server);
+    const { events, on } = collect();
+    const handle = c.sendMessage('stored-1', 'go', on);
+    await tick();
+    await c.answerPrompt(promptIn(events), { kind: 'clarify', answers: { a: 'dev', b: 'lint, test' } });
+    expect(responded).toEqual([{ session_id: 'rt-1', request_id: 'c-2', answer: 'Which branch?\ndev\n\nWhich checks?\nlint, test' }]);
     server.last.event('message.complete', 'rt-1', 9, { text: 'ok', status: 'complete' });
     await handle.done;
   });
@@ -302,5 +326,31 @@ describe('models and files', () => {
     expect(done.seconds).toBe(1.5);
     expect(done.output!.startsWith('x'.repeat(20000))).toBe(true);
     expect(done.output!.endsWith('500 more characters on your gateway')).toBe(true);
+  });
+});
+
+describe('the single answer a one-answer prompt carries', () => {
+  const prompt = (qs: [string, string][]): PromptRequest => ({
+    runId: 'rt-1',
+    requestId: 'p',
+    kind: 'clarify',
+    questions: qs.map(([qid, question]) => ({ qid, question, choices: [], multi: false })),
+  });
+
+  it('is the answer itself for one question', () => {
+    expect(singleAnswer(prompt([['q1', 'Proceed?']]), { kind: 'clarify', answers: { q1: 'yes' } })).toBe('yes');
+  });
+
+  it('carries every question’s answer, in order, and says which were left blank', () => {
+    const p = prompt([['a', 'Which branch?'], ['b', 'Anything else?'], ['c', 'Which checks?']]);
+    expect(singleAnswer(p, { kind: 'clarify', answers: { c: 'lint', a: 'main', b: null } })).toBe(
+      'Which branch?\nmain\n\nAnything else?\n(no answer)\n\nWhich checks?\nlint',
+    );
+  });
+
+  it('is empty, the documented skip, when nothing was answered or the card was skipped', () => {
+    const p = prompt([['a', 'One?'], ['b', 'Two?']]);
+    expect(singleAnswer(p, { kind: 'clarify', answers: { a: null, b: '  ' } })).toBe('');
+    expect(singleAnswer(p, { kind: 'skip' })).toBe('');
   });
 });

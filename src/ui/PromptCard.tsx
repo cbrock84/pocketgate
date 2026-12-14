@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import { AccessibilityInfo, findNodeHandle, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { ClarifyQuestion, PromptAnswer, PromptRequest } from '../core/events';
 import { revealHidden } from '../core/hiddenText';
@@ -13,6 +13,8 @@ type PromptItem = Extract<ChatItem, { kind: 'prompt' }>;
 interface Props {
   item: PromptItem;
   onAnswer(itemId: string, answer: PromptAnswer): void;
+  /** Changes when the docked "Answer" bar brings this card into view: it takes focus and glows briefly. */
+  focusSignal?: number;
 }
 
 const OUTCOME = { answered: 'Answered', skipped: 'Skipped', expired: 'Question expired' } as const;
@@ -36,9 +38,21 @@ function recordFor(prompt: PromptRequest, status: 'answered' | 'skipped' | 'expi
  * place: no sheet to dismiss by accident, and the question stays readable next
  * to the conversation that led to it.
  */
-export function PromptCard({ item, onAnswer }: Props) {
+export function PromptCard({ item, onAnswer, focusSignal }: Props) {
   const styles = useStyles();
   const { prompt, status } = item;
+  const card = useRef<ComponentRef<typeof View>>(null);
+  const [glow, setGlow] = useState(false);
+  // Brought here from the docked bar: a screen reader lands on the card, and everyone sees which card it is.
+  useEffect(() => {
+    if (!focusSignal) return;
+    // findNodeHandle throws on web.
+    const node = Platform.OS !== 'web' && card.current ? findNodeHandle(card.current) : null;
+    if (node) AccessibilityInfo.setAccessibilityFocus(node);
+    setGlow(true);
+    const timer = setTimeout(() => setGlow(false), 1200);
+    return () => clearTimeout(timer);
+  }, [focusSignal]);
   // The card arriving is the event; one haptic, with it.
   useEffect(() => {
     if (status === 'pending') haptic.warning();
@@ -53,7 +67,7 @@ export function PromptCard({ item, onAnswer }: Props) {
   const answer = (a: PromptAnswer) => onAnswer(item.id, a);
 
   return (
-    <View accessibilityRole="alert" style={styles.card}>
+    <View ref={card} accessibilityRole="alert" style={[styles.card, glow && styles.cardGlow]}>
       <Text style={styles.eyebrow}>Your agent is waiting for you</Text>
       {prompt.kind === 'clarify' ? (
         <Questions questions={prompt.questions ?? []} sending={sending} onAnswer={answer} />
@@ -237,6 +251,7 @@ const useStyles = themed((t) =>
       borderColor: t.amberBorder,
       backgroundColor: t.amberBg,
     },
+    cardGlow: { borderWidth: 2, borderColor: t.amber },
     eyebrow: { fontFamily: font.bold, fontSize: 13, letterSpacing: 0.4, color: t.amberText },
     block: { gap: 8 },
     question: { fontFamily: font.bold, fontSize: 17, lineHeight: 24, color: t.text },

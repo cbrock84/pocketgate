@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'rea
 import { AccessibilityInfo, ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { prefetchOrder } from '../core/transcriptCache';
 import { MUTE_CHOICES, muteSeconds, mutedLabel, type MuteChoice } from '../core/chatMarks';
 import { shortWhen, withDayHeaders } from '../core/dayGroups';
 import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
@@ -131,6 +132,8 @@ export default function Sessions() {
       setSessions(list);
       chats.marks.prune(list);
       setError(null);
+      // The chats most likely opened next read ahead, in memory only and never resuming a run (1.2.x).
+      chats.prefetch(prefetchOrder(list, chats.marks.pinnedIds()));
     } catch (e) {
       setError((e as Error).message);
     }
