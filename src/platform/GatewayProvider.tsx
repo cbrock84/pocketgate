@@ -285,9 +285,11 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
 
   // A run waiting on an approval alerts the person once they leave the app (D12).
   // Permission is asked the first time an approval is on screen, with its reason in view.
+  // Each alert's key names the gateway its chats belong to (D121); a new chat store comes with every open.
+  const alertGateway = state.status === 'ready' ? (state.open.target === 'demo' ? 'demo' : state.open.target.id) : null;
   useEffect(() => {
-    if (!chats) return;
-    const stopAlerts = startApprovalAlerts(chats, () => pathRef.current);
+    if (!chats || alertGateway === null) return;
+    const stopAlerts = startApprovalAlerts(chats, alertGateway, () => pathRef.current);
     const unsubscribe = chats.subscribe(() => {
       if (AppState.currentState === 'active' && (chats.pendingApprovals().length > 0 || chats.pendingPrompts().length > 0)) void askForAlertsOnce();
     });
@@ -295,7 +297,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       unsubscribe();
       stopAlerts();
     };
-  }, [chats]);
+  }, [chats, alertGateway]);
 
   const value = useMemo<GatewayContextValue>(() => {
     const shown: GatewayState = lockedOut ? { status: 'locked', reading: read.reading, canStartOver: offerStartOver(read) } : state;

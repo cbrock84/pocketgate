@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { emptyBook, enterDemo, forgetGateway, leave, renameGateway, saveGateway, switchGateway, type GatewayBook, type SavedGateway } from '../gatewayBook';
-import { BOOK_NOT_LOADED_MESSAGE, GatewaySwitch, type OpenGateway } from '../gatewaySwitch';
+import { BOOK_NOT_LOADED_MESSAGE, GatewaySwitch, HOLD_LIMIT_MESSAGE, type OpenGateway } from '../gatewaySwitch';
 
 /**
  * Changes to the book run one at a time, each on the book as it stands when
@@ -498,5 +498,244 @@ describe('before the saved gateways have been read (keychain locked)', () => {
     expect(r.written).toHaveLength(1);
     expect(r.written[0]!.gateways).toHaveLength(3);
     r.agree();
+  });
+});
+
+/**
+ * Groundwork for several gateways connected at once (1.3, D121): one client per
+ * gateway id, ever. A client held for a gateway that is not open is promoted
+ * when that gateway opens, never joined by a second client on the same refresh
+ * token (a second refresh would retire the first client's token under it).
+ * Nothing in the app holds a client yet, so only the open gateway makes requests.
+ */
+describe('holding a client for a gateway that is not open (D121)', () => {
+  const opens = (r: ReturnType<typeof rig>, name: string) => r.log.filter((l) => l === `open ${name}`).length;
+
+  it('a held gateway is promoted when it opens, never opened a second time', async () => {
+    const r = rig(onHome);
+    const held = await r.sw.hold(vpsId);
+    expect(held?.label).toBe('VPS');
+    expect(r.sw.held.get(vpsId)).toBe(held);
+    expect(r.sw.open?.label).toBe('Home');
+    // Holding writes nothing.
+    expect(r.written).toEqual([]);
+    await r.sw.commit((b) => switchGateway(b, vpsId));
+    expect(r.log).toEqual(['open VPS', 'cookies', 'chats Home', 'socket Home', 'quick']);
+    expect(r.sw.open?.chats).toBe(held?.chats);
+    expect(r.sw.held.size).toBe(0);
+    r.agree();
+  });
+
+  it('holding the open gateway keeps its client when another opens, and switching back promotes it', async () => {
+    const r = rig(onHome);
+    const home = r.sw.open;
+    expect(await r.sw.hold(homeId)).toBe(home);
+    await r.sw.commit((b) => switchGateway(b, labId));
+    expect(r.log).toEqual(['cookies', 'quick', 'open Lab']);
+    expect(r.sw.held.get(homeId)?.chats).toBe(home?.chats);
+    await r.sw.commit((b) => switchGateway(b, homeId));
+    expect(opens(r, 'Home')).toBe(0);
+    expect(r.sw.open?.chats).toBe(home?.chats);
+    // Lab was not held: it closes as before.
+    expect(r.log).toContain('chats Lab');
+    r.agree();
+  });
+
+  it('a renewal from the held client while switching to it: one client, on the new tokens', async () => {
+    const r = rig(onHome);
+    const vpsClient = await r.sw.hold(vpsId);
+    r.hold(true);
+    const switched = r.sw.commit((b) => switchGateway(b, vpsId));
+    const renewed = renewFrom(r, vpsClient, vpsId, 1);
+    await r.flush();
+    r.held[0]!.release();
+    await switched;
+    await r.flush();
+    r.held[1]!.release();
+    await renewed;
+    expect(opens(r, 'VPS')).toBe(1);
+    expect(r.sw.open?.chats).toBe(vpsClient?.chats);
+    expect(entry(r.sw.saved, vpsId)).toMatchObject({ secret: 'at-1', login: { refreshToken: 'rt-1' } });
+    expect(r.sw.open?.target).toMatchObject({ secret: 'at-1' });
+    r.agree();
+  });
+
+  it('the same with the renewal written first: the switch promotes the client that renewed', async () => {
+    const r = rig(onHome);
+    const vpsClient = await r.sw.hold(vpsId);
+    r.hold(true);
+    const renewed = renewFrom(r, vpsClient, vpsId, 1);
+    const switched = r.sw.commit((b) => switchGateway(b, vpsId));
+    await r.flush();
+    r.held[0]!.release();
+    await renewed;
+    expect(r.sw.held.get(vpsId)?.target).toMatchObject({ secret: 'at-1' });
+    await r.flush();
+    r.held[1]!.release();
+    await switched;
+    expect(opens(r, 'VPS')).toBe(1);
+    expect(r.sw.open?.chats).toBe(vpsClient?.chats);
+    r.agree();
+  });
+
+  it('a late renewal from a closed client replaces the held one, which holds the retired token', async () => {
+    const r = rig(onVps);
+    const first = r.sw.open;
+    await r.sw.commit((b) => switchGateway(b, homeId));
+    const held = await r.sw.hold(vpsId);
+    expect(held?.refreshToken).toBe('rt-0');
+    r.log.length = 0;
+    await renewFrom(r, first, vpsId, 1);
+    expect(r.log).toEqual(['chats VPS', 'socket VPS', 'open VPS']);
+    expect(r.sw.held.get(vpsId)?.refreshToken).toBe('rt-1');
+    // Home stays open throughout.
+    expect(r.sw.open?.label).toBe('Home');
+    const replacement = r.sw.held.get(vpsId);
+    await r.sw.commit((b) => switchGateway(b, vpsId));
+    expect(opens(r, 'VPS')).toBe(1);
+    expect(r.sw.open?.chats).toBe(replacement?.chats);
+    r.agree();
+  });
+
+  it('forget during a refresh: the held client closes and the forgotten tokens are not written back', async () => {
+    const r = rig(onHome);
+    const vpsClient = await r.sw.hold(vpsId);
+    r.log.length = 0;
+    r.hold(true);
+    const renewed = renewFrom(r, vpsClient, vpsId, 1);
+    const forgot = r.sw.commit((b) => forgetGateway(b, vpsId));
+    await r.flush();
+    r.held[0]!.release();
+    await renewed;
+    await r.flush();
+    r.held[1]!.release();
+    await forgot;
+    expect(r.sw.held.size).toBe(0);
+    expect(r.log).toEqual(['cookies', 'chats VPS', 'socket VPS']);
+    expect(r.sw.saved.gateways.map((g) => g.id)).not.toContain(vpsId);
+    expect(JSON.stringify(r.written[r.written.length - 1])).not.toContain('rt-1');
+    expect(r.sw.open?.label).toBe('Home');
+    r.agree();
+  });
+
+  it('a late renewal after forget writes nothing and opens nothing', async () => {
+    const r = rig(onHome);
+    const vpsClient = await r.sw.hold(vpsId);
+    await r.sw.commit((b) => forgetGateway(b, vpsId));
+    r.log.length = 0;
+    const writes = r.written.length;
+    const calls = r.calls.open;
+    await renewFrom(r, vpsClient, vpsId, 1);
+    expect(r.written).toHaveLength(writes);
+    expect(r.calls.open).toBe(calls);
+    expect(r.log).toEqual([]);
+    expect(r.sw.held.size).toBe(0);
+    expect(JSON.stringify(r.written)).not.toContain('rt-1');
+  });
+
+  it('a failed save keeps the held client held and the open one open; the next switch still promotes it', async () => {
+    const r = rig(onHome);
+    const vpsClient = await r.sw.hold(vpsId);
+    r.log.length = 0;
+    r.hold(true);
+    const failed = r.sw.commit((b) => switchGateway(b, vpsId));
+    await r.flush();
+    r.held[0]!.fail(new Error('locked'));
+    await expect(failed).rejects.toThrow('locked');
+    expect(r.sw.held.get(vpsId)).toBe(vpsClient);
+    expect(r.sw.open?.label).toBe('Home');
+    expect(r.log).toEqual([]);
+    r.hold(false);
+    await r.sw.commit((b) => switchGateway(b, vpsId));
+    expect(opens(r, 'VPS')).toBe(0);
+    expect(r.sw.open?.chats).toBe(vpsClient?.chats);
+    r.agree();
+  });
+
+  it('forgetting the open gateway promotes the next one left when it is held', async () => {
+    const r = rig(onHome);
+    const vpsClient = await r.sw.hold(vpsId);
+    r.log.length = 0;
+    await r.sw.commit((b) => forgetGateway(b, homeId));
+    expect(r.sw.saved.activeId).toBe(vpsId);
+    expect(opens(r, 'VPS')).toBe(0);
+    expect(r.sw.open?.chats).toBe(vpsClient?.chats);
+    r.agree();
+  });
+
+  it('a rename keeps a held client, with its new name', async () => {
+    const r = rig(onHome);
+    const lab = await r.sw.hold(labId);
+    r.log.length = 0;
+    await r.sw.commit((b) => renameGateway(b, labId, 'Bench'));
+    expect(r.log).toEqual(['cookies']);
+    expect(r.sw.held.get(labId)?.chats).toBe(lab?.chats);
+    expect(r.sw.held.get(labId)?.target).toMatchObject({ name: 'Bench' });
+  });
+
+  it('a held client on an old key is never promoted: it closes and one on the new key opens', async () => {
+    const r = rig(onHome);
+    const lab = await r.sw.hold(labId);
+    r.log.length = 0;
+    await r.sw.commit((b) => saveGateway(b, { ...entry(b, labId), secret: 'k3-new' }));
+    expect(r.log).toEqual(['cookies', 'chats Home', 'socket Home', 'chats Lab', 'socket Lab', 'quick', 'open Lab']);
+    expect(r.sw.open?.chats).not.toBe(lab?.chats);
+    expect(r.sw.open?.target).toMatchObject({ secret: 'k3-new' });
+    expect(opens(r, 'Lab')).toBe(1);
+    r.agree();
+  });
+
+  it('release closes a held client, and the gateway opens afresh later', async () => {
+    const r = rig(onHome);
+    const lab = await r.sw.hold(labId);
+    r.log.length = 0;
+    await r.sw.release(labId);
+    expect(r.log).toEqual(['chats Lab', 'socket Lab']);
+    expect(r.sw.held.size).toBe(0);
+    await r.sw.commit((b) => switchGateway(b, labId));
+    expect(r.sw.open?.chats).not.toBe(lab?.chats);
+    expect(opens(r, 'Lab')).toBe(1);
+  });
+
+  it('holding a gateway already held, or not saved, opens nothing more', async () => {
+    const r = rig(onHome);
+    const lab = await r.sw.hold(labId);
+    expect(await r.sw.hold(labId)).toBe(lab);
+    expect(await r.sw.hold('gw-gone')).toBeNull();
+    expect(opens(r, 'Lab')).toBe(1);
+    expect(r.sw.held.size).toBe(1);
+  });
+
+  it('keeps at most four gateways connected at once', async () => {
+    const five: GatewayBook = {
+      // A book saved before the cap may hold more than four (D102).
+      gateways: ['A', 'B', 'C', 'D', 'E'].map((n) => ({ id: `gw-${n}`, name: n, baseUrl: `https://${n.toLowerCase()}.example.com`, secret: 'k', transport: 'api' as const })),
+      activeId: 'gw-A',
+      demo: false,
+    };
+    const r = rig(five);
+    for (const id of ['gw-B', 'gw-C', 'gw-D']) await r.sw.hold(id);
+    await expect(r.sw.hold('gw-E')).rejects.toThrow(HOLD_LIMIT_MESSAGE);
+    expect(r.sw.held.size).toBe(3);
+    expect(r.log.filter((l) => l.startsWith('open'))).toEqual(['open B', 'open C', 'open D']);
+  });
+
+  it('a hold waits its turn: one asked for while a forget is being written finds the gateway gone', async () => {
+    const r = rig(onHome);
+    r.hold(true);
+    const forgot = r.sw.commit((b) => forgetGateway(b, labId));
+    const held = r.sw.hold(labId);
+    await r.flush();
+    r.held[0]!.release();
+    await forgot;
+    expect(await held).toBeNull();
+    expect(opens(r, 'Lab')).toBe(0);
+    expect(r.sw.held.size).toBe(0);
+  });
+
+  it('before the saved gateways are read, holding is refused', async () => {
+    const r = rig(null);
+    await expect(r.sw.hold(labId)).rejects.toThrow(BOOK_NOT_LOADED_MESSAGE);
+    expect(r.calls.open).toBe(0);
   });
 });

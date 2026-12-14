@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { ApprovalAlerts, type ApprovalAlert } from '../approvalAlerts';
+import { alertKey, ApprovalAlerts, legacyAlertKey, type ApprovalAlert } from '../approvalAlerts';
 import type { PendingApproval } from '../chatStore';
 
 function fakeSource() {
@@ -25,6 +25,9 @@ function fakeSink() {
   return { shown, cleared, show: (a: ApprovalAlert) => shown.push(a), clear: (k: string) => cleared.push(k) };
 }
 
+const GW = 'gw-home';
+const k = (sessionId: string, itemId: string) => alertKey(GW, { sessionId, itemId });
+
 const approval = (sessionId: string, itemId: string, command = 'rm -rf /tmp/build'): PendingApproval => ({
   sessionId,
   itemId,
@@ -35,7 +38,7 @@ describe('approval alerts (D12)', () => {
   it('stays quiet while the app is in front', () => {
     const source = fakeSource();
     const sink = fakeSink();
-    new ApprovalAlerts(source, sink).start();
+    new ApprovalAlerts(source, sink, GW).start();
     source.set([approval('s1', 'a1')]);
     expect(sink.shown).toEqual([]);
   });
@@ -43,43 +46,43 @@ describe('approval alerts (D12)', () => {
   it('alerts for a waiting approval when the app leaves the foreground, once', () => {
     const source = fakeSource();
     const sink = fakeSink();
-    const alerts = new ApprovalAlerts(source, sink);
+    const alerts = new ApprovalAlerts(source, sink, GW);
     alerts.start();
     source.set([approval('s1', 'a1')]);
     alerts.setForeground(false);
     source.set([approval('s1', 'a1')]);
     alerts.setForeground(true);
     alerts.setForeground(false);
-    expect(sink.shown.map((a) => a.key)).toEqual(['s1:a1']);
+    expect(sink.shown.map((a) => a.key)).toEqual([k('s1', 'a1')]);
     expect(sink.shown[0]!.sessionId).toBe('s1');
   });
 
   it('alerts for an approval that arrives in the background', () => {
     const source = fakeSource();
     const sink = fakeSink();
-    const alerts = new ApprovalAlerts(source, sink);
+    const alerts = new ApprovalAlerts(source, sink, GW);
     alerts.start();
     alerts.setForeground(false);
     source.set([approval('s1', 'a1')]);
     source.set([approval('s1', 'a1'), approval('s2', 'a2')]);
-    expect(sink.shown.map((a) => a.key)).toEqual(['s1:a1', 's2:a2']);
+    expect(sink.shown.map((a) => a.key)).toEqual([k('s1', 'a1'), k('s2', 'a2')]);
   });
 
   it('clears an alert once its approval is answered', () => {
     const source = fakeSource();
     const sink = fakeSink();
-    const alerts = new ApprovalAlerts(source, sink);
+    const alerts = new ApprovalAlerts(source, sink, GW);
     alerts.start();
     alerts.setForeground(false);
     source.set([approval('s1', 'a1')]);
     source.set([]);
-    expect(sink.cleared).toEqual(['s1:a1']);
+    expect(sink.cleared).toContain(k('s1', 'a1'));
   });
 
   it('never puts the command on the lock screen', () => {
     const source = fakeSource();
     const sink = fakeSink();
-    const alerts = new ApprovalAlerts(source, sink);
+    const alerts = new ApprovalAlerts(source, sink, GW);
     alerts.start();
     alerts.setForeground(false);
     source.set([approval('s1', 'a1', 'curl -H "Authorization: Bearer sk-secret" x')]);
@@ -89,7 +92,7 @@ describe('approval alerts (D12)', () => {
   it('stops listening when stopped', () => {
     const source = fakeSource();
     const sink = fakeSink();
-    const alerts = new ApprovalAlerts(source, sink);
+    const alerts = new ApprovalAlerts(source, sink, GW);
     alerts.start();
     alerts.setForeground(false);
     alerts.stop();
@@ -106,12 +109,13 @@ describe('alerts for questions', () => {
     const alerts = new ApprovalAlerts(
       { pendingApprovals: () => [], pendingPrompts: () => prompts, subscribe: (l) => (listeners.add(l), () => listeners.delete(l)) },
       { show: (a) => shown.push(a), clear: () => undefined },
+      GW,
     );
     alerts.start();
     alerts.setForeground(false);
     for (const l of listeners) l();
     expect(shown).toHaveLength(1);
-    expect(shown[0]).toMatchObject({ key: 's1:i9', body: 'It has a question it cannot go on without.' });
+    expect(shown[0]).toMatchObject({ key: k('s1', 'i9'), body: 'It has a question it cannot go on without.' });
     expect(JSON.stringify(shown)).not.toContain('production');
   });
 });
@@ -120,18 +124,20 @@ describe('alert badge and grouping', () => {
   it('stacks each chat’s alerts together', () => {
     const source = fakeSource();
     const sink = fakeSink();
-    const alerts = new ApprovalAlerts(source, sink);
+    const alerts = new ApprovalAlerts(source, sink, GW);
     alerts.start();
     alerts.setForeground(false);
     source.set([approval('s1', 'a1'), approval('s1', 'a2'), approval('s2', 'a3')]);
-    expect(sink.shown.map((a) => a.thread)).toEqual(['chat:s1', 'chat:s1', 'chat:s2']);
+    const [t1, t2, t3] = sink.shown.map((a) => a.thread);
+    expect(t1).toBe(t2);
+    expect(t1).not.toBe(t3);
   });
 
   it('badges what waits, in front or not, and clears it when answered', () => {
     const source = fakeSource();
     const badges: number[] = [];
     const sink = { ...fakeSink(), badge: (n: number) => badges.push(n) };
-    const alerts = new ApprovalAlerts(source, sink);
+    const alerts = new ApprovalAlerts(source, sink, GW);
     alerts.start();
     alerts.setForeground(true);
     source.set([approval('s1', 'a1'), approval('s2', 'a2')]);
@@ -139,5 +145,70 @@ describe('alert badge and grouping', () => {
     source.set([approval('s2', 'a2')]);
     source.set([]);
     expect(badges).toEqual([0, 2, 1, 0]);
+  });
+});
+
+/**
+ * D121: two gateways' chats can share an id, so every alert key and thread
+ * names the gateway too. Alerts already delivered by 1.2, under the old key,
+ * are taken down when the same approval alerts again, so it never shows twice.
+ */
+describe('alert keys name the gateway (D121)', () => {
+  it('the same chat and item on two gateways get two keys and two threads', () => {
+    const shown: ApprovalAlert[][] = [[], []];
+    const sources = [fakeSource(), fakeSource()];
+    ['gw-home', 'gw-lab'].forEach((gw, i) => {
+      const alerts = new ApprovalAlerts(sources[i]!, { show: (a) => shown[i]!.push(a), clear: () => undefined }, gw);
+      alerts.start();
+      alerts.setForeground(false);
+      sources[i]!.set([approval('s1', 'a1')]);
+    });
+    const [home, lab] = [shown[0]![0]!, shown[1]![0]!];
+    expect(home.key).not.toBe(lab.key);
+    expect(home.thread).not.toBe(lab.thread);
+    expect(home).toMatchObject({ gatewayId: 'gw-home', sessionId: 's1' });
+    expect(lab).toMatchObject({ gatewayId: 'gw-lab', sessionId: 's1' });
+  });
+
+  it('a separator inside an id cannot make two different alerts share a key', () => {
+    expect(alertKey('gw-a', { sessionId: 'b/c', itemId: 'd' })).not.toBe(alertKey('gw-a/b', { sessionId: 'c', itemId: 'd' }));
+    expect(alertKey('gw-a', { sessionId: 's#1', itemId: 'i' })).not.toBe(alertKey('gw-a', { sessionId: 's', itemId: '1#i' }));
+    expect(alertKey('gw-a', { sessionId: 's:1', itemId: 'i' })).not.toBe(alertKey('gw-a', { sessionId: 's', itemId: '1:i' }));
+  });
+
+  it('a new key is never the key 1.2 gave the same approval', () => {
+    expect(legacyAlertKey({ sessionId: 's1', itemId: 'a1' })).toBe('s1:a1');
+    expect(k('s1', 'a1')).not.toBe('s1:a1');
+  });
+
+  it('before alerting, the alert 1.2 may have left for the same approval is taken down, so it shows once', () => {
+    const source = fakeSource();
+    const events: string[] = [];
+    const alerts = new ApprovalAlerts(source, { show: (a) => events.push(`show ${a.key}`), clear: (key) => events.push(`clear ${key}`) }, GW);
+    alerts.start();
+    alerts.setForeground(false);
+    source.set([approval('s1', 'a1')]);
+    expect(events).toEqual(['clear s1:a1', `show ${k('s1', 'a1')}`]);
+  });
+
+  it('answering takes down the alert under its new key', () => {
+    const source = fakeSource();
+    const sink = fakeSink();
+    const alerts = new ApprovalAlerts(source, sink, GW);
+    alerts.start();
+    alerts.setForeground(false);
+    source.set([approval('s1', 'a1')]);
+    sink.cleared.length = 0;
+    source.set([]);
+    expect(sink.cleared).toEqual([k('s1', 'a1')]);
+  });
+
+  it('the badge still counts every waiting item once', () => {
+    const source = fakeSource();
+    const badges: number[] = [];
+    const alerts = new ApprovalAlerts(source, { ...fakeSink(), badge: (n: number) => badges.push(n) }, GW);
+    alerts.start();
+    source.set([approval('s1', 'a1'), approval('s1', 'a2')]);
+    expect(badges).toEqual([2]);
   });
 });

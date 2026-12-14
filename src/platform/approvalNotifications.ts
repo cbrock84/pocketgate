@@ -47,7 +47,7 @@ const sink: AlertSink = {
     void Notifications.scheduleNotificationAsync({
       identifier: alert.key,
       // threadIdentifier stacks one chat's alerts: an iOS thread, an Android group.
-      content: { title: alert.title, body: alert.body, data: { sessionId: alert.sessionId }, sound: true, threadIdentifier: alert.thread },
+      content: { title: alert.title, body: alert.body, data: { sessionId: alert.sessionId, gatewayId: alert.gatewayId }, sound: true, threadIdentifier: alert.thread },
       trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
     }).catch(() => undefined);
   },
@@ -69,9 +69,13 @@ function openChat(response: Notifications.NotificationResponse | null, currentPa
   router.push(path);
 }
 
-/** Wire local approval alerts to a gateway's chats (D12). Returns a teardown. */
-export function startApprovalAlerts(chats: ChatStore, currentPath: () => string = () => ''): () => void {
-  const alerts = new ApprovalAlerts(chats, sink);
+/**
+ * Wire local approval alerts to a gateway's chats (D12). `gatewayId` is the
+ * gateway they belong to (its saved id, or 'demo'), named in every alert key
+ * (D121). Returns a teardown.
+ */
+export function startApprovalAlerts(chats: ChatStore, gatewayId: string, currentPath: () => string = () => ''): () => void {
+  const alerts = new ApprovalAlerts(chats, sink, gatewayId);
   alerts.start();
   alerts.setForeground(AppState.currentState === 'active');
 

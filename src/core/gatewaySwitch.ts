@@ -11,7 +11,7 @@
  */
 
 import type { DashboardTokens } from './dashboardAuth';
-import { activeGateway, sameConnection, updateTokens, type GatewayBook, type SavedGateway } from './gatewayBook';
+import { activeGateway, MAX_GATEWAYS, sameConnection, updateTokens, type GatewayBook, type SavedGateway } from './gatewayBook';
 
 /** One open gateway: what it is connected to, and the two things that close with it. */
 export interface OpenGateway {
@@ -60,11 +60,23 @@ export type BookChange = (book: GatewayBook) => GatewayBook;
  */
 export const BOOK_NOT_LOADED_MESSAGE = 'Unlock this device to load your gateways.';
 
+/** Why `hold` refuses a fifth connected gateway (D121). Not shown anywhere yet: nothing in the app holds a client. */
+export const HOLD_LIMIT_MESSAGE = `Pocketgate keeps up to ${MAX_GATEWAYS} gateways connected at once. Close one to connect another.`;
+
+/** The book as it would be with gateway `id` open: what `open` is given to open a client for a gateway that is not in use. */
+function bookOpenOn(book: GatewayBook, id: string): GatewayBook {
+  return { ...book, activeId: id, demo: false };
+}
+
 export class GatewaySwitch<O extends OpenGateway> {
   private book: GatewayBook;
   private current: O | null = null;
   private queue: Promise<unknown> = Promise.resolve();
   private loaded = false;
+  /** Clients kept for gateways that are not open (D121), by gateway id. Never holds the open gateway's. */
+  private readonly kept = new Map<string, O>();
+  /** Gateways asked to stay connected (`hold`), open or not, until `release` or until they are forgotten. */
+  private readonly holds = new Set<string>();
 
   constructor(
     private readonly hooks: SwitchHooks<O>,
@@ -80,6 +92,14 @@ export class GatewaySwitch<O extends OpenGateway> {
 
   get open(): O | null {
     return this.current;
+  }
+
+  /**
+   * Clients held for gateways that are not open (D121), by gateway id. A held
+   * client is the one client for its gateway: opening that gateway promotes it.
+   */
+  get held(): ReadonlyMap<string, O> {
+    return this.kept;
   }
 
   /** Whether the saved book has been read. Until it has, every change is refused. */
@@ -100,6 +120,9 @@ export class GatewaySwitch<O extends OpenGateway> {
   load(book: GatewayBook): unknown {
     this.book = book;
     this.loaded = true;
+    for (const client of this.kept.values()) closeQuietly(client);
+    this.kept.clear();
+    this.holds.clear();
     let error: unknown = null;
     try {
       this.current = this.hooks.open(book);
@@ -149,6 +172,57 @@ export class GatewaySwitch<O extends OpenGateway> {
     );
   }
 
+  /**
+   * Keep a client connected for a saved gateway alongside the open one (D121),
+   * in turn with every change. For the open gateway, its client is kept when
+   * another opens; for one that is not open, a client is opened now and kept.
+   * Either way, opening that gateway later promotes the kept client: there is
+   * never a second client for one gateway, so two never refresh the same token.
+   * Writes nothing. Resolves to the client, or null when no such gateway is
+   * saved; rejects before the book is read, past `MAX_GATEWAYS` connected, or
+   * when the client will not open (nothing is kept then).
+   *
+   * Nothing in the app calls this yet: which gateways stay connected waits on
+   * the owner's choice between watch and live.
+   */
+  hold(id: string): Promise<O | null> {
+    return this.inTurn(() => {
+      if (!this.loaded) throw new Error(BOOK_NOT_LOADED_MESSAGE);
+      if (!this.book.gateways.some((g) => g.id === id)) return null;
+      const open = this.current;
+      if (open && open.target !== 'demo' && open.target.id === id) {
+        this.holds.add(id);
+        return open;
+      }
+      const kept = this.kept.get(id);
+      if (kept) return kept;
+      const connected = this.kept.size + (open && open.target !== 'demo' ? 1 : 0);
+      if (connected >= MAX_GATEWAYS) throw new Error(HOLD_LIMIT_MESSAGE);
+      const client = this.hooks.open(bookOpenOn(this.book, id));
+      if (!client) return null;
+      this.holds.add(id);
+      this.kept.set(id, client);
+      return client;
+    });
+  }
+
+  /** Stop keeping a gateway connected (D121): a held client closes; the open gateway's closes when another opens, as before. */
+  release(id: string): Promise<void> {
+    return this.inTurn(() => {
+      this.holds.delete(id);
+      const kept = this.kept.get(id);
+      this.kept.delete(id);
+      if (kept) closeQuietly(kept);
+    });
+  }
+
+  /** Run `step` in turn with the queued changes. */
+  private inTurn<T>(step: () => T): Promise<T> {
+    const run = this.queue.then(step);
+    this.queue = run.catch(() => undefined);
+    return run;
+  }
+
   private enqueue(change: BookChange, renewed: Renewal | null): Promise<CommitResult> {
     const run = this.queue.then(async (): Promise<CommitResult> => {
       if (!this.loaded) throw new Error(BOOK_NOT_LOADED_MESSAGE);
@@ -181,10 +255,13 @@ export class GatewaySwitch<O extends OpenGateway> {
   private apply(next: GatewayBook, renewed: Renewal | null, attempt: (step: () => void) => void): void {
     const prev = this.current;
     const prevId = prev && prev.target !== 'demo' ? prev.target.id : null;
+    const nextId = activeGateway(next)?.id ?? null;
     let reopen: boolean;
     if (renewed !== null) {
-      // New tokens for a gateway that is not open (signed out, demo, or another gateway): only the saved entry changes.
+      // New tokens for a gateway that is not open (signed out, demo, or another gateway): only the saved entry,
+      // and a client held for it, change.
       if (prevId !== renewed.id) {
+        this.refreshHeld(next, renewed, null, attempt);
         this.hooks.publish(next, this.current);
         return;
       }
@@ -195,24 +272,87 @@ export class GatewaySwitch<O extends OpenGateway> {
       reopen = !sameConnection(prev ? prev.target : null, next);
     }
     if (!reopen) {
+      this.refreshHeld(next, renewed, null, attempt);
       const saved = activeGateway(next);
       if (prev && prev.target !== 'demo' && saved && saved !== prev.target) this.current = { ...prev, target: saved };
       this.hooks.publish(next, this.current);
       return;
     }
     // Another gateway (D102), or this one on new tokens: the old client's streams, socket and in-memory
-    // transcripts close before the new one opens. A quick action meant for the old one is dropped, unless
-    // this is the same gateway reopened on its saved tokens.
+    // transcripts close before the new one opens, unless it is held (D121) and another gateway is opening: then
+    // it is kept, and checked against the saved book with the other held clients. A quick action meant for the
+    // old one is dropped, unless this is the same gateway reopened on its saved tokens.
     if (prev) {
-      attempt(() => prev.chats.dispose());
-      attempt(() => prev.gateway.dispose?.());
+      if (prevId !== null && prevId !== nextId && this.holds.has(prevId)) this.kept.set(prevId, prev);
+      else {
+        attempt(() => prev.chats.dispose());
+        attempt(() => prev.gateway.dispose?.());
+      }
     }
     this.current = null;
+    this.refreshHeld(next, renewed, nextId, attempt);
     if (renewed === null) attempt(() => this.hooks.clearPendingQuick());
-    attempt(() => {
-      this.current = this.hooks.open(next);
-    });
+    // A client already held for the gateway opening is the one client for it: promoted, never opened again.
+    const promoted = nextId !== null ? this.kept.get(nextId) : undefined;
+    if (promoted && promoted.target !== 'demo') {
+      this.kept.delete(nextId!);
+      this.current = promoted;
+    } else {
+      attempt(() => {
+        this.current = this.hooks.open(next);
+      });
+    }
     this.hooks.publish(next, this.current);
+  }
+
+  /**
+   * Bring the held clients in line with the saved book (D121). A forgotten
+   * gateway's client closes and its hold ends. A client whose connection
+   * changed (a new address, key, kind or proxy sign-in, or tokens renewed by
+   * another client, which retire the ones it holds) closes and is opened again
+   * on the saved entry, except for `opening`, which the caller opens. Anything
+   * else (a rename, an alert id, tokens it renewed itself) keeps the client and
+   * gives it the saved entry.
+   */
+  private refreshHeld(next: GatewayBook, renewed: Renewal | null, opening: string | null, attempt: (step: () => void) => void): void {
+    for (const [id, client] of [...this.kept]) {
+      const view = bookOpenOn(next, id);
+      const saved = activeGateway(view);
+      if (!saved) {
+        this.kept.delete(id);
+        this.holds.delete(id);
+        attempt(() => client.chats.dispose());
+        attempt(() => client.gateway.dispose?.());
+        continue;
+      }
+      const renewedItself = renewed !== null && renewed.id === id && renewed.heldBy === client.held;
+      if (renewedItself || sameConnection(client.target, view)) {
+        if (saved !== client.target) this.kept.set(id, { ...client, target: saved });
+        continue;
+      }
+      this.kept.delete(id);
+      attempt(() => client.chats.dispose());
+      attempt(() => client.gateway.dispose?.());
+      if (id === opening) continue;
+      attempt(() => {
+        const reopened = this.hooks.open(view);
+        if (reopened) this.kept.set(id, reopened);
+      });
+    }
+  }
+}
+
+/** Close a client, ignoring a failure to: nothing waits on it. */
+function closeQuietly(client: OpenGateway): void {
+  try {
+    client.chats.dispose();
+  } catch {
+    // Closing a client that is going away anyway.
+  }
+  try {
+    client.gateway.dispose?.();
+  } catch {
+    // As above.
   }
 }
 
