@@ -49,6 +49,23 @@ describe('DashboardClient.rest', () => {
     expect(server.last.open).toBe(false);
   });
 
+  it('a rest while a new socket is being opened (the old one dropped) leaves the call on its way to finish on the new one', async () => {
+    const server = new FakeServer();
+    live(server);
+    const c = client(server);
+    await c.liveSessions();
+    // The server drops the socket; the next call starts opening another.
+    server.sockets[0]!.serverClose();
+    const out = c.liveSessions();
+    c.rest();
+    expect(await out).toEqual([{ sessionId: 's1', waiting: true }]);
+    expect(server.sockets).toHaveLength(2);
+    expect(server.last.open).toBe(true);
+    // Once the call is answered, a rest closes the new socket as usual.
+    c.rest();
+    expect(server.last.open).toBe(false);
+  });
+
   it('leaves the socket open while a call is still out on it', async () => {
     const server = new FakeServer();
     server.handlers['session.active_list'] = () => ({ sessions: [] });

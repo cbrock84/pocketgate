@@ -14,7 +14,8 @@
 
 import { SignInExpired } from './dashboardAuth';
 import type { LiveSession, SessionSummary } from './gateway';
-import { activeGateway, chatScope, MAX_GATEWAYS, switchGateway, type GatewayBook } from './gatewayBook';
+import { sameAccess } from './gatewayAccess';
+import { activeGateway, chatScope, MAX_GATEWAYS, switchGateway, type GatewayBook, type SavedGateway } from './gatewayBook';
 import { HermesError } from './hermesClient';
 import { hostMarks, mergeWaiting, type GatewayState, type GatewayWaiting, type WaitingItem, type WaitingRow } from './multiGateway';
 
@@ -70,46 +71,98 @@ function backoff(everyMs: number, failures: number): number {
 }
 
 /**
- * Checks one watched gateway: at once on `start`, then every `everyMs` while
- * the app is in front, one check at a time. Lists first (plain requests), then
- * asks the live list where the client has one (a dashboard's socket), then
- * rests the client so the socket does not stay open between checks. A check
- * that fails backs off, and after `maxFailures` in a row the watch stops.
- * `stop` (the gateway opened, was forgotten, or the app left the front) ends
+ * Whether the app moving to `appState` (React Native's AppState) releases the
+ * watched clients: only 'background'. iOS reports 'inactive' for Control
+ * Center, Face ID, the app switcher and system alerts; the person has not left,
+ * so the watches and their clients stay, and pick up again on 'active'
+ * (`GatewayWatcher.resume`).
+ */
+export function releasesWatch(appState: string): boolean {
+  return appState === 'background';
+}
+
+/**
+ * Checks one watched gateway: on `start`, then every `everyMs` while the app
+ * is in front, one check at a time. Lists first (plain requests), then asks
+ * the live list where the client has one (a dashboard's socket), then rests
+ * the client so the socket does not stay open between checks. A check that
+ * fails backs off, and after `maxFailures` in a row the watch stops. `stop`
+ * (the gateway opened, was forgotten, or the app left for the background) ends
  * it at once: nothing more is reported, and a check still out does not rest a
  * client that may now be the open one.
+ *
+ * A watch started again for the same gateway (the app back from the
+ * background) is given its last check time and rows: it checks no sooner than
+ * `everyMs` after that check, and shows those rows, not "checking", until the
+ * next check answers.
  */
 export class GatewayWatcher {
-  private state: WatchReport = { state: 'checking', waiting: null, stopped: false };
+  private state: WatchReport;
   private timer: unknown = null;
   private cancelled = false;
+  private checking = false;
   private failures = 0;
+  private checkedAt: number | null;
   private readonly everyMs: number;
   private readonly maxFailures: number;
+  private readonly now: () => number;
 
   constructor(
     private readonly o: {
       client: WatchClient;
       timers: WatchTimers;
-      /** True while the app is in front. A timer that fires otherwise checks nothing and sets no other. */
+      /** True while the app is in front. A timer that fires otherwise checks nothing and sets no other, until `resume`. */
       isActive(): boolean;
-      onReport(report: WatchReport): void;
+      /** Each report, with the time of the check it came from (null before the first). */
+      onReport(report: WatchReport, checkedAt: number | null): void;
       everyMs?: number;
       maxFailures?: number;
+      now?: () => number;
+      /** When this gateway was last checked, by an earlier watch on the same connection (`watchResume`). */
+      lastCheckAt?: number | null;
+      /** That watch's last report, shown until this one's first check answers. Only a ready one is used. */
+      previous?: WatchReport | null;
     },
   ) {
     this.everyMs = o.everyMs ?? WATCH_EVERY_MS;
     this.maxFailures = o.maxFailures ?? WATCH_MAX_FAILURES;
+    this.now = o.now ?? Date.now;
+    this.checkedAt = o.lastCheckAt ?? null;
+    const prev = o.previous;
+    this.state = prev && prev.state === 'ready' ? { ...prev, stopped: false } : { state: 'checking', waiting: null, stopped: false };
   }
 
   get report(): WatchReport {
     return this.state;
   }
 
+  /** When this gateway was last checked (a check that answered or failed), or null. */
+  get lastCheckAt(): number | null {
+    return this.checkedAt;
+  }
+
   start(): void {
     if (this.cancelled) return;
-    this.o.onReport(this.state);
-    void this.check();
+    this.o.onReport(this.state, this.checkedAt);
+    this.checkWhenDue();
+  }
+
+  /**
+   * The app is in front again: a check that came due while it was not (its
+   * timer fired and did nothing) is made, no sooner than `everyMs` after the
+   * last; one not yet due keeps its timer. Nothing while a check is out, or
+   * once the watch has stopped.
+   */
+  resume(): void {
+    if (this.cancelled || this.checking || this.timer !== null || this.state.stopped) return;
+    this.checkWhenDue();
+  }
+
+  /** Check now, or once `everyMs` has passed since the last check. */
+  private checkWhenDue(): void {
+    const wait = this.checkedAt === null ? 0 : this.checkedAt + this.everyMs - this.now();
+    if (wait > 0) this.schedule(wait);
+    else void this.check();
   }
 
   stop(): void {
@@ -120,7 +173,7 @@ export class GatewayWatcher {
 
   private publish(next: WatchReport): void {
     this.state = next;
-    this.o.onReport(next);
+    this.o.onReport(next, this.checkedAt);
   }
 
   private schedule(ms: number): void {
@@ -133,6 +186,7 @@ export class GatewayWatcher {
 
   private async check(): Promise<void> {
     const { client } = this.o;
+    this.checking = true;
     try {
       const sessions = await client.listSessions();
       if (this.cancelled) return;
@@ -149,11 +203,15 @@ export class GatewayWatcher {
           });
       }
       this.failures = 0;
+      this.checking = false;
+      this.checkedAt = this.now();
       client.rest?.();
       this.publish({ state: 'ready', waiting, stopped: false });
       this.schedule(this.everyMs);
     } catch (e) {
       if (this.cancelled) return;
+      this.checking = false;
+      this.checkedAt = this.now();
       client.rest?.();
       if (signedOutBy(e)) {
         this.publish({ state: 'signedOut', waiting: null, stopped: true });
@@ -169,20 +227,68 @@ export class GatewayWatcher {
 
 /**
  * The saved gateways to watch, in saved order: every one but the gateway in
- * use, up to `MAX_GATEWAYS` connected in all. None with one gateway saved, in
- * the background, while the saved gateways are unread (locked), signed out, or
- * in the demo. `skip` leaves out gateways the watch has stopped on.
+ * use, up to `MAX_GATEWAYS` connected in all. `openId` is the gateway actually
+ * open (the app's state), not only the one the book names: nothing is watched
+ * until they agree, and none while the gateway in use did not open
+ * (`openProblem`), so nothing is held beside a gateway with a problem. None
+ * with one gateway saved, in the background, while the saved gateways are
+ * unread (locked), signed out, or in the demo. `skip` leaves out gateways the
+ * watch has stopped on (`stoppedOn`).
  */
-export function watchPlan(o: { book: GatewayBook; loaded: boolean; foreground: boolean; skip?: (id: string) => boolean }): string[] {
+export function watchPlan(o: {
+  book: GatewayBook;
+  openId: string | null;
+  openProblem: boolean;
+  loaded: boolean;
+  foreground: boolean;
+  skip?: (id: string) => boolean;
+}): string[] {
   const { book } = o;
-  if (!o.loaded || !o.foreground) return [];
-  // None signed out or in the demo (no gateway in use); with one saved, there is no other to watch.
+  if (!o.loaded || !o.foreground || o.openProblem) return [];
+  // None signed out, in the demo, or with the gateway in use not open; with one saved, there is no other to watch.
   const open = activeGateway(book);
-  if (!open) return [];
+  if (!open || o.openId !== open.id) return [];
   return book.gateways
     .filter((g) => g.id !== open.id && !(o.skip?.(g.id) ?? false))
     .slice(0, MAX_GATEWAYS - 1)
     .map((g) => g.id);
+}
+
+/** A watched gateway's last report, the saved entry as it was when that report came, and the time of its check. */
+export interface WatchedRecord {
+  report: WatchReport;
+  entry: SavedGateway;
+  at: number | null;
+}
+
+/**
+ * Whether `b` reaches the gateway `a` did in the same way: the same id,
+ * address, kind (dashboard or API server), proxy sign-in, and key, or for a
+ * signed-in dashboard the same account. A signed-in dashboard's tokens are not
+ * compared: the watched client renews them itself (D13), and that is not a new
+ * connection. A rename or an alert id is not either. False for a gateway no
+ * longer saved.
+ */
+export function sameWatchedGateway(a: SavedGateway, b: SavedGateway | undefined): boolean {
+  if (!b || a.id !== b.id || a.baseUrl !== b.baseUrl || a.transport !== b.transport || !sameAccess(a.access, b.access)) return false;
+  if (a.login || b.login) return !!a.login && !!b.login && a.login.username === b.login.username && a.login.provider === b.login.provider;
+  return a.secret === b.secret;
+}
+
+/** Whether a watch stopped (signed out, or out of reach too often) on the connection `current` still has: it is left alone. */
+export function stoppedOn(prior: WatchedRecord | undefined, current: SavedGateway | undefined): boolean {
+  return !!prior && prior.report.stopped && sameWatchedGateway(prior.entry, current);
+}
+
+/**
+ * What a watch started again for `entry` takes from the last one: its check
+ * time, so it checks no sooner than a minute after it, and its rows, if it was
+ * ready, so they stay on screen until the next check answers. Nothing when the
+ * connection has changed since.
+ */
+export function watchResume(prior: WatchedRecord | undefined, entry: SavedGateway): { previous: WatchReport | null; lastCheckAt: number | null } {
+  if (!prior || !sameWatchedGateway(prior.entry, entry)) return { previous: null, lastCheckAt: null };
+  return { previous: prior.report.state === 'ready' ? prior.report : null, lastCheckAt: prior.at };
 }
 
 /** A quiet line for a watched gateway that cannot be checked. */
@@ -195,8 +301,9 @@ export interface WatchLine {
 /**
  * The watched gateways' part of Needs you, with two or more gateways saved:
  * their waiting chats, merged and marked with their gateway (`mergeWaiting`,
- * `hostMarks`, marks worked out over every saved gateway), and a quiet line for
- * each one signed out or out of reach. The open gateway's rows are its chat
+ * `hostMarks`, marks worked out over every saved gateway; a lone unnamed one
+ * reads "Unnamed gateway", never "This gateway"), and a quiet line for each
+ * one signed out or out of reach. The open gateway's rows are its chat
  * store's, shown as they are today; its report, if any, is never used here.
  */
 export function watchedNeeds(
@@ -214,6 +321,8 @@ export function watchedNeeds(
   });
   const lastActive = new Map<string, number | null>();
   for (const g of list) for (const item of g.items) lastActive.set(`${g.gateway === 'demo' ? 'demo' : g.gateway.id}\n${item.sessionId}`, item.lastActive);
+  // Marked with no gateway as the open one: only watched gateways' rows and lines are made here, and a gateway
+  // that is not open is never "This gateway" (`hostMarks`). A lone unnamed one reads "Unnamed gateway".
   const rows = mergeWaiting(list, (gatewayId, sessionId) => lastActive.get(`${gatewayId}\n${sessionId}`) ?? null);
   const marks = hostMarks(gateways);
   const lines: WatchLine[] = [];

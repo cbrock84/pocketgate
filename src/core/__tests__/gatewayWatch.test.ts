@@ -1,17 +1,21 @@
 import { describe, expect, it } from 'vitest';
 
-import { approvalHost } from '../approvalHost';
+import { approvalHost, NEUTRAL_HOST_NAME } from '../approvalHost';
 import { SignInExpired } from '../dashboardAuth';
 import type { LiveSession, SessionSummary } from '../gateway';
-import { chatScope, emptyBook, enterDemo, leave, saveGateway, switchGateway, type GatewayBook } from '../gatewayBook';
+import { chatScope, emptyBook, enterDemo, leave, saveGateway, switchGateway, updateTokens, type GatewayBook, type SavedGateway } from '../gatewayBook';
 import { GatewaySwitch, type OpenGateway } from '../gatewaySwitch';
 import {
   GatewayWatcher,
+  releasesWatch,
+  sameWatchedGateway,
+  stoppedOn,
   WATCH_EVERY_MS,
   WATCH_MAX_FAILURES,
   watchedNeeds,
   watchedOpen,
   watchPlan,
+  watchResume,
   type WatchClient,
   type WatchReport,
 } from '../gatewayWatch';
@@ -83,11 +87,23 @@ const settle = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
-function watch(client: WatchClient, opts: { active?: () => boolean } = {}) {
+function watch(client: WatchClient, opts: { active?: () => boolean; now?: () => number; lastCheckAt?: number | null; previous?: WatchReport | null } = {}) {
   const t = fakeTimers();
   const reports: WatchReport[] = [];
-  const w = new GatewayWatcher({ client, timers: t.timers, isActive: opts.active ?? (() => true), onReport: (r) => reports.push(r) });
-  return { w, t, reports, last: () => reports[reports.length - 1] };
+  const times: (number | null)[] = [];
+  const w = new GatewayWatcher({
+    client,
+    timers: t.timers,
+    isActive: opts.active ?? (() => true),
+    onReport: (r, at) => {
+      reports.push(r);
+      times.push(at);
+    },
+    now: opts.now,
+    lastCheckAt: opts.lastCheckAt,
+    previous: opts.previous,
+  });
+  return { w, t, reports, times, last: () => reports[reports.length - 1] };
 }
 
 describe('GatewayWatcher: a gateway watched beside the one in use', () => {
@@ -220,6 +236,190 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     expect(calls).toEqual(['list']);
     expect(t.pending).toHaveLength(0);
   });
+
+  it('stopped while the live list is out: reports nothing more and leaves its socket alone', async () => {
+    let release!: (v: LiveSession[]) => void;
+    const { client, calls } = fakeClient({ live: () => new Promise((r) => (release = r)) });
+    const { w, t, reports } = watch(client);
+    w.start();
+    await settle();
+    expect(calls).toEqual(['list', 'live']);
+    const before = reports.length;
+    w.stop();
+    release([{ sessionId: 's2', waiting: true }]);
+    await settle();
+    expect(reports.length).toBe(before);
+    expect(calls).toEqual(['list', 'live']);
+    expect(t.pending).toHaveLength(0);
+  });
+
+  it('stopped while a check that then fails is out: reports nothing, leaves its socket alone, sets no timer', async () => {
+    let fail!: (e: Error) => void;
+    const { client, calls } = fakeClient({ list: () => new Promise((_, rej) => (fail = rej)) });
+    const { w, t, reports } = watch(client);
+    w.start();
+    const before = reports.length;
+    w.stop();
+    fail(new HermesError('Could not reach the gateway.'));
+    await settle();
+    expect(reports.length).toBe(before);
+    expect(calls).toEqual(['list']);
+    expect(t.pending).toHaveLength(0);
+  });
+
+  it('a key refused as forbidden (403) reads as signed out too', async () => {
+    const { client } = fakeClient({ list: () => Promise.reject(new HermesError('Forbidden.', 403)) });
+    const { w, t, last } = watch(client);
+    w.start();
+    await settle();
+    expect(last()).toEqual({ state: 'signedOut', waiting: null, stopped: true });
+    expect(t.pending).toHaveLength(0);
+  });
+
+  it('gives the time of each check with its report, and none for the first report before any check', async () => {
+    let clock = 5_000;
+    const { client } = fakeClient();
+    const { w, times, last } = watch(client, { now: () => clock });
+    w.start();
+    expect(times).toEqual([null]);
+    clock = 6_000;
+    await settle();
+    expect(last()?.state).toBe('ready');
+    expect(times).toEqual([null, 6_000]);
+    expect(w.lastCheckAt).toBe(6_000);
+  });
+});
+
+/**
+ * Back in front (D122). iOS goes 'inactive' for Control Center, Face ID and
+ * alerts: that is not leaving the app, so the watched clients stay. Only
+ * 'background' releases them. On return no gateway is checked sooner than a
+ * minute after its last check, and the rows it had stay while it is checked
+ * again, never replaced by "checking".
+ */
+describe('back in front: no check sooner than the interval, and the last rows kept', () => {
+  it('only the background releases the watched clients; inactive (Control Center, Face ID, an alert) does not', () => {
+    expect(releasesWatch('background')).toBe(true);
+    for (const s of ['inactive', 'active', 'unknown', 'extension']) expect(releasesWatch(s), s).toBe(false);
+  });
+
+  it('a watch started again within the interval of its last check waits out the rest of it', async () => {
+    const clock = 100_000;
+    const { client, calls } = fakeClient();
+    const { w, t } = watch(client, { now: () => clock, lastCheckAt: clock - 20_000 });
+    w.start();
+    await settle();
+    expect(calls).toEqual([]);
+    expect(t.pending.map((p) => p.ms)).toEqual([WATCH_EVERY_MS - 20_000]);
+    t.fire();
+    await settle();
+    expect(calls).toEqual(['list', 'live', 'rest']);
+  });
+
+  it('a watch started again after the interval checks at once', async () => {
+    const clock = 500_000;
+    const { client, calls } = fakeClient();
+    const { w } = watch(client, { now: () => clock, lastCheckAt: clock - WATCH_EVERY_MS });
+    w.start();
+    await settle();
+    expect(calls).toEqual(['list', 'live', 'rest']);
+  });
+
+  it('started again with its last rows: shows them, never "checking", while it checks again', async () => {
+    const previous: WatchReport = { state: 'ready', waiting: [{ sessionId: 'old', itemId: 'waiting', kind: 'waiting', title: 'Old', lastActive: 1 }], stopped: false };
+    let release!: (v: SessionSummary[]) => void;
+    const { client } = fakeClient({ list: () => new Promise((r) => (release = r)) });
+    const { w, reports } = watch(client, { previous });
+    w.start();
+    expect(reports).toEqual([previous]);
+    release([chat('s2', 200)]);
+    await settle();
+    expect(reports.map((r) => r.state)).toEqual(['ready', 'ready']);
+    expect(reports.some((r) => r.state === 'checking')).toBe(false);
+  });
+
+  it('only a ready report carries over: a watch started after a stop shows "checking" until it answers', () => {
+    const { client } = fakeClient({ list: () => new Promise(() => undefined) });
+    const { w, reports } = watch(client, { previous: { state: 'signedOut', waiting: null, stopped: true } });
+    w.start();
+    expect(reports).toEqual([{ state: 'checking', waiting: null, stopped: false }]);
+  });
+
+  it('resume after a timer that fired out of front: checks at once, since its time has passed', async () => {
+    let active = true;
+    const { client, calls } = fakeClient();
+    let clock = 0;
+    const { w, t } = watch(client, { active: () => active, now: () => clock });
+    w.start();
+    await settle();
+    active = false;
+    clock = WATCH_EVERY_MS;
+    t.fire();
+    await settle();
+    expect(t.pending).toHaveLength(0);
+    active = true;
+    w.resume();
+    await settle();
+    expect(calls.filter((c) => c === 'list')).toHaveLength(2);
+    expect(t.pending.map((p) => p.ms)).toEqual([WATCH_EVERY_MS]);
+  });
+
+  it('a failed check counts as a check: resume after its retry timer fired out of front tries again, no sooner', async () => {
+    let active = true;
+    let clock = 1_000;
+    const { client, calls } = fakeClient({ list: () => Promise.reject(new Error('offline')) });
+    const { w, t, times } = watch(client, { active: () => active, now: () => clock });
+    w.start();
+    await settle();
+    expect(times).toEqual([null, 1_000]);
+    active = false;
+    t.fire();
+    await settle();
+    active = true;
+    // Not yet a minute since that check: resume waits out the rest.
+    clock = 1_000 + WATCH_EVERY_MS / 2;
+    w.resume();
+    expect(calls.filter((c) => c === 'list')).toHaveLength(1);
+    expect(t.pending.map((p) => p.ms)).toEqual([WATCH_EVERY_MS / 2]);
+    clock = 1_000 + WATCH_EVERY_MS;
+    t.fire();
+    await settle();
+    expect(calls.filter((c) => c === 'list')).toHaveLength(2);
+  });
+
+  it('resume while its next check is still due later does nothing: no second timer, no early check', async () => {
+    const { client, calls } = fakeClient();
+    const { w, t } = watch(client, { now: () => 0 });
+    w.start();
+    await settle();
+    w.resume();
+    expect(t.pending).toHaveLength(1);
+    expect(calls.filter((c) => c === 'list')).toHaveLength(1);
+  });
+
+  it('resume while a check is out, or once stopped, does nothing', async () => {
+    let release!: (v: SessionSummary[]) => void;
+    const { client, calls } = fakeClient({ list: () => new Promise((r) => (release = r)) });
+    const { w, t } = watch(client, { now: () => 0 });
+    w.start();
+    w.resume();
+    expect(calls).toEqual(['list']);
+    expect(t.pending).toHaveLength(0);
+    release([]);
+    await settle();
+    const signedOut = fakeClient({ list: () => Promise.reject(new SignInExpired()) });
+    const s = watch(signedOut.client, { now: () => 10 * WATCH_EVERY_MS });
+    s.w.start();
+    await settle();
+    s.w.resume();
+    await settle();
+    expect(signedOut.calls.filter((c) => c === 'list')).toHaveLength(1);
+    expect(s.t.pending).toHaveLength(0);
+    // A watch stopped from outside does not come back either.
+    w.stop();
+    w.resume();
+    expect(t.pending).toHaveLength(0);
+  });
 });
 
 const home = { name: 'Home', baseUrl: 'https://home.ts.net', secret: 'k1', transport: 'api' as const };
@@ -231,9 +431,11 @@ const ids = four.gateways.map((g) => g.id);
 const [homeId, vpsId, labId] = ids as [string, string, string, string];
 const onHome = switchGateway(four, homeId);
 
+const on = { loaded: true, foreground: true, openProblem: false };
+
 describe('watchPlan: which gateways are watched (battery)', () => {
   it('every saved gateway but the one in use, in saved order, up to three', () => {
-    expect(watchPlan({ book: onHome, loaded: true, foreground: true })).toEqual(ids.slice(1));
+    expect(watchPlan({ ...on, book: onHome, openId: homeId })).toEqual(ids.slice(1));
   });
 
   it('a book saved before the cap with five: still three watched, four connected', () => {
@@ -241,29 +443,93 @@ describe('watchPlan: which gateways are watched (battery)', () => {
       ...onHome,
       gateways: [...four.gateways, { id: 'gw-five', name: 'Five', baseUrl: 'https://five.example.com', secret: 'k5', transport: 'api' }],
     };
-    expect(watchPlan({ book: five, loaded: true, foreground: true })).toEqual(ids.slice(1));
+    expect(watchPlan({ ...on, book: five, openId: homeId })).toEqual(ids.slice(1));
   });
 
   it('none with one gateway saved', () => {
     const one = saveGateway(emptyBook, home);
-    expect(watchPlan({ book: one, loaded: true, foreground: true })).toEqual([]);
+    expect(watchPlan({ ...on, book: one, openId: one.activeId })).toEqual([]);
   });
 
   it('none in the background', () => {
-    expect(watchPlan({ book: onHome, loaded: true, foreground: false })).toEqual([]);
+    expect(watchPlan({ ...on, book: onHome, openId: homeId, foreground: false })).toEqual([]);
   });
 
   it('none while locked (the saved gateways not read)', () => {
-    expect(watchPlan({ book: onHome, loaded: false, foreground: true })).toEqual([]);
+    expect(watchPlan({ ...on, book: onHome, openId: homeId, loaded: false })).toEqual([]);
   });
 
   it('none signed out or in the demo', () => {
-    expect(watchPlan({ book: leave(onHome), loaded: true, foreground: true })).toEqual([]);
-    expect(watchPlan({ book: enterDemo(onHome), loaded: true, foreground: true })).toEqual([]);
+    expect(watchPlan({ ...on, book: leave(onHome), openId: null })).toEqual([]);
+    expect(watchPlan({ ...on, book: enterDemo(onHome), openId: null })).toEqual([]);
   });
 
   it('leaves out a gateway the watch gave up on', () => {
-    expect(watchPlan({ book: onHome, loaded: true, foreground: true, skip: (id) => id === vpsId })).toEqual([labId, ids[3]]);
+    expect(watchPlan({ ...on, book: onHome, openId: homeId, skip: (id) => id === vpsId })).toEqual([labId, ids[3]]);
+  });
+
+  it('none while the gateway in use did not open: nothing is held beside a gateway with a problem', () => {
+    // The book names Home, but Home would not open: the app shows it signed out, with the problem.
+    expect(watchPlan({ ...on, book: onHome, openId: null })).toEqual([]);
+    expect(watchPlan({ ...on, book: onHome, openId: homeId, openProblem: true })).toEqual([]);
+  });
+
+  it('works from the gateway actually open, not only the one the book names', () => {
+    // Mid-switch the book already names Lab while Home is still open: nothing is planned until they agree,
+    // so Lab is never held as a watched gateway as it opens.
+    const toLab = switchGateway(onHome, labId);
+    expect(watchPlan({ ...on, book: toLab, openId: homeId })).toEqual([]);
+    expect(watchPlan({ ...on, book: toLab, openId: labId })).toEqual([homeId, vpsId, ids[3]]);
+  });
+});
+
+/**
+ * A stopped watch stays stopped while its gateway's connection is the one it
+ * stopped on (D122). Tokens a watched client renewed for itself are not a new
+ * connection; a new address, key, kind, proxy sign-in or account is.
+ */
+describe('a stopped watch, and the saved entry it stopped on', () => {
+  const lab0 = four.gateways[2]!;
+  const signedIn: SavedGateway = { ...four.gateways[1]!, login: { refreshToken: 'r1', provider: 'basic', username: 'chris' } };
+
+  it('the same entry, or the same with renewed tokens, is the same connection', () => {
+    expect(sameWatchedGateway(lab0, lab0)).toBe(true);
+    expect(sameWatchedGateway(lab0, { ...lab0 })).toBe(true);
+    const book: GatewayBook = { ...onHome, gateways: onHome.gateways.map((g) => (g.id === vpsId ? signedIn : g)) };
+    const renewed = updateTokens(book, vpsId, { accessToken: 'a2', refreshToken: 'r2', provider: 'basic' }).gateways.find((g) => g.id === vpsId)!;
+    expect(renewed).not.toBe(signedIn);
+    expect(sameWatchedGateway(signedIn, renewed)).toBe(true);
+    // A rename or a new alert id is not a new connection either.
+    expect(sameWatchedGateway(lab0, { ...lab0, name: 'Lab 2', alertId: '0123456789abcdef' })).toBe(true);
+  });
+
+  it('a new address, key, kind, proxy sign-in or account is another connection; a forgotten gateway is none', () => {
+    expect(sameWatchedGateway(lab0, { ...lab0, baseUrl: 'https://lab2.example.com' })).toBe(false);
+    expect(sameWatchedGateway(lab0, { ...lab0, secret: 'k3-new' })).toBe(false);
+    expect(sameWatchedGateway(lab0, { ...lab0, transport: 'dashboard' })).toBe(false);
+    expect(sameWatchedGateway(lab0, { ...lab0, access: { headers: [{ name: 'X-Auth', value: 'v' }] } })).toBe(false);
+    expect(sameWatchedGateway(signedIn, { ...signedIn, login: { ...signedIn.login!, username: 'someone' } })).toBe(false);
+    expect(sameWatchedGateway(signedIn, { ...signedIn, login: { ...signedIn.login!, provider: 'github' } })).toBe(false);
+    expect(sameWatchedGateway(signedIn, { ...signedIn, login: undefined })).toBe(false);
+    expect(sameWatchedGateway(lab0, { ...lab0, id: 'gw-other' })).toBe(false);
+    expect(sameWatchedGateway(lab0, undefined)).toBe(false);
+  });
+
+  it('stoppedOn: a stopped report is skipped while its connection is unchanged, even after a token renewal', () => {
+    const stopped = { report: { state: 'signedOut', waiting: null, stopped: true } as WatchReport, entry: signedIn, at: 1 };
+    expect(stoppedOn(stopped, { ...signedIn, secret: 'a2', login: { ...signedIn.login!, refreshToken: 'r2' } })).toBe(true);
+    expect(stoppedOn(stopped, { ...signedIn, baseUrl: 'https://vps2.example.com' })).toBe(false);
+    expect(stoppedOn({ ...stopped, report: ready([]) }, signedIn)).toBe(false);
+    expect(stoppedOn(undefined, signedIn)).toBe(false);
+  });
+
+  it('watchResume: the last check time and rows carry over only for the same connection, and rows only when ready', () => {
+    const rows = ready([waits('a', 1)]);
+    expect(watchResume({ report: rows, entry: lab0, at: 42 }, { ...lab0 })).toEqual({ previous: rows, lastCheckAt: 42 });
+    expect(watchResume({ report: { state: 'unreachable', waiting: null, stopped: false }, entry: lab0, at: 42 }, lab0)).toEqual({ previous: null, lastCheckAt: 42 });
+    expect(watchResume({ report: rows, entry: lab0, at: 42 }, { ...lab0, baseUrl: 'https://lab2.example.com' })).toEqual({ previous: null, lastCheckAt: null });
+    expect(watchResume({ report: rows, entry: lab0, at: null }, lab0)).toEqual({ previous: rows, lastCheckAt: null });
+    expect(watchResume(undefined, lab0)).toEqual({ previous: null, lastCheckAt: null });
   });
 });
 
@@ -324,6 +590,42 @@ describe('watchedNeeds: the watched gateways’ part of Needs you', () => {
     const [b1, b2] = bare.gateways.map((x) => x.id) as [string, string];
     const { rows } = watchedNeeds(bare.gateways, b1, new Map([[b2, ready([waits('x', 1)])]]));
     expect(rows[0]?.host.text).toBe('Unnamed gateway 2');
+  });
+
+  it('one unnamed watched gateway is "Unnamed gateway", never "This gateway": that names only the one in use', () => {
+    const book = [home, { ...lab, name: '' }].reduce<GatewayBook>((b, x) => saveGateway(b, x), emptyBook);
+    const [h, bare] = book.gateways.map((x) => x.id) as [string, string];
+    const { rows } = watchedNeeds(book.gateways, h, new Map([[bare, ready([waits('x', 1)])]]));
+    expect(rows.map((r) => r.host.text)).toEqual(['Unnamed gateway']);
+    for (const state of ['signedOut', 'unreachable'] as const) {
+      const { lines } = watchedNeeds(book.gateways, h, new Map([[bare, { state, waiting: null, stopped: true }]]));
+      expect(lines.map((l) => l.text)).toEqual([state === 'signedOut' ? 'Unnamed gateway: sign in again' : 'Unnamed gateway: can’t reach']);
+    }
+  });
+
+  it('several unnamed watched gateways are numbered, rows and lines alike', () => {
+    const book = [home, { ...lab, name: '' }, { ...nas, name: '' }].reduce<GatewayBook>((b, x) => saveGateway(b, x), emptyBook);
+    const [h, b1, b2] = book.gateways.map((x) => x.id) as [string, string, string];
+    const { rows, lines } = watchedNeeds(
+      book.gateways,
+      h,
+      new Map<string, WatchReport>([
+        [b1, ready([waits('x', 1)])],
+        [b2, { state: 'signedOut', waiting: null, stopped: true }],
+      ]),
+    );
+    expect(rows.map((r) => r.host.text)).toEqual(['Unnamed gateway 1']);
+    expect(lines.map((l) => l.text)).toEqual(['Unnamed gateway 2: sign in again']);
+    for (const t of [...rows.map((r) => r.host.text), ...lines.map((l) => l.text)]) expect(t).not.toContain(NEUTRAL_HOST_NAME);
+  });
+
+  it('the unnamed gateway in use is still "This gateway" in its approvals, while a named watched one keeps its name', () => {
+    const book = [{ ...home, name: '' }, lab].reduce<GatewayBook>((b, x) => saveGateway(b, x), emptyBook);
+    const [bare, l] = book.gateways.map((x) => x.id) as [string, string];
+    const open = { target: book.gateways[0]!, chats: { dispose: () => undefined } };
+    expect(approvalHost(open.chats, open)).toEqual({ text: NEUTRAL_HOST_NAME, neutral: true });
+    const { rows } = watchedNeeds(book.gateways, bare, new Map([[l, ready([waits('x', 1)])]]));
+    expect(rows.map((r) => r.host.text)).toEqual(['Lab']);
   });
 });
 

@@ -25,7 +25,7 @@ interface Opened extends OpenGateway {
   held: Set<string>;
 }
 
-function rig(initial: GatewayBook | null, opts: { throwOnDispose?: string; throwOnOpen?: Set<string> } = {}) {
+function rig(initial: GatewayBook | null, opts: { throwOnDispose?: string; throwOnOpen?: Set<string>; nullOnOpen?: Set<string> } = {}) {
   const log: string[] = [];
   const written: GatewayBook[] = [];
   const published: { book: GatewayBook; open: Opened | null }[] = [];
@@ -68,6 +68,10 @@ function rig(initial: GatewayBook | null, opts: { throwOnDispose?: string; throw
         }
         const g = book.gateways.find((x) => x.id === book.activeId);
         if (!g) return null;
+        if (opts.nullOnOpen?.has(g.name)) {
+          log.push(`nothing ${g.name}`);
+          return null;
+        }
         if (opts.throwOnOpen?.has(g.name)) {
           log.push(`refused ${g.name}`);
           throw new Error(`cannot open ${g.name}`);
@@ -845,6 +849,23 @@ describe('holds for watching (D122)', () => {
     await r.sw.commit((b) => switchGateway(b, homeId));
     expect(r.log).toContain('chats Lab');
     r.agree();
+  });
+
+  it('a held client that opens nothing when reopened is no longer held, so it is not kept once opened and left', async () => {
+    const none = new Set<string>();
+    const r = rig(onHome, { nullOnOpen: none });
+    await r.sw.hold(labId);
+    none.add('Lab');
+    const result = await r.sw.commit((b) => switchGateway(saveGateway(b, { ...entry(b, labId), secret: 'k3-new' }), homeId));
+    expect(r.log).toContain('nothing Lab');
+    expect(result.error).toBeNull();
+    expect(r.sw.held.has(labId)).toBe(false);
+    none.clear();
+    await r.sw.commit((b) => switchGateway(b, labId));
+    r.log.length = 0;
+    await r.sw.commit((b) => switchGateway(b, homeId));
+    expect(r.log).toContain('chats Lab');
+    expect(r.sw.held.has(labId)).toBe(false);
   });
 
   it('holding, releasing and a held client’s own renewal never empty the cookie jar (a sign-in may be using it)', async () => {

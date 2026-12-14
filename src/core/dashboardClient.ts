@@ -921,11 +921,12 @@ export class DashboardClient implements Gateway {
   /**
    * Close the socket if nothing is using it (D122): a watched gateway checks once a minute and
    * rests between checks. Unlike dispose, the next call opens a socket again. Left open while a
-   * run is watched on it, a call is out, or one is being opened.
+   * run is watched on it or a call is out. A socket still being opened is not `this.socket` yet
+   * (it is set once ready, and only while the client is not disposed), so it is never cut here.
    */
   rest(): void {
     const socket = this.socket;
-    if (this.disposed || !socket || this.connecting || this.turns > 0 || socket.busy) return;
+    if (!socket || this.turns > 0 || socket.busy) return;
     this.socket = null;
     socket.close();
   }
