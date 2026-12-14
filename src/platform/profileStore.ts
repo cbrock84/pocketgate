@@ -63,8 +63,9 @@ export async function saveBook(book: GatewayBook): Promise<void> {
  * key that was lost for good): remove them, so the next save writes afresh.
  */
 export async function deleteBook(): Promise<void> {
-  await SecureStore.deleteItemAsync(KEY);
+  // Legacy first: if the second delete fails, nothing is migrated back on the next read.
   await SecureStore.deleteItemAsync(LEGACY_KEY);
+  await SecureStore.deleteItemAsync(KEY);
 }
 
 /** Remove a forgotten gateway's drafts, Done marks and pins (plain storage, not the keychain). */

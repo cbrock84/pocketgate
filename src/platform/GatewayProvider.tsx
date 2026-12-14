@@ -292,7 +292,8 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       signOut: () => commit(leave),
       retryLoad: () => readBook(true),
       startOver: async () => {
-        if (switcher.isLoaded || loadingRef.current) return;
+        // The screen offers this only after a manual retry failed; check again here (destructive).
+        if (switcher.isLoaded || loadingRef.current || !offerStartOver(read)) return;
         loadingRef.current = true;
         try {
           await deleteBook();
