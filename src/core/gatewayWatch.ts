@@ -1,9 +1,11 @@
 /**
  * Watch (1.3, D122; the owner's card D119 is pending, this is its recommended
  * option A): one gateway is in use; up to three other saved gateways are
- * watched while the app is in front. A watched gateway gives its chat list and
- * whether anything waits on the person, and nothing else: never an attached
- * stream, never an approval shown in place. A tap on one of its rows switches
+ * watched while the app is in front. A watched gateway gives its chat list
+ * (each chat's title, activity, preview and newest reply, D123), which of its
+ * chats are running, and whether anything waits on the person, all held in
+ * memory only and never saved; nothing else: never an attached stream, never
+ * an approval shown in place. A tap on one of its rows switches
  * to it by the usual path, then opens the chat, where the approval appears as
  * it does today, from the store now open (`approvalHost`, D111).
  *
@@ -84,6 +86,14 @@ export interface WatchReport {
   working?: readonly string[] | null;
   /** The watch has stopped: signed out, or unreachable `WATCH_MAX_FAILURES` times in a row. */
   stopped: boolean;
+}
+
+/**
+ * Whether a check that failed (not signed out) keeps the last report on screen: only the first failure in a row
+ * after a ready report, and never one that stops the watch.
+ */
+export function holdsReady(last: WatchReport, failuresInRow: number, stopped: boolean): boolean {
+  return last.state === 'ready' && failuresInRow === 1 && !stopped;
 }
 
 /** Whether a failed check means the gateway no longer accepts this app's sign-in or key. */
@@ -289,7 +299,11 @@ export class GatewayWatcher {
     }
     this.failures += 1;
     const stopped = this.failures >= this.maxFailures;
-    this.publish({ state: 'unreachable', waiting: null, stopped });
+    // One failed check keeps the last ready list on screen (a blip on the network, a dashboard slow to answer
+    // once): its rows and Needs you rows stay until the next check, which backs off as any failure. The second
+    // failure in a row drops them.
+    if (holdsReady(this.state, this.failures, stopped)) this.publish(this.state);
+    else this.publish({ state: 'unreachable', waiting: null, stopped });
     if (!stopped) this.schedule(backoff(this.everyMs, this.failures));
   }
 }
@@ -457,4 +471,12 @@ export function watchedOpen(book: GatewayBook, gatewayId: string, sessionId: str
   if (!book.gateways.some((g) => g.id === gatewayId)) return null;
   const scope = chatScope(switchGateway(book, gatewayId));
   return scope === null ? null : { gatewayId, sessionId, scope };
+}
+
+/**
+ * Whether a switch that failed takes back the chat it handed over (the Chats list's `open` and `scope` params):
+ * only while they are still its own. A later tap on another row set its own, and they are left for that switch.
+ */
+export function failedSwitchClears(params: { open?: string; scope?: string }, target: { sessionId: string; scope: string }): boolean {
+  return params.open === target.sessionId && params.scope === target.scope;
 }

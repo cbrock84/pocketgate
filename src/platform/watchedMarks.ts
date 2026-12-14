@@ -1,7 +1,8 @@
 /**
  * The watched gateways' marks on this phone, for their rows in the merged Chats list (1.3, D123): each gateway's
  * own pins and Done marks (`marksStoreFor`) and its saved read marks (`seenStoreFor`), under its own id
- * (`gatewayDataKeys`), read when the Chats list mounts. Read marks are only read: a watched gateway is never
+ * (`gatewayDataKeys`), read when the Chats list mounts, and given only once both are read: until then its rows wait
+ * (`chatsAcross`), so a chat marked Done never shows for a moment. Read marks are only read: a watched gateway is never
  * listed for them here, so its first listing on this phone still takes every chat as read. Pin, unpin and Done
  * stay on the phone and are written as they are on the gateway in use; Done also takes the chat as read
  * (`markReadIn`, D109). The Chats list starts over on every switch (keyed on the scope), so the gateway that
@@ -20,6 +21,8 @@ interface Entry {
   marks: ChatMarks;
   seen: SavedSeen | null;
   unread: (s: SessionSummary) => boolean;
+  /** Both its pins and Done marks and its read marks have been read (or could not be). */
+  read: boolean;
   alive: boolean;
 }
 
@@ -44,23 +47,27 @@ export function useWatchedMarks(gatewayIds: readonly string[]): WatchedMarks {
     }
     for (const id of gatewayIds) {
       if (entries.current.has(id)) continue;
-      const entry: Entry = { marks: null as unknown as ChatMarks, seen: null, unread: () => false, alive: true };
+      const entry: Entry = { marks: null as unknown as ChatMarks, seen: null, unread: () => false, read: false, alive: true };
       const bump = () => {
         if (entry.alive) setVersion((v) => v + 1);
       };
       entry.marks = new ChatMarks(bump, marksStoreFor(id));
       entries.current.set(id, entry);
-      seenStoreFor(id)
+      const seen = seenStoreFor(id)
         .load()
         .then(
           (saved) => {
             if (!entry.alive) return;
             entry.seen = saved;
             entry.unread = savedUnread(saved);
-            bump();
           },
           () => undefined,
         );
+      // Its rows wait for both reads (`chatsAcross` holds a gateway with no marks), so a Done chat never flashes.
+      void Promise.all([entry.marks.loaded, seen]).then(() => {
+        entry.read = true;
+        bump();
+      });
     }
     setVersion((v) => v + 1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -77,7 +84,7 @@ export function useWatchedMarks(gatewayIds: readonly string[]): WatchedMarks {
     return {
       get: (id) => {
         const e = at(id);
-        if (!e) return undefined;
+        if (!e || !e.read) return undefined;
         return { pinnedIds: e.marks.pinnedIds(), isDone: (s, waiting) => e.marks.isDone(s, waiting), isUnread: (s) => e.unread(s) };
       },
       togglePin: (id, sessionId) => {

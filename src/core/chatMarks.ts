@@ -67,7 +67,7 @@ export class ChatMarks {
     private readonly onChange: () => void,
     private readonly store?: MarksStore,
   ) {
-    store?.load().then(
+    const done = store?.load().then(
       (saved) => {
         let changed = false;
         for (const [id, marker] of Object.entries(saved)) {
@@ -80,7 +80,7 @@ export class ChatMarks {
       },
       () => undefined,
     );
-    store?.loadPins?.().then(
+    const pins = store?.loadPins?.().then(
       (saved) => {
         // A pin made before the saved ones arrived stays on top.
         const restored = saved.filter((id) => typeof id === 'string' && !this.pins.includes(id));
@@ -90,7 +90,11 @@ export class ChatMarks {
       },
       () => undefined,
     );
+    this.loaded = Promise.all([done, pins]).then(() => undefined);
   }
+
+  /** Settles once the saved Done marks and pins are read (or could not be: then there are none). */
+  readonly loaded: Promise<void>;
 
   isPinned = (sessionId: string): boolean => this.pins.includes(sessionId);
 

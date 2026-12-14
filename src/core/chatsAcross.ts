@@ -37,7 +37,7 @@ export interface AcrossInput {
   open: GroupInput<SessionSummary>;
   /** Each watched gateway's last report (`GatewayProvider`'s `watched`). */
   watched: ReadonlyMap<string, WatchReport>;
-  /** A watched gateway's marks on this phone, once read; none until then. */
+  /** A watched gateway's marks on this phone, once read; none until then, and its rows are held until they are. */
   marks: (gatewayId: string) => PhoneMarks | undefined;
   filter: ChatFilter;
   host: HostFilter;
@@ -62,11 +62,7 @@ export interface AcrossView {
   working(gatewayId: string, sessionId: string): boolean;
   /** Whether a watched gateway's chat is unread, by its saved read marks. */
   unread(gatewayId: string, s: SessionSummary): boolean;
-  /** Whether a watched gateway's chat is Done, by its marks on this phone. */
-  isDone(gatewayId: string, s: SessionSummary): boolean;
 }
-
-const no = () => false;
 
 /**
  * The merged Chats list, or null when it does not apply: fewer than two gateways saved, or none in use (the
@@ -96,16 +92,19 @@ export function chatsAcross(i: AcrossInput): AcrossView | null {
       if (g.id === openId) return { gateway: g, state: 'ready', ...i.open };
       const { r, waiting, working, m } = byGateway.get(g.id)!;
       if (!r || r.state !== 'ready') return { gateway: g, state: r?.state === 'signedOut' ? 'signedOut' : 'unreachable', sessions: [] };
+      // Its marks on this phone not read yet: its rows wait for them, so a chat marked Done never shows for a moment
+      // in the list, and a pin never jumps into place.
+      if (!m) return { gateway: g, state: 'ready', sessions: [] };
       const isWaiting = (id: string) => waiting.has(id);
       return {
         gateway: g,
         state: 'ready',
         sessions: (r.chats ?? []) as readonly SessionSummary[],
-        pinnedIds: m?.pinnedIds ?? [],
+        pinnedIds: m.pinnedIds,
         waiting: isWaiting,
         working: (id) => working.has(id),
-        done: m ? (s) => m.isDone(s, isWaiting(s.id)) : no,
-        unread: m ? (s) => m.isUnread(s) : no,
+        done: (s) => m.isDone(s, isWaiting(s.id)),
+        unread: (s) => m.isUnread(s),
       };
     });
 
@@ -136,10 +135,6 @@ export function chatsAcross(i: AcrossInput): AcrossView | null {
     counts: { all: count('all'), unread: count('unread'), working: count('working') },
     working: (gatewayId, sessionId) => byGateway.get(gatewayId)?.working.has(sessionId) ?? false,
     unread: (gatewayId, s) => byGateway.get(gatewayId)?.m?.isUnread(s) ?? false,
-    isDone: (gatewayId, s) => {
-      const w = byGateway.get(gatewayId);
-      return w?.m?.isDone(s, w.waiting.has(s.id)) ?? false;
-    },
   };
 }
 
@@ -162,9 +157,80 @@ export interface RowActions {
  * copy the chat id); nothing that acts on the gateway (rename, delete, mute) or needs its chat on screen here
  * (Open beside: both panes are the gateway in use's, D114).
  */
-export function rowActions(gatewayId: string, openId: string | null): RowActions {
+export function rowActions(gatewayId: string | null, openId: string | null): RowActions {
   const open = gatewayId === openId;
   return { switches: !open, pin: true, done: true, copyId: true, openBeside: open, rename: open, delete: open, mute: open };
+}
+
+/** A row's menu item, by the id the menu, the swipe and VoiceOver's actions use for it. */
+export type RowMenuId = 'open' | 'beside' | 'pin' | 'done' | 'mute' | 'unmute' | 'rename' | 'copyId' | 'delete';
+
+/**
+ * A row's menu, in order, from what it offers (`rowActions`): the screen draws the long-press menu, the swipe and
+ * VoiceOver's actions from this alone, so another gateway's row can never offer what acts on that gateway. Done is
+ * not offered on a pinned chat (Unpin is); Open beside only where there is room for it; Mute or Unmute by whether
+ * the chat is muted.
+ */
+export function rowMenu(can: RowActions, o: { pinned: boolean; muted: boolean; besideRoom: boolean }): RowMenuId[] {
+  const ids: RowMenuId[] = ['open'];
+  if (can.openBeside && o.besideRoom) ids.push('beside');
+  if (can.pin) ids.push('pin');
+  if (can.done && !o.pinned) ids.push('done');
+  if (can.mute) ids.push(o.muted ? 'unmute' : 'mute');
+  if (can.rename) ids.push('rename');
+  if (can.copyId) ids.push('copyId');
+  if (can.delete) ids.push('delete');
+  return ids;
+}
+
+/**
+ * What a tap on a row does: open the chat on the gateway in use, or switch to the row's gateway first. While an
+ * approval sheet is up (iPad, D114) another gateway's row does nothing: the switch would start the Chats screen
+ * over and take both panes, the sheet's chat included, off screen.
+ */
+export function rowTap(gatewayId: string, openId: string | null, sheetUp: boolean): 'open' | 'switch' | 'ignore' {
+  if (gatewayId === openId) return 'open';
+  return sheetUp ? 'ignore' : 'switch';
+}
+
+/**
+ * The header pill: the gateway filter, and, when it shows another gateway than the one in use, the one in use as
+ * well ("Lab · using Home"), since the pill's dot is its connection and New chat starts there. The label says both.
+ */
+export function hostPill(host: HostFilter, marks: ReadonlyMap<string, HostMark>, openMark: HostMark): { text: string; label: string } {
+  const shown = hostFilterLabel(host, marks);
+  const other = host !== 'all' && host.gatewayId !== openMark.gatewayId && marks.has(host.gatewayId);
+  return { text: other ? `${shown} · using ${openMark.text}` : shown, label: `Showing ${shown}. Using ${openMark.text}` };
+}
+
+/**
+ * The gateway filter for the Needs you quick action (D96): the rows it points the person at are the gateway in
+ * use's, so a filter showing only another gateway goes back to every gateway. Otherwise it is kept.
+ */
+export function needsQuickHost(host: HostFilter, openId: string): HostFilter {
+  return host !== 'all' && host.gatewayId !== openId ? 'all' : host;
+}
+
+/**
+ * The empty list under another gateway's filter, by its watch report: not checked yet (or its marks not read)
+ * reads "to show yet"; signed out or out of reach says what brings its chats back, never "yet" beside the quiet
+ * line that says it cannot be checked; ready and empty says so, "else" when its chats are all under Needs you.
+ */
+export function otherGatewayEmpty(mark: string, report: WatchReport | undefined, marksRead: boolean, waitingShown: number): string {
+  if (report?.state === 'signedOut') return `Sign in to ${mark} again to see its chats.`;
+  if (report?.state === 'unreachable') return `${mark}’s chats show here once it answers.`;
+  if (report?.state !== 'ready' || !marksRead) return `No chats from ${mark} to show yet.`;
+  return waitingShown > 0 ? `Nothing else from ${mark}.` : `No chats from ${mark}.`;
+}
+
+/**
+ * A line with Try again when the gateway in use's listing failed but other gateways' rows fill the list, so the
+ * empty state (which says it) never shows. None with one gateway saved, with nothing listed (the empty state
+ * says it), or while the filter hides the gateway in use.
+ */
+export function openListingRetry(o: { failed: boolean; rows: number; openShown: boolean; openMark: HostMark | null }): string | null {
+  if (!o.failed || o.rows === 0 || !o.openShown || !o.openMark) return null;
+  return `Couldn’t load the chats on ${o.openMark.text}.`;
 }
 
 /** New chat starts on the gateway in use: named once two or more are saved (`openMark`), as before otherwise. */

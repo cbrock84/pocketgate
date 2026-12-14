@@ -45,6 +45,32 @@ describe('Done (D87)', () => {
   });
 });
 
+describe('reading the saved marks', () => {
+  it('`loaded` settles once both the Done marks and the pins are read, so nothing is judged before then', async () => {
+    let doneIn!: (v: Record<string, string>) => void;
+    let pinsIn!: (v: string[]) => void;
+    const marks = new ChatMarks(() => undefined, {
+      load: () => new Promise((r) => (doneIn = r)),
+      save: () => undefined,
+      loadPins: () => new Promise((r) => (pinsIn = r)),
+      savePins: () => undefined,
+    });
+    let loaded = false;
+    void marks.loaded.then(() => (loaded = true));
+    doneIn({});
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(loaded).toBe(false);
+    pinsIn([]);
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(loaded).toBe(true);
+  });
+
+  it('settles when a read fails, or with no store at all: unreadable marks are none', async () => {
+    await expect(new ChatMarks(() => undefined, { load: () => Promise.reject(new Error('x')), save: () => undefined }).loaded).resolves.toBeUndefined();
+    await expect(new ChatMarks(() => undefined).loaded).resolves.toBeUndefined();
+  });
+});
+
 describe('pins (1.2.x)', () => {
   const none = () => false;
 

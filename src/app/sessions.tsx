@@ -60,8 +60,23 @@ import { onPendingQuick, takePendingQuick } from '../platform/quickActions';
 import { useApprovalHost, useApprovalOwner, useChats, useGateway, useGatewayContext, useGatewayScope, useWatchedNeeds } from '../platform/GatewayProvider';
 import { setHostFilter, useHostFilter } from '../platform/hostFilter';
 import { useWatchedMarks } from '../platform/watchedMarks';
-import { watchedOpen, type WatchLine, type WatchedWaiting } from '../core/gatewayWatch';
-import { ALL_GATEWAYS_LABEL, chatsAcross, hostFilterLabel, newChatLabel, rowActions, searchPlaceholder, type AcrossView } from '../core/chatsAcross';
+import { failedSwitchClears, watchedOpen, type WatchLine, type WatchedWaiting } from '../core/gatewayWatch';
+import {
+  ALL_GATEWAYS_LABEL,
+  chatsAcross,
+  hostFilterLabel,
+  hostPill,
+  needsQuickHost,
+  newChatLabel,
+  openListingRetry,
+  otherGatewayEmpty,
+  rowActions,
+  rowMenu,
+  rowTap,
+  searchPlaceholder,
+  type AcrossView,
+  type RowMenuId,
+} from '../core/chatsAcross';
 import type { HostFilter, HostMark, MergedRow, WaitingRow } from '../core/multiGateway';
 import { Button } from '../ui/Button';
 import { ChatPane, type BesideChoice, type ComposerHandle } from '../ui/ChatPane';
@@ -119,6 +134,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const twoPane = mode === 'twoPane';
   const appearance = useAppearance();
   const params = useLocalSearchParams<{ open?: string; title?: string; scope?: string }>();
+  // The params as they are now, for a switch that fails after a later tap set them again.
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
   // A chat handed over from the full-screen route names the gateway it belongs to. The route's params outlive a
   // switch (D102), so a chat id from another gateway, or another address, is never opened, or sent to, here.
   const handedOver = handedOverChat(params, scope);
@@ -516,12 +534,20 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   // appears as it does today. The chat is handed over under the scope it will have, so no other list opens it.
   // The same for a row of another gateway in the merged Chats list (D123). On iPad the panes belong to the gateway
   // in use (D114): the switch starts this screen over, and the chat opens in the first pane of the new one.
+  // While an approval sheet is up (iPad) a switch would take both panes, the sheet's chat included, off screen:
+  // another gateway's row does nothing then (`rowTap`), and says why.
   const openOnGateway = (gatewayId: string, sessionId: string, title: string | null) => {
+    if (rowTap(gatewayId, openId, sheetPaneRef.current !== null) === 'ignore') {
+      haptic.error();
+      AccessibilityInfo.announceForAccessibility('Answer the approval first, or choose Decide later.');
+      return;
+    }
     const target = watchedOpen(book, gatewayId, sessionId);
     if (!target) return;
     router.setParams({ open: target.sessionId, title: title ?? '', scope: target.scope });
     switchTo(target.gatewayId).catch(() => {
-      router.setParams({ open: undefined, title: undefined, scope: undefined });
+      // Only this tap's handover is taken back: a later tap may have set its own while this switch was failing.
+      if (failedSwitchClears(paramsRef.current, target)) router.setParams({ open: undefined, title: undefined, scope: undefined });
       Alert.alert('Not switched', 'Couldn’t open that gateway. Unlock this device and try again.');
     });
   };
@@ -544,14 +570,22 @@ function ChatsScreen({ scope }: { scope: string | null }) {
       if (node) AccessibilityInfo.setAccessibilityFocus(node);
       return;
     }
+    // The rows it points at are the gateway in use's: a filter showing only another gateway goes back to every
+    // gateway, so they are on screen (`needsQuickHost`).
+    if (openId !== null) {
+      const host = needsQuickHost(hostChoice, openId);
+      if (host !== hostChoice) setHostFilter(host);
+    }
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
     setLookForNeeds(true);
   }, [quickTick]);
   useEffect(() => {
     if (!lookForNeeds || sessions === null) return;
     setLookForNeeds(false);
-    if (pending.length === 0) setQuickNote('Nothing needs you right now.');
-    else AccessibilityInfo.announceForAccessibility(`${pending.length} ${pending.length === 1 ? 'chat needs' : 'chats need'} you.`);
+    // What Needs you shows: the gateway in use's rows and the watched gateways' (both under the filter now set).
+    const shown = (openShown ? pending.length : 0) + watchedNeeds.rows.length;
+    if (shown === 0) setQuickNote('Nothing needs you right now.');
+    else AccessibilityInfo.announceForAccessibility(`${shown} ${shown === 1 ? 'chat needs' : 'chats need'} you.`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lookForNeeds, sessions]);
   // Pinned chats lead the list in pin order (1.2.x); one waiting on the person shows under Needs you instead, once.
@@ -655,6 +689,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     return (
       <SessionRow
         item={item}
+        menu={rowMenu(can, { pinned, muted: false, besideRoom: false })}
         pinned={pinned}
         host={host.text}
         switches={can.switches}
@@ -686,6 +721,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     ) : (
     <SessionRow
       item={item}
+      menu={rowMenu(rowActions(gatewayId ?? openId, openId), { pinned, muted: chats.marks.mutedUntil(item.id) !== null, besideRoom: canOpenBeside(split, item.id, besidePossible) })}
       pinned={pinned}
       host={host?.text}
       title={titleOf(item.id)}
@@ -750,6 +786,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           ...withDayHeaders(rest, new Date()),
         ];
   const listedCount = across ? across.counts.all : (sessions?.length ?? 0);
+  const openRetry = searching ? null : openListingRetry({ failed: sessions === null && error !== null, rows: rows.length, openShown, openMark: across?.openMark ?? null });
 
   const header = (
     <View style={styles.header}>
@@ -758,7 +795,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           Chats
         </Text>
         <GatewaySwitcher reconnecting={chats.anyReconnecting()} across={across} onHost={chooseHost}>
-          <StatusPill demo={gateway.kind === 'demo'} name={across ? hostFilterLabel(across.host, across.marks) : gatewayName} reconnecting={chats.anyReconnecting()} />
+          {/* Its dot is the gateway in use's connection: under another gateway's filter it names that one too. */}
+          <StatusPill demo={gateway.kind === 'demo'} name={across ? hostPill(across.host, across.marks, across.openMark).text : gatewayName} reconnecting={chats.anyReconnecting()} />
         </GatewaySwitcher>
       </View>
       {canSearch ? (
@@ -829,6 +867,14 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           {error}
         </Text>
       ) : null}
+      {/* The gateway in use's listing failed while other gateways' rows fill the list, so the empty state that
+          offers Try again never shows: offer it here. */}
+      {openRetry ? (
+        <View style={styles.retryLine}>
+          <Text style={styles.retryText}>{openRetry}</Text>
+          <Button label="Try again" variant="secondary" compact onPress={() => void load()} />
+        </View>
+      ) : null}
       {!searching && ((openShown && pending.length > 0) || watchedNeeds.rows.length > 0 || watchedNeeds.lines.length > 0) ? (
         <View style={styles.section}>
           <View accessible accessibilityRole="header" style={styles.sectionHead}>
@@ -883,8 +929,11 @@ function ChatsScreen({ scope }: { scope: string | null }) {
             ) : doneRows.length > 0 ? (
               <Text style={styles.empty}>All caught up.</Text>
             ) : !searching && across && across.host !== 'all' && across.host.gatewayId !== openId ? (
-              // Another gateway's chats arrive with its next check, about once a minute (D122).
-              <Text style={styles.empty}>{`No chats from ${hostFilterLabel(across.host, across.marks)} to show yet.`}</Text>
+              // Another gateway's chats arrive with its next check, about once a minute (D122); signed out or out of
+              // reach, the text says what brings them back rather than "yet" beside its quiet line.
+              <Text style={styles.empty}>
+                {otherGatewayEmpty(hostFilterLabel(across.host, across.marks), watched.get(across.host.gatewayId), watchedMarks.get(across.host.gatewayId) !== undefined, watchedNeeds.rows.length)}
+              </Text>
             ) : !searching && typeof shownFilter === 'object' && sessions !== null ? (
               // Its chats are all under Needs you, or the listing moved on since it was chosen.
               <Text style={styles.empty}>Nothing else in this project.</Text>
@@ -1067,6 +1116,7 @@ interface Need {
 
 function SessionRow({
   item,
+  menu,
   pinned,
   host,
   switches,
@@ -1089,6 +1139,11 @@ function SessionRow({
   onUnmute,
 }: {
   item: SessionSummary;
+  /**
+   * What the row offers, in order (`rowMenu`, from `rowActions`): the long-press menu, the swipe and VoiceOver's
+   * actions are drawn from this alone, so another gateway's row never offers what acts on that gateway (D123).
+   */
+  menu: readonly RowMenuId[];
   /** Pinned (1.2.x): Done is not offered, Unpin is. */
   pinned: boolean;
   /** The row's gateway, by its mark, once two or more gateways are saved (D123). */
@@ -1124,7 +1179,10 @@ function SessionRow({
   const facts = host ? [host, ...rowFacts(item)] : rowFacts(item);
   const muted = mutedUntil ? mutedLabel(mutedUntil) : null;
   const doneLabel = done ? 'Not done' : 'Mark done';
+  const has = (id: RowMenuId) => menu.includes(id);
   const pick = (id: string) => {
+    if (id !== 'open' && !id.startsWith('mute.') && !has(id as RowMenuId)) return;
+    if (id.startsWith('mute.') && !has('mute')) return;
     if (id === 'delete') onDelete?.();
     else if (id === 'rename') onRename?.();
     else if (id === 'done') onDone();
@@ -1139,53 +1197,41 @@ function SessionRow({
     // Swipe left for the quick path. Long press on touch, or a secondary click with a trackpad or mouse, opens a native menu.
     <SwipeRow
       actions={[
-        pinned ? { label: 'Unpin', onPress: onPin } : { label: done ? 'Not done' : 'Done', onPress: onDone },
-        ...(onDelete ? [{ label: 'Delete', destructive: true, onPress: onDelete }] : []),
+        ...(pinned ? [{ label: 'Unpin', onPress: onPin }] : has('done') ? [{ label: done ? 'Not done' : 'Done', onPress: onDone }] : []),
+        ...(has('delete') && onDelete ? [{ label: 'Delete', destructive: true, onPress: onDelete }] : []),
       ]}
     >
     <MenuView
       shouldOpenOnLongPress
-      actions={[
-        { id: 'open', title: 'Open' },
-        ...(onOpenBeside ? [{ id: 'beside', title: 'Open beside', image: 'rectangle.split.2x1' }] : []),
-        pinned ? { id: 'pin', title: 'Unpin', image: 'pin.slash' } : { id: 'pin', title: 'Pin', image: 'pin' },
-        ...(pinned ? [] : [{ id: 'done', title: doneLabel, image: 'checkmark.circle' }]),
-        ...(!onMute
-          ? []
-          : mutedUntil
-            ? [{ id: 'unmute', title: 'Unmute alerts', image: 'bell' }]
-            : [
-                {
-                  id: 'mute',
-                  title: 'Mute alerts',
-                  image: 'bell.slash',
-                  subtitle: 'Still shows under Needs you',
-                  subactions: MUTE_CHOICES.map((c) => ({ id: `mute.${c.id}`, title: c.label })),
-                },
-              ]),
-        ...(onRename ? [{ id: 'rename', title: 'Rename' }] : []),
-        ...(onCopyId ? [{ id: 'copyId', title: 'Copy chat ID', image: 'doc.on.doc' }] : []),
-        ...(onDelete ? [{ id: 'delete', title: 'Delete', attributes: { destructive: true } }] : []),
-      ]}
+      actions={menu.map((id) => {
+        if (id === 'beside') return { id, title: 'Open beside', image: 'rectangle.split.2x1' };
+        if (id === 'pin') return pinned ? { id, title: 'Unpin', image: 'pin.slash' } : { id, title: 'Pin', image: 'pin' };
+        if (id === 'done') return { id, title: doneLabel, image: 'checkmark.circle' };
+        if (id === 'unmute') return { id, title: 'Unmute alerts', image: 'bell' };
+        if (id === 'mute')
+          return { id, title: 'Mute alerts', image: 'bell.slash', subtitle: 'Still shows under Needs you', subactions: MUTE_CHOICES.map((c) => ({ id: `mute.${c.id}`, title: c.label })) };
+        if (id === 'rename') return { id, title: 'Rename' };
+        if (id === 'copyId') return { id, title: 'Copy chat ID', image: 'doc.on.doc' };
+        if (id === 'delete') return { id, title: 'Delete', attributes: { destructive: true } };
+        return { id, title: 'Open' };
+      })}
       onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}
     >
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={[sessionRowLabel({ title, status, draft, when, preview, unread, facts }), pinned ? 'pinned' : null, muted].filter(Boolean).join(', ')}
         accessibilityState={{ selected }}
-        accessibilityActions={[
-          ...(onOpenBeside ? [{ name: 'beside', label: 'Open beside' }] : []),
-          { name: 'pin', label: pinned ? 'Unpin chat' : 'Pin chat' },
-          ...(pinned ? [] : [{ name: 'done', label: done ? 'Not done' : 'Mark chat done' }]),
-          ...(!onMute
-            ? []
-            : mutedUntil
-              ? [{ name: 'unmute', label: 'Unmute alerts' }]
-              : MUTE_CHOICES.map((c) => ({ name: `mute.${c.id}`, label: `Mute alerts ${c.label.toLowerCase()}` }))),
-          ...(onRename ? [{ name: 'rename', label: 'Rename chat' }] : []),
-          ...(onCopyId ? [{ name: 'copyId', label: 'Copy chat ID' }] : []),
-          ...(onDelete ? [{ name: 'delete', label: 'Delete chat' }] : []),
-        ]}
+        accessibilityActions={menu.flatMap((id) => {
+          if (id === 'open') return [];
+          if (id === 'beside') return [{ name: id, label: 'Open beside' }];
+          if (id === 'pin') return [{ name: id, label: pinned ? 'Unpin chat' : 'Pin chat' }];
+          if (id === 'done') return [{ name: id, label: done ? 'Not done' : 'Mark chat done' }];
+          if (id === 'unmute') return [{ name: id, label: 'Unmute alerts' }];
+          if (id === 'mute') return MUTE_CHOICES.map((c) => ({ name: `mute.${c.id}`, label: `Mute alerts ${c.label.toLowerCase()}` }));
+          if (id === 'rename') return [{ name: id, label: 'Rename chat' }];
+          if (id === 'copyId') return [{ name: id, label: 'Copy chat ID' }];
+          return [{ name: id, label: 'Delete chat' }];
+        })}
         onAccessibilityAction={(e) => pick(e.nativeEvent.actionName)}
         accessibilityHint={switches ? 'Switches to that gateway' : undefined}
         onPress={() => (swipeJustHappened() ? undefined : onOpen())}
@@ -1311,7 +1357,7 @@ function GatewaySwitcher({
     switchTo(target).catch(() => Alert.alert('Not switched', 'Couldn’t open that gateway. Unlock this device and try again.'));
   };
   if (across) {
-    const label = hostFilterLabel(across.host, across.marks);
+    const pill = hostPill(across.host, across.marks, across.openMark);
     const markOf = (id: string) => across.marks.get(id)?.text ?? '';
     const chosen = (id: string) => across.host !== 'all' && across.host.gatewayId === id;
     return (
@@ -1344,7 +1390,7 @@ function GatewaySwitcher({
         <View
           accessible
           accessibilityRole="button"
-          accessibilityLabel={`Showing ${label}${current ? `. In use: ${across.openMark.text}` : ''}${reconnecting ? ', reconnecting' : ''}`}
+          accessibilityLabel={`${pill.label}${reconnecting ? ', reconnecting' : ''}`}
           accessibilityLiveRegion={reconnecting ? 'polite' : 'none'}
           accessibilityHint="Opens a menu to show one gateway’s chats or switch gateways"
           style={styles.pillTarget}
@@ -1523,6 +1569,8 @@ const useStyles = themed((t) =>
     backgroundColor: t.amberBg,
   },
   needsTitle: { fontFamily: font.bold, fontSize: 16, color: t.text },
+  retryLine: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  retryText: { flex: 1, fontFamily: font.regular, fontSize: 14, color: t.muted },
   watchLine: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
   watchLineText: { fontFamily: font.medium, fontSize: 13, color: t.muted },
   needsCommand: { fontSize: 13, color: t.needsCommand },

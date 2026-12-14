@@ -6,6 +6,7 @@ import type { LiveSession, SessionSummary } from '../gateway';
 import { chatScope, emptyBook, enterDemo, leave, saveGateway, switchGateway, updateTokens, type GatewayBook, type SavedGateway } from '../gatewayBook';
 import { GatewaySwitch, type OpenGateway } from '../gatewaySwitch';
 import {
+  failedSwitchClears,
   GatewayWatcher,
   pruneWatched,
   releasesWatch,
@@ -234,6 +235,46 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     expect(delays).toEqual([2 * WATCH_EVERY_MS, 4 * WATCH_EVERY_MS]);
     expect(calls.filter((c) => c === 'list')).toHaveLength(WATCH_MAX_FAILURES);
     expect(last()).toEqual({ state: 'unreachable', waiting: null, stopped: true });
+  });
+
+  it('keeps the last ready list through one failed check, and drops it on the second in a row', async () => {
+    let fail = false;
+    const { client } = fakeClient({ list: () => (fail ? Promise.reject(new HermesError('Could not reach the gateway.')) : Promise.resolve([chat('s1', 1)])) });
+    const { w, t, last } = watch(client);
+    w.start();
+    await settle();
+    const good = last()!;
+    expect(good.state).toBe('ready');
+    fail = true;
+    t.fire();
+    await settle();
+    // One blip: the rows stay, and the next check backs off as any failure.
+    expect(last()).toEqual(good);
+    expect(t.pending.map((p) => p.ms)).toEqual([2 * WATCH_EVERY_MS]);
+    t.fire();
+    await settle();
+    expect(last()).toEqual({ state: 'unreachable', waiting: null, stopped: false });
+    // Working again, then one more blip: held again, since the count starts over.
+    fail = false;
+    t.fire();
+    await settle();
+    expect(last()?.state).toBe('ready');
+    fail = true;
+    t.fire();
+    await settle();
+    expect(last()?.state).toBe('ready');
+  });
+
+  it('a sign-in that expired is never held: signed out at once, with no list kept', async () => {
+    let fail = false;
+    const { client } = fakeClient({ list: () => (fail ? Promise.reject(new HermesError('Forbidden.', 401)) : Promise.resolve([chat('s1', 1)])) });
+    const { w, t, last } = watch(client);
+    w.start();
+    await settle();
+    fail = true;
+    t.fire();
+    await settle();
+    expect(last()).toEqual({ state: 'signedOut', waiting: null, stopped: true });
   });
 
   it('a check that works again after a failure is ready, and back to every minute', async () => {
@@ -835,6 +876,16 @@ describe('watchedOpen: a tap on a watched row', () => {
 
   it('nothing for a gateway no longer saved', () => {
     expect(watchedOpen(onHome, 'gw-gone', 's9')).toBeNull();
+  });
+
+  it('a switch that fails takes back only its own handover, never one a later tap made', () => {
+    const target = { gatewayId: labId, sessionId: 's9', scope: 'lab-scope' };
+    expect(failedSwitchClears({ open: 's9', scope: 'lab-scope' }, target)).toBe(true);
+    // A later tap on another gateway's row, or another chat on the same gateway, owns the params now.
+    expect(failedSwitchClears({ open: 'v1', scope: 'vps-scope' }, target)).toBe(false);
+    expect(failedSwitchClears({ open: 's8', scope: 'lab-scope' }, target)).toBe(false);
+    // Already cleared: nothing to take back.
+    expect(failedSwitchClears({}, target)).toBe(false);
   });
 });
 
