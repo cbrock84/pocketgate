@@ -77,6 +77,10 @@ describe('sessionRowLabel', () => {
   it('leaves out what is not there', () => {
     expect(sessionRowLabel({ title: null, status: null, draft: false, when: '', preview: null })).toBe('Untitled chat');
   });
+
+  it('says a chat is unread right after its title (1.3)', () => {
+    expect(sessionRowLabel({ title: 'Disk check', status: 'working', draft: false, when: '2h', preview: null, unread: true })).toBe('Disk check, unread, working, 2h');
+  });
 });
 
 describe('pollFailed (D54)', () => {

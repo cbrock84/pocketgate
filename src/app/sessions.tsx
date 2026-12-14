@@ -1,12 +1,14 @@
 import { MenuView } from '@react-native-menu/menu';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, findNodeHandle, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { prefetchOrder } from '../core/transcriptCache';
+import { ListingQueue } from '../core/chatSeen';
 import { MUTE_CHOICES, muteSeconds, mutedLabel, type MuteChoice } from '../core/chatMarks';
+import { CHAT_FILTERS, chatGroups, filterCounts, type ChatFilter, type GroupInput } from '../core/chatFilters';
 import { shortWhen, withDayHeaders } from '../core/dayGroups';
 import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { ChatStatus } from '../core/chatStore';
@@ -171,18 +173,37 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     };
   }, [query, canSearch, gateway]);
 
-  const load = useCallback(async () => {
-    try {
-      const list = await gateway.listSessions();
-      setSessions(list);
-      chats.marks.prune(list);
-      setError(null);
-      // The chats most likely opened next read ahead, in memory only and never resuming a run (1.2.x).
-      chats.prefetch(prefetchOrder(list, chats.marks.pinnedIds()));
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }, [gateway, chats]);
+  // One listing at a time: returning from a chat both refocuses this list and asks for a listing (D109).
+  // Refreshing shares a listing in flight; closing a chat queues one behind it (`ListingQueue`).
+  const listings = useMemo(
+    () =>
+      new ListingQueue(async () => {
+        // A listing queued behind one in flight can start after Forget or a switch: never call the old
+        // gateway again or write its marks back.
+        if (!chats.alive) return false;
+        try {
+          const list = await gateway.listSessions();
+          if (!chats.alive) return false;
+          setSessions(list);
+          chats.marks.prune(list);
+          chats.seen.noteList(list);
+          setError(null);
+          // The chats most likely opened next read ahead, in memory only and never resuming a run (1.2.x).
+          chats.prefetch(prefetchOrder(list, chats.marks.pinnedIds()));
+          return true;
+        } catch (e) {
+          setError((e as Error).message);
+          return false;
+        }
+      }),
+    [gateway, chats],
+  );
+  const load = useCallback((): Promise<boolean> => listings.run(), [listings]);
+
+  // Closing a chat (a phone going back, or another chat taking the pane) lists again, so Unread takes the
+  // closed chat as it ended up, and nothing that arrives later (D109). That listing starts after the close:
+  // one already in flight may have read the chat before the person's reply landed.
+  useEffect(() => chats.seen.listWith(() => listings.run(true)), [chats, listings]);
 
   useFocusEffect(
     useCallback(() => {
@@ -192,6 +213,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     }, [load, chats, gateway]),
   );
   const [showDone, setShowDone] = useState(false);
+  // All, Unread or Working (1.3). Needs you shows above the list under every filter.
+  const [filter, setFilter] = useState<ChatFilter>('all');
 
   // In two-pane mode the list stays on screen: refresh it when the open chat's
   // run starts or ends, so its title and preview follow the conversation.
@@ -314,9 +337,20 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lookForNeeds, sessions]);
   // Pinned chats lead the list in pin order (1.2.x); one waiting on the person shows under Needs you instead, once.
-  const pinnedChats = searching ? [] : chats.marks.pinned(sessions ?? [], (id) => waiting.has(id));
-  const doneChats = searching ? [] : (sessions ?? []).filter((s) => !waiting.has(s.id) && chats.marks.isDone(s, chats.statusOf(s.id) === 'needs'));
-  const rest = searching ? results : (sessions ?? []).filter((s) => !waiting.has(s.id) && !doneChats.includes(s) && !chats.marks.isPinned(s.id));
+  // Filters (1.3) narrow the pinned chats and the list the same way; src/core/chatFilters.ts has the rules.
+  const groupInput: GroupInput<SessionSummary> = {
+    sessions: sessions ?? [],
+    pinnedIds: chats.marks.pinnedIds(),
+    waiting: (id) => waiting.has(id),
+    working: (id) => chats.statusOf(id) === 'working',
+    done: (s) => chats.marks.isDone(s, chats.statusOf(s.id) === 'needs'),
+    unread: (s) => chats.seen.isUnread(s),
+  };
+  const groups = chatGroups(groupInput, filter);
+  const counts = filterCounts(groupInput);
+  const pinnedChats = searching ? [] : groups.pinned;
+  const doneChats = searching ? [] : groups.done;
+  const rest = searching ? results : groups.rest;
 
   function markDone(s: SessionSummary) {
     // Needs you outranks Done (D87): a waiting chat is never tidied away.
@@ -324,8 +358,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
       Alert.alert('This chat is waiting on you', 'Answer it first.');
       return;
     }
-    // Done is not offered on a pinned chat; the store refuses it too.
-    if (!chats.marks.markDone(s)) return;
+    // Done is not offered on a pinned chat; the store refuses it too. Done also marks the chat read.
+    if (!chats.markDone(s)) return;
     haptic.light();
   }
 
@@ -367,6 +401,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
       pinned={pinned}
       title={titleOf(item.id)}
       status={chats.statusOf(item.id)}
+      unread={chats.seen.isUnread(item)}
       draft={chats.hasDraft(item.id)}
       preview={rowPreview(item, chats.get(item.id).items)}
       selected={twoPane && selected?.id === item.id}
@@ -440,6 +475,32 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           style={styles.search}
         />
       ) : null}
+      {!searching && sessions !== null && (sessions.length > 0 || filter !== 'all') ? (
+        <View accessibilityRole="tablist" style={styles.filters}>
+          {CHAT_FILTERS.map((f) => {
+            const on = filter === f.id;
+            const count = f.id === 'all' ? null : counts[f.id];
+            return (
+              <Pressable
+                key={f.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: on }}
+                accessibilityLabel={count === null ? f.label : `${f.label}, ${count}`}
+                onPress={() => {
+                  haptic.tap();
+                  setFilter(f.id);
+                }}
+                style={styles.filterTarget}
+              >
+                <Text style={[styles.filterChip, on && styles.filterChipOn]} maxFontSizeMultiplier={1.6}>
+                  {f.label}
+                  {count ? ` ${count}` : ''}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      ) : null}
       <UpdateNoticeLine notices={updates} onPress={() => router.push('/settings')} />
       {copied ? (
         <Text accessibilityLiveRegion="polite" style={styles.copied}>
@@ -491,7 +552,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
             />
           }
           ListEmptyComponent={
-            doneChats.length > 0 ? (
+            !searching && filter !== 'all' && sessions !== null ? (
+              <Text style={styles.empty}>{filter === 'unread' ? 'No unread chats.' : 'No chats are working.'}</Text>
+            ) : doneChats.length > 0 ? (
               <Text style={styles.empty}>All caught up.</Text>
             ) : searching ? (
               <Text style={styles.empty}>No chats match.</Text>
@@ -630,6 +693,7 @@ function SessionRow({
   title,
   preview,
   status,
+  unread,
   draft,
   selected,
   mutedUntil,
@@ -649,6 +713,8 @@ function SessionRow({
   title: string | null;
   preview: string | null;
   status: ChatStatus | null;
+  /** Moved since it was last on screen here (1.3, D109). */
+  unread: boolean;
   draft: boolean;
   selected: boolean;
   mutedUntil: Date | null;
@@ -709,7 +775,7 @@ function SessionRow({
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[sessionRowLabel({ title, status, draft, when, preview }), pinned ? 'pinned' : null, muted].filter(Boolean).join(', ')}
+        accessibilityLabel={[sessionRowLabel({ title, status, draft, when, preview, unread }), pinned ? 'pinned' : null, muted].filter(Boolean).join(', ')}
         accessibilityState={{ selected }}
         accessibilityActions={[
           { name: 'pin', label: pinned ? 'Unpin chat' : 'Pin chat' },
@@ -731,7 +797,8 @@ function SessionRow({
         ]}
       >
         <View style={styles.rowTop}>
-          <Text numberOfLines={1} style={styles.rowTitle}>
+          {unread ? <View style={styles.unreadDot} /> : null}
+          <Text numberOfLines={1} style={[styles.rowTitle, unread && styles.rowTitleUnread]}>
             {title || 'Untitled chat'}
           </Text>
           {status === 'needs' ? (
@@ -894,6 +961,21 @@ const useStyles = themed((t) =>
   row: { paddingHorizontal: 20, paddingVertical: 14, gap: 4 },
   rowTop: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   rowTitle: { flex: 1, fontFamily: font.semibold, fontSize: 16, color: t.text },
+  rowTitleUnread: { fontFamily: font.bold },
+  unreadDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.accent, marginLeft: -14, marginRight: -4 },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 4 },
+  filterTarget: { minHeight: 44, minWidth: 44, justifyContent: 'center' },
+  filterChip: {
+    fontFamily: font.semibold,
+    fontSize: 14,
+    color: t.muted,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
+    backgroundColor: t.surface,
+  },
+  filterChipOn: { color: t.bg, backgroundColor: t.text },
   statusChip: { fontFamily: font.bold, fontSize: 12, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
   statusNeeds: { color: t.amberText, backgroundColor: t.amberBg },
   statusWorking: { color: t.accent, borderWidth: 1, borderColor: t.accent, paddingVertical: 1 },

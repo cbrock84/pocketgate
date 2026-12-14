@@ -5,6 +5,7 @@ import { AppState, Platform } from 'react-native';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { initialBookRead, offerStartOver, readFailed, readStarted, readSucceeded, type BookRead } from '../core/bookRead';
+import { seenStoreUnlessDemo } from '../core/chatSeen';
 import { ChatStore } from '../core/chatStore';
 import { DashboardLogin, revokeSession, type DashboardTokens, type PkceTools } from '../core/dashboardAuth';
 import { DashboardClient } from '../core/dashboardClient';
@@ -42,6 +43,7 @@ import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
 import { clearCookies } from './cookies';
 import { draftStoreFor } from './draftStore';
 import { marksStoreFor } from './marksStore';
+import { seenStoreFor } from './seenStore';
 import { deleteBook, forgetGatewayData, loadBook, saveBook } from './profileStore';
 import { clearPendingQuick } from './quickActions';
 
@@ -155,7 +157,9 @@ type OpenOne = OpenGateway & { gateway: Gateway; chats: ChatStore };
 function openFor(book: GatewayBook, renew: (id: string, tokens: DashboardTokens, heldBy: ReadonlySet<string>) => void): OpenOne | null {
   if (book.demo) {
     const gateway = new DemoGateway();
-    return { target: 'demo', gateway, chats: new ChatStore(gateway, draftStoreFor('demo'), marksStoreFor('demo')) };
+    // No saved read marks in demo (D109, `seenStoreUnlessDemo`). Unread works in memory for the session.
+    const seen = seenStoreUnlessDemo(true, () => seenStoreFor('demo'));
+    return { target: 'demo', gateway, chats: new ChatStore(gateway, draftStoreFor('demo'), marksStoreFor('demo'), seen) };
   }
   const saved = activeGateway(book);
   if (!saved) return null;
@@ -167,7 +171,7 @@ function openFor(book: GatewayBook, renew: (id: string, tokens: DashboardTokens,
     held.add(tokens.refreshToken);
     renew(saved.id, tokens, held);
   });
-  return { target: saved, gateway, held, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id)) };
+  return { target: saved, gateway, held, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id), seenStoreUnlessDemo(false, () => seenStoreFor(saved.id))) };
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));

@@ -59,9 +59,11 @@ export function sessionRowLabel(row: {
   draft: boolean;
   when: string;
   preview: string | null;
+  /** Moved since the person last had it on screen (1.3, D109). */
+  unread?: boolean;
 }): string {
   const status = row.status === 'needs' ? 'needs you' : row.status === 'working' ? 'working' : null;
-  return [row.title || 'Untitled chat', status, row.draft ? 'has a draft' : null, row.when || null, row.preview || null]
+  return [row.title || 'Untitled chat', row.unread ? 'unread' : null, status, row.draft ? 'has a draft' : null, row.when || null, row.preview || null]
     .filter((part): part is string => !!part)
     .join(', ');
 }
