@@ -71,6 +71,26 @@ describe('ChatStore edit and resend (D75)', () => {
     await until(() => store.get(id).items.some((i) => i.kind === 'user' && i.text === 'three'));
   });
 
+  it('refuses Send as a new chat, before copying anything, on a chat that can’t fork, as the reply menu hides Branch', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const store = new ChatStore(demo);
+    const id = await chatWithTurns(demo);
+    await store.load(id);
+    let forks = 0;
+    const fork = demo.forkChat.bind(demo);
+    demo.forkChat = (...args: Parameters<DemoGateway['forkChat']>) => {
+      forks += 1;
+      return fork(...args);
+    };
+    demo.canFork = () => false;
+    await expect(store.editAsNewChat(id, userItem(store, id, 'two'), 'two, edited')).rejects.toThrow(/can’t copy this chat.*new chat/);
+    expect(forks).toBe(0);
+    // The first message has nothing before it to copy, so it still starts a plain new chat.
+    const fresh = await store.editAsNewChat(id, userItem(store, id, 'one'), 'one, edited');
+    expect(fresh.sessionId).not.toBe(id);
+    expect(forks).toBe(0);
+  });
+
   it('refuses while a reply is running, and refuses an empty edit', async () => {
     const demo = new DemoGateway({ stepMs: 0 });
     const store = new ChatStore(demo);

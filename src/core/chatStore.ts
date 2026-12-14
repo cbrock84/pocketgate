@@ -869,6 +869,10 @@ export class ChatStore {
     if (trimmed === '') throw new Error('Type the edited message first.');
     if (!this.gateway.forkChat) throw new Error('This gateway can’t make an edited copy of a chat.');
     const address = await this.locateEdit(sessionId, itemId);
+    // As the reply menu hides Branch (replyChoices): a chat whose gateway refused a copy for good.
+    if (address.count > 0 && this.gateway.canFork && !this.gateway.canFork(sessionId)) {
+      throw new Error('Your gateway can’t copy this chat, so the edit can’t go to a new chat with what came before. Copy your edited message into a new chat instead.');
+    }
     // The first message has nothing before it to keep: the edit simply starts a new chat.
     const fork =
       address.count > 0

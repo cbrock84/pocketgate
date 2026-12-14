@@ -847,6 +847,9 @@ export class DashboardClient implements Gateway {
     runtimeId: string,
     throughRowId: number | null,
   ): Promise<{ sessionId: string; title: string }> {
+    // Null only for a row Hermes would refuse: none, or not a positive whole number. Said before
+    // any fence lookup, so a compressed row costs no extra resume and gets its own sentence.
+    if (throughRowId === null) throw new HermesError(NO_ROW_TO_COPY);
     let fences = this.fences(runtimeId);
     if (!fences) {
       runtimeId = await this.runtime(socket, storedId, true);
@@ -856,7 +859,7 @@ export class DashboardClient implements Gateway {
     const requestId = newBranchRequestId();
     let body: unknown;
     for (let attempt = 0; ; attempt++) {
-      // Null only for a row Hermes would refuse: none, or not a positive whole number.
+      // Null for a row id that is not a positive whole number, or a fence that is not whole.
       const params = branchMutateParams(runtimeId, requestId, fences, throughRowId);
       if (!params) throw new HermesError(NO_ROW_TO_COPY);
       try {
@@ -888,9 +891,10 @@ export class DashboardClient implements Gateway {
       this.runtimeIds.set(child, id);
       this.noteSnapshot(socket, id, resumed);
       title = str(obj(resumed.info).title) ?? title;
-    } catch (e) {
-      if (!(e instanceof RpcError)) throw e;
-      this.runtimeIds.set(child, child); // The chat exists; the next send resumes it.
+    } catch {
+      // Any failure here (a refusal, a timeout, a dropped connection) still leaves the chat made:
+      // opening it beats an error the person would answer by tapping again into a duplicate.
+      this.runtimeIds.set(child, child); // The next send resumes it.
     }
     return { sessionId: child, title };
   }

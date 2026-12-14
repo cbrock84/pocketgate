@@ -89,6 +89,55 @@ describe('dashboard edit and resend (1.2, D75)', () => {
     expect(seen[1]).toMatchObject({ expected_revision: 12, expected_generation: 4, request_id: seen[0]!.request_id });
   });
 
+  it('keeps the fences it learned: a later branch sends the receipt\'s revision and the refusal\'s generation', async () => {
+    const server = gatewayServer();
+    const seen: Record<string, unknown>[] = [];
+    server.handlers['session.mutate'] = (p) => {
+      seen.push(p);
+      if (seen.length === 1) throw refusal('revision_conflict', { revision: 12, execution_generation: 4 });
+      return { session_id: 'local-1', operation: 'branch', revision: 13 + seen.length, execution_generation: 4, branched_session_id: 'local-2' };
+    };
+    const c = client(server);
+    await c.forkChat('local-1', 4, 13);
+    await c.forkChat('local-1', 4, 13);
+    expect(seen).toHaveLength(3);
+    // 15 from the second call's receipt; 4 from the refusal (the receipt's generation is not read).
+    expect(seen[2]).toMatchObject({ expected_revision: 15, expected_generation: 4 });
+  });
+
+  it('opens the new chat with a plain title when reading it back times out or the connection drops', async () => {
+    for (const fail of ['timeout', 'drop'] as const) {
+      const server = gatewayServer();
+      const resume = server.handlers['session.resume']!;
+      server.handlers['session.resume'] = (p, sock) => {
+        if (p.session_id !== 'local-2') return resume(p, sock);
+        if (fail === 'drop') sock.serverClose();
+        else {
+          const push = sock.push.bind(sock);
+          sock.push = () => {
+            sock.push = push; // swallow this one answer, so the call times out
+          };
+        }
+        return resume(p, sock);
+      };
+      let mutates = 0;
+      server.handlers['session.mutate'] = () => {
+        mutates += 1;
+        return { session_id: 'local-1', operation: 'branch', revision: 8, branched_session_id: 'local-2' };
+      };
+      expect(await client(server).forkChat('local-1', 4, 13)).toEqual({ sessionId: 'local-2', title: 'Branched chat' });
+      expect(mutates).toBe(1);
+    }
+  });
+
+  it('says the gateway can\'t branch, and hides Branch, when session.mutate is missing (-32601)', async () => {
+    const server = gatewayServer();
+    delete server.handlers['session.mutate'];
+    const c = client(server);
+    await expect(c.forkChat('local-1', 4, 13)).rejects.toThrow('This gateway can’t branch chats. Copy the message into a new chat instead.');
+    expect(c.canFork('local-1')).toBe(false);
+  });
+
   it('stops after one retry and says the chat changed', async () => {
     const server = gatewayServer();
     let calls = 0;
@@ -125,7 +174,7 @@ describe('dashboard edit and resend (1.2, D75)', () => {
       throw refusal('permission_denied', {});
     };
     const c2 = client(denied);
-    await expect(c2.forkChat('local-1', 4, 13)).rejects.toThrow(/can’t start new chats/);
+    await expect(c2.forkChat('local-1', 4, 13)).rejects.toThrow(/permission/);
     expect(c2.canFork('local-1')).toBe(false);
   });
 
@@ -136,6 +185,20 @@ describe('dashboard edit and resend (1.2, D75)', () => {
     };
     await expect(client(server).forkChat('local-1', 4, null)).rejects.toThrow(/compressed/);
     await expect(client(server).forkChat('local-1', 4)).rejects.toThrow(/compressed/);
+  });
+
+  it('says the part was compressed, with no second resume, when there is no row and no revision', async () => {
+    const server = gatewayServer();
+    let resumes = 0;
+    server.handlers['session.resume'] = () => {
+      resumes += 1;
+      return { session_id: 'local-1', execution_generation: 3 };
+    };
+    server.handlers['session.mutate'] = () => {
+      throw new Error('must not mutate');
+    };
+    await expect(client(server).forkChat('local-1', 4, null)).rejects.toThrow(/compressed or removed/);
+    expect(resumes).toBe(1);
   });
 
   it('resumes once more for the fences when the first snapshot had no revision', async () => {

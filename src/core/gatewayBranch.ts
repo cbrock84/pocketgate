@@ -26,7 +26,8 @@
  *   on a refusal, so the retry keeps its request id.
  * - The fences first come from `session.resume`: `revision`, `execution_generation`.
  *
- * Hermes has no regenerate, retry or undo operation for a chat. `rewind` takes the chat
+ * `session.mutate` has no regenerate, retry or undo operation (the legacy TUI's `/retry` and
+ * `/undo`, tui_gateway/methods_tools.py:730 and 816, are not used here). `rewind` takes the chat
  * back from a message in place (like Replace from here), so Regenerate is a branch before
  * the message, then the message sent again in the new chat, as on legacy sessions.
  */
@@ -91,7 +92,11 @@ export function branchRefusalText(reason: string): string {
     case 'invalid_params':
       return 'Your gateway no longer has that part of the chat as you see it: it was compressed or changed. Pull down to reload the chat, then try a newer reply.';
     case 'permission_denied':
-      return 'Your gateway’s sign-in for Pocketgate can’t start new chats, so it can’t branch this one. Copy the message into a new chat instead.';
+      return 'Your gateway didn’t give Pocketgate permission to copy this chat: its sign-in may be missing that permission on this gateway, or the chat belongs to another sign-in. Copy the message into a new chat instead.';
+    case 'unknown_execution':
+      return 'A reply in this chat was lost when your gateway restarted, and the gateway won’t copy the chat until that reply is cleared. Discard it in the Hermes app, or run hermes sessions discard on the gateway, then try again.';
+    case 'runtime_draining':
+      return 'Your gateway is restarting, so it can’t copy this chat right now. Try again in a moment.';
     case 'runtime_coordination_required':
       return 'Your gateway can’t branch this kind of chat, such as one that came from a messaging app or uses editor tools. Copy the message into a new chat instead.';
     case 'not_found':
@@ -113,7 +118,7 @@ export function refusalStopsBranching(reason: string): boolean {
 
 /** Said when the part of the chat to copy has no active stored row: Hermes copies only those. */
 export const NO_ROW_TO_COPY =
-  'Your gateway compressed that part of the chat, so it can only copy what came after. Try a newer reply, or copy the message into a new chat.';
+  'That part of the chat was compressed or removed on your gateway, so it can’t be copied from there. Try a newer reply, or copy the message into a new chat.';
 
 /** A request id for one branch; a retry after a stale-fence refusal reuses it. */
 export function newBranchRequestId(): string {

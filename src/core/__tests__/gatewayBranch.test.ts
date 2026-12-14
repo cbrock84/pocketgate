@@ -7,6 +7,7 @@ import {
   refusalFences,
   refusalReason,
   refusalStopsBranching,
+  NO_ROW_TO_COPY,
   snapshotFences,
 } from '../gatewayBranch';
 
@@ -94,7 +95,9 @@ describe('branchRefusalText', () => {
     expect(branchRefusalText('session_busy')).toMatch(/working in this chat.*finishes/);
     expect(branchRefusalText('invalid_params')).toMatch(/compressed|changed/);
     expect(branchRefusalText('invalid_params')).toMatch(/Pull down/);
-    expect(branchRefusalText('permission_denied')).toMatch(/can’t start new chats/);
+    expect(branchRefusalText('permission_denied')).toMatch(/permission.*another sign-in/);
+    expect(branchRefusalText('unknown_execution')).toMatch(/restarted.*hermes sessions discard/);
+    expect(branchRefusalText('runtime_draining')).toMatch(/restarting.*in a moment/);
     expect(branchRefusalText('runtime_coordination_required')).toMatch(/messaging app/);
     expect(branchRefusalText('not_found')).toMatch(/no longer has this chat/);
     expect(branchRefusalText('revision_conflict')).toMatch(/changed on the gateway/);
@@ -108,8 +111,15 @@ describe('refusalStopsBranching', () => {
     expect(refusalStopsBranching('permission_denied')).toBe(true);
     expect(refusalStopsBranching('runtime_coordination_required')).toBe(true);
     expect(refusalStopsBranching('unknown_method')).toBe(true);
-    for (const passing of ['session_busy', 'invalid_params', 'revision_conflict', 'stale_generation', 'not_found', 'storage_unavailable']) {
+    for (const passing of ['unknown_execution', 'runtime_draining', 'session_busy', 'invalid_params', 'revision_conflict', 'stale_generation', 'not_found', 'storage_unavailable']) {
       expect(refusalStopsBranching(passing)).toBe(false);
     }
+  });
+});
+
+describe('NO_ROW_TO_COPY', () => {
+  it('says the part was compressed or removed, and what to do instead', () => {
+    expect(NO_ROW_TO_COPY).toMatch(/compressed or removed/);
+    expect(NO_ROW_TO_COPY).toMatch(/newer reply|new chat/);
   });
 });
