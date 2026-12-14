@@ -4,7 +4,15 @@ import { ActivityIndicator, BackHandler, Platform, Pressable, ScrollView, StyleS
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { folderLabel } from '../core/chatFiles';
-import { folderChangeNote, folderChangeSummary, parentFolder, planFolderChange, type GatewayFolder } from '../core/folderChange';
+import {
+  FOLDER_CHANGE_UNAVAILABLE,
+  folderChangeNote,
+  folderChangeSummary,
+  folderRowLabel,
+  parentFolder,
+  planFolderChange,
+  type GatewayFolder,
+} from '../core/folderChange';
 import { useChats, useGateway } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { haptic } from '../ui/haptics';
@@ -33,6 +41,25 @@ export default function ChangeFolder() {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // Whether this chat's session mode can be moved at all, learned as the sheet opens (D115).
+  const [available, setAvailable] = useState<boolean | undefined>(undefined);
+
+  useEffect(() => {
+    let live = true;
+    setAvailable(undefined);
+    if (!gateway.folderChangeAvailable) {
+      setAvailable(gateway.canSetFolder?.(id) !== false);
+      return;
+    }
+    gateway.folderChangeAvailable(id).then(
+      (got) => live && setAvailable(got),
+      // Not known (the gateway didn't answer): the move itself still refuses on a gateway session.
+      () => live && setAvailable(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, [gateway, id]);
 
   useEffect(() => {
     let live = true;
@@ -116,6 +143,14 @@ export default function ChangeFolder() {
         {confirming ? 'Change working folder?' : 'Change folder'}
       </Text>
 
+      {available === false ? (
+        <View style={[styles.card, styles.note]}>
+          <Text accessibilityLiveRegion="polite" style={styles.small}>
+            {FOLDER_CHANGE_UNAVAILABLE}
+          </Text>
+        </View>
+      ) : null}
+
       {busy ? (
         <View style={[styles.card, styles.note]}>
           <Text style={styles.small}>The agent is working or waiting on you in this chat. Change the folder once it finishes.</Text>
@@ -143,7 +178,7 @@ export default function ChangeFolder() {
               {sendError}
             </Text>
           ) : null}
-          <Button label="Change folder" busy={sending} disabled={busy} onPress={change} />
+          <Button label="Change folder" busy={sending} disabled={busy || available !== true} onPress={change} />
           <Button label="Back" variant="quiet" disabled={sending} onPress={() => setConfirming(false)} />
         </View>
       ) : (
@@ -191,7 +226,7 @@ export default function ChangeFolder() {
                     <Row
                       key={f.path}
                       glyph="▸"
-                      label={f.name}
+                      label={folderRowLabel(f)}
                       chevron
                       divider={i > 0 || !!up}
                       onPress={() => {
@@ -212,7 +247,7 @@ export default function ChangeFolder() {
               ) : null}
               <Button
                 label="Use this folder"
-                disabled={busy || !plan?.ok || !gateway.setChatFolder}
+                disabled={busy || available !== true || !plan?.ok || !gateway.setChatFolder}
                 accessibilityLabel={dirLabel ? `Use this folder, ${dirLabel.full}` : 'Use this folder'}
                 onPress={() => {
                   haptic.tap();

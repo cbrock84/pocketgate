@@ -1,9 +1,25 @@
 import { describe, expect, it } from 'vitest';
 
-import { client, FakeServer, okFetch } from './fakeDashboard';
+import type { FetchLike } from '../hermesClient';
+import { client, FakeServer, okFetch, tick } from './fakeDashboard';
 
 const fail = (code: number, message = 'refused') => {
   throw Object.assign(new Error(message), { code });
+};
+
+/** The stored chat row, changeable mid-test (another client moving the chat); `null` answers 404. */
+const storedRow = (row: { cwd: string | null } | null): { fetch: FetchLike; row: { cwd: string | null } | null; set(next: { cwd: string | null } | null): void } => {
+  const state = {
+    row,
+    set(next: { cwd: string | null } | null) {
+      state.row = next;
+    },
+    fetch: (async (url: string) => {
+      if (state.row === null) return { ok: false, status: 404, text: async () => '{"detail":"Session not found"}', body: null };
+      return { ok: true, status: 200, text: async () => JSON.stringify(url.includes('/api/sessions/') ? state.row : {}), body: null };
+    }) as FetchLike,
+  };
+  return state;
 };
 
 describe('change a chat’s folder on a dashboard gateway (1.3, D115)', () => {
@@ -17,16 +33,125 @@ describe('change a chat’s folder on a dashboard gateway (1.3, D115)', () => {
     expect(call?.params).toEqual({ session_id: 'rt-1', cwd: '/srv/web' });
   });
 
-  it('names the folder it moved the chat to while that socket is open, even if the stored row still says the old one', async () => {
+  it('names the folder the stored chat says once Hermes saved the move, so a later move by another client shows up', async () => {
     const server = new FakeServer();
     server.handlers['session.resume'] = () => ({ session_id: 'rt-1', info: { cwd: '/srv/app' } });
     server.handlers['session.cwd.set'] = () => ({ cwd: '/srv/web' });
-    const c = client(server, okFetch({ '/api/sessions/s1': { cwd: '/srv/app' } }));
+    const stored = storedRow({ cwd: '/srv/app' });
+    const c = client(server, stored.fetch);
+    await c.setChatFolder('s1', '/srv/web');
+    stored.set({ cwd: '/srv/web' }); // session.cwd.set writes the stored chat (persistence.sessions.update_cwd)
+    expect(await c.chatFolder('s1')).toBe('/srv/web');
+    // Hermes Desktop moves the same chat while this socket stays open: the stored chat wins over what this app remembers.
+    stored.set({ cwd: '/srv/other' });
+    expect(await c.chatFolder('s1')).toBe('/srv/other');
+  });
+
+  it('names the folder it moved the chat to only while the stored chat has none (a chat with no saved row yet)', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1' });
+    server.handlers['session.cwd.set'] = () => ({ cwd: '/srv/web' });
+    const stored = storedRow(null);
+    const c = client(server, stored.fetch);
     await c.setChatFolder('s1', '/srv/web');
     expect(await c.chatFolder('s1')).toBe('/srv/web');
-    // A restarted Hermes may have lost the move: back to what the stored chat says.
+    stored.set({ cwd: '' });
+    expect(await c.chatFolder('s1')).toBe('/srv/web');
+    // A folder in the row Pocketgate won't use (an ssh profile's "~" path) is no folder either.
+    stored.set({ cwd: '~/elsewhere' });
+    expect(await c.chatFolder('s1')).toBe('/srv/web');
+    // A restarted Hermes may have lost the move: nothing to go on, so nothing is named.
     server.last.serverClose();
-    expect(await c.chatFolder('s1')).toBe('/srv/app');
+    expect(await c.chatFolder('s1')).toBeNull();
+  });
+
+  it('names no folder when the stored chat has one Pocketgate won’t use, rather than the one the resume named', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', info: { cwd: '/srv/app' } });
+    server.handlers['config.set'] = () => ({});
+    const c = client(server, storedRow({ cwd: '~/proj' }).fetch);
+    await c.setEffort('s1', 'low'); // resumes: Hermes names /srv/app on this socket
+    expect(await c.chatFolder('s1')).toBeNull();
+  });
+
+  it('forgets its own move once Hermes names the chat’s folder again on a later resume', async () => {
+    const server = new FakeServer();
+    let resumes = 0;
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, info: ++resumes === 1 ? {} : { cwd: '/srv/other' } });
+    server.handlers['session.cwd.set'] = () => ({ cwd: '/srv/web' });
+    const c = client(server, storedRow(null).fetch);
+    await c.setChatFolder('s1', '/srv/web');
+    await c.attach('s1', () => undefined).done; // resumes again; Hermes now says /srv/other
+    expect(resumes).toBe(2);
+    expect(await c.chatFolder('s1')).toBe('/srv/other');
+  });
+
+  it('forgets its own move when Hermes announces the chat’s folder (session.info), as it does when another client moves it', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1' });
+    server.handlers['session.cwd.set'] = () => ({ cwd: '/srv/web' });
+    const c = client(server, storedRow(null).fetch);
+    await c.setChatFolder('s1', '/srv/web');
+    expect(await c.chatFolder('s1')).toBe('/srv/web');
+    server.last.event('session.info', 'rt-other', 1, { cwd: '/srv/not-this-chat' });
+    server.last.event('session.info', 'rt-1', 2, { model: 'x' }); // no cwd: changes nothing
+    await tick();
+    expect(await c.chatFolder('s1')).toBe('/srv/web');
+    server.last.event('session.info', 'rt-1', 3, { cwd: '/srv/elsewhere' });
+    await tick();
+    expect(await c.chatFolder('s1')).toBe('/srv/elsewhere');
+  });
+
+  it('lists "@" paths in the moved folder straight after the move', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1' }); // the resume named no folder
+    server.handlers['session.cwd.set'] = () => ({ cwd: '/srv/web' });
+    const seen: Record<string, unknown>[] = [];
+    server.handlers['complete.path'] = (p) => {
+      seen.push(p);
+      return { items: [] };
+    };
+    const c = client(server, storedRow(null).fetch);
+    await c.setChatFolder('s1', '/srv/web');
+    expect(await c.completePath('s1', 'src/')).toEqual([]);
+    expect(seen[0]).toMatchObject({ session_id: 'rt-1', cwd: '/srv/web', cwd_explicit: true });
+  });
+
+  it('does not resume twice when the resume itself is refused with 4001 (no runtime id was ever learned)', async () => {
+    const server = new FakeServer();
+    let resumes = 0;
+    server.handlers['session.resume'] = () => {
+      resumes += 1;
+      return fail(4001, 'unknown keys');
+    };
+    const c = client(server);
+    await expect(c.setChatFolder('s1', '/srv/web')).rejects.toThrow();
+    expect(resumes).toBe(1);
+  });
+
+  it('says whether the chat can be moved when the sheet opens, resuming it once to learn its session mode', async () => {
+    const legacy = new FakeServer();
+    legacy.handlers['session.resume'] = () => ({ session_id: 'rt-1', info: { cwd: '/srv/app' } });
+    const a = client(legacy);
+    expect(await a.folderChangeAvailable('s1')).toBe(true);
+    expect(await a.folderChangeAvailable('s1')).toBe(true);
+    expect(legacy.last.sent.filter((f) => f.method === 'session.resume')).toHaveLength(1);
+
+    // A runtime id from the live list (session.active_list) says nothing about the session mode: resumed to learn it.
+    const listed = new FakeServer();
+    listed.handlers['session.active_list'] = () => ({ sessions: [{ id: 'rt-9', session_key: 's1', status: 'working' }] });
+    listed.handlers['session.resume'] = () => ({ session_id: 'rt-9', execution_generation: 4 });
+    const l = client(listed);
+    await l.liveSessions();
+    expect(await l.folderChangeAvailable('s1')).toBe(false);
+    expect(listed.last.sent.filter((f) => f.method === 'session.resume')).toHaveLength(1);
+
+    const gateway = new FakeServer();
+    gateway.handlers['session.resume'] = () => ({ session_id: 'rt-1', execution_generation: 2, info: { cwd: '/srv/app' } });
+    const b = client(gateway);
+    expect(await b.folderChangeAvailable('s1')).toBe(false);
+    expect(b.canSetFolder('s1')).toBe(false);
+    expect(gateway.last.sent.some((f) => f.method === 'session.cwd.set')).toBe(false);
   });
 
   it('never sends a root, relative or hidden-character folder', async () => {

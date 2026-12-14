@@ -9,9 +9,14 @@
  */
 
 import { folderLabel, relativeTo, usableFolder } from './chatFiles';
+import { hasControlCharacter } from './gatewayNames';
 import { revealHidden } from './hiddenText';
 
 export interface GatewayFolder {
+  /**
+   * The last part of `path`, the folder a press on the row opens. The `name` the gateway sent
+   * is not used: a row labelled one folder that opens another would be confirmed as the wrong one.
+   */
   name: string;
   /** Absolute path on the gateway, as `/api/fs/list` named it, without a trailing separator. */
   path: string;
@@ -40,23 +45,43 @@ export function gatewayFolders(raw: unknown, path: string): GatewayFolder[] {
   const out: GatewayFolder[] = [];
   for (const e of entries) {
     if (e === null || typeof e !== 'object') continue;
-    const { name, path: full, isDirectory } = e as Record<string, unknown>;
-    if (isDirectory !== true || typeof name !== 'string' || typeof full !== 'string') continue;
-    if (!name || /[\u0000-\u001f]/.test(name)) continue;
+    const { path: full, isDirectory } = e as Record<string, unknown>;
+    if (isDirectory !== true || typeof full !== 'string') continue;
     const rel = relativeTo(base, full);
     // One level down only, and a real folder name: no "", ".", "..", or a deeper path.
     if (!rel || rel.includes('/') || rel === '.' || rel === '..') continue;
+    // Any control character (U+0085 and U+007F too, which the path rule lets through): never drawn as a row.
+    if (hasControlCharacter(rel)) continue;
     const clean = usableFolder(trimEnd(full));
     if (!clean) continue;
-    out.push({ name, path: clean });
+    out.push({ name: rel, path: clean });
     if (out.length >= MAX_FOLDERS) break;
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
 }
 
-export function sameFolder(a: string, b: string): boolean {
-  return trimEnd(a.replace(/\\/g, '/')) === trimEnd(b.replace(/\\/g, '/'));
+/** What a folder row says: the folder's own name, with any hidden character shown as a marker. */
+export function folderRowLabel(folder: GatewayFolder): string {
+  return revealHidden(folder.name).text;
 }
+
+/** A Windows path (a drive letter, or any backslash): its file system ignores case. */
+const windowsStyle = (p: string) => /^[A-Za-z]:/.test(p) || p.includes('\\');
+
+/**
+ * Whether two paths name one folder: a trailing separator never matters, and case matters
+ * except on Windows-style paths. A POSIX gateway on a case-insensitive disk (macOS) is not
+ * guessed at: there two spellings read as different folders, and Hermes answers with the one it uses.
+ */
+export function sameFolder(a: string, b: string): boolean {
+  const norm = (p: string) => trimEnd(p.replace(/\\/g, '/'));
+  if (windowsStyle(a) || windowsStyle(b)) return norm(a).toLowerCase() === norm(b).toLowerCase();
+  return norm(a) === norm(b);
+}
+
+/** Said when the chat's session mode has no folder change yet (gateway sessions, D115). */
+export const FOLDER_CHANGE_UNAVAILABLE =
+  'Changing the folder isn’t available on this gateway’s chats yet. Start a new chat in the folder you want instead.';
 
 export type FolderPlan = { ok: true; from: string | null; to: string } | { ok: false; reason: 'unusable' | 'hidden' | 'same' };
 

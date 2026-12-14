@@ -55,7 +55,7 @@ import type {
 import { SignInExpired, type DashboardLogin } from './dashboardAuth';
 import { waitLineFor } from './waitLine';
 import type { GatewayVersions } from './updates';
-import { folderChangeRefusal, gatewayFolders, planFolderChange, type GatewayFolder } from './folderChange';
+import { FOLDER_CHANGE_UNAVAILABLE, folderChangeRefusal, gatewayFolders, planFolderChange, type GatewayFolder } from './folderChange';
 import { parseProfileRoster, type ProfileRoster } from './hermesProfiles';
 import { HermesError, Waker, toHistoryMessage, toSessionSummary, type FetchLike } from './hermesClient';
 import {
@@ -312,10 +312,12 @@ export class DashboardClient implements Gateway {
   /** Each chat's working folder, as Hermes reported it when this socket resumed the chat. "@" lists only there. */
   private readonly sessionCwds = new Map<string, { cwd: string; socket: RpcSocket }>();
   /**
-   * Folders this app moved a chat to with `session.cwd.set`, on the socket that did it (D115). While
-   * that socket is open the chat runs there even if the stored row has not caught up yet.
+   * Folders this app moved a chat to with `session.cwd.set`, on the socket that did it (D115). Used
+   * only while the stored row names no usable folder; forgotten when Hermes names the folder again.
    */
   private readonly movedFolders = new Map<string, { cwd: string; socket: RpcSocket }>();
+  /** Runtime ids whose resume answer this app read, so their session mode (gateway or legacy) is known. */
+  private readonly snapshots = new Set<string>();
   /** Where catalog names lead (aliases), read with the catalog. */
   private routes: CommandRoutes | null = null;
   /** Gateway sessions whose owner accepts `hold_queue` (owners that predate it refuse the key). */
@@ -565,20 +567,25 @@ export class DashboardClient implements Gateway {
   }
 
   /**
-   * The chat's folder: the stored session's own cwd (GET /api/sessions/{id}), else the
-   * folder Hermes named when this app resumed it on the socket that is still open. Every file route below goes
-   * through joinFolder, so nothing outside this folder is asked for.
+   * The chat's folder: the stored session's own cwd (GET /api/sessions/{id}); else a move this app
+   * made on the socket that is still open; else the folder Hermes named when this app resumed it on
+   * that socket. Every file route below goes through joinFolder, so nothing outside this folder is asked for.
    */
   async chatFolder(sessionId: string): Promise<string | null> {
-    // A move this socket made wins over the stored row while the socket is open (D115): Hermes pinned it.
-    const moved = this.movedFolders.get(sessionId);
-    if (moved && moved.socket === this.socket && !moved.socket.closed) return usableFolder(moved.cwd);
+    let rowCwd: string | null = null;
     try {
-      const cwd = str(obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}`)).cwd);
-      if (cwd?.trim()) return usableFolder(cwd);
+      rowCwd = str(obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}`)).cwd)?.trim() || null;
     } catch (e) {
       if (!(e instanceof HermesError) || e.status !== 404) throw e;
     }
+    // session.cwd.set writes the stored chat before it answers (D115), so the row is current, and it
+    // also follows a move another client made since; what this app remembers would go stale.
+    const fromRow = usableFolder(rowCwd);
+    if (fromRow) return fromRow;
+    // No saved row (a chat Hermes has not written yet), or none with a folder: a move made on this open socket.
+    const moved = this.movedFolders.get(sessionId);
+    if (moved && moved.socket === this.socket && !moved.socket.closed) return usableFolder(moved.cwd);
+    if (rowCwd) return null; // The row names a folder Pocketgate won't use: never swap in another.
     // The same guard as completePath: only a folder Hermes named on the socket that is open now.
     // After a restart Hermes no longer holds this chat's runtime, and the old folder may not be where it works.
     const where = this.sessionCwds.get(sessionId);
@@ -639,6 +646,22 @@ export class DashboardClient implements Gateway {
     this.movedFolders.delete(storedId);
   }
 
+  /**
+   * Hermes announces a chat's folder with `session.info` after any move (`session.cwd.set`,
+   * `session.workspace.move`, tui_gateway/methods_session.py), from this app or another client.
+   * That is newer than a move remembered here, so it replaces it.
+   */
+  private noteSessionInfo(socket: RpcSocket, e: RpcEvent): void {
+    if (e.type !== 'session.info') return;
+    const cwd = str(e.payload.cwd);
+    if (!cwd) return;
+    for (const [storedId, runtimeId] of this.runtimeIds) {
+      if (runtimeId !== e.sessionId) continue;
+      this.sessionCwds.set(storedId, { cwd, socket });
+      this.movedFolders.delete(storedId);
+    }
+  }
+
   /** Folders directly inside `path`, for the Change folder picker. Never the root, never a relative path. */
   async gatewayFolders(path: string): Promise<GatewayFolder[]> {
     const folder = usableFolder(path);
@@ -655,6 +678,25 @@ export class DashboardClient implements Gateway {
   }
 
   /**
+   * Whether this chat's session mode can be moved, asked when the Change folder sheet opens so a
+   * gateway session says so before anything is picked. Resumes the chat once if this app has not
+   * resumed it yet (the person has opened a sheet to act on it, as Branch does).
+   */
+  async folderChangeAvailable(sessionId: string): Promise<boolean> {
+    if (!this.canSetFolder(sessionId)) return false;
+    const socket = await this.connection();
+    const id = await this.modeKnownRuntime(socket, sessionId);
+    return !this.generations.has(id);
+  }
+
+  /** The chat's runtime id, resumed first when this app never saw its resume answer (an id from the live list says nothing about its session mode). */
+  private async modeKnownRuntime(socket: RpcSocket, storedId: string): Promise<string> {
+    const known = this.runtimeIds.get(storedId);
+    if (known && this.snapshots.has(known)) return known;
+    return this.runtime(socket, storedId, known !== undefined);
+  }
+
+  /**
    * Move the chat with Hermes's `session.cwd.set` (tui_gateway/methods_session.py): Hermes refuses
    * while a turn runs (4009) and when the folder does not exist (4017), persists the new folder on the
    * stored chat and pins it so the agent's own `cd` does not drag it elsewhere.
@@ -664,10 +706,8 @@ export class DashboardClient implements Gateway {
     if (!plan.ok) throw new HermesError('Pocketgate won’t move a chat to that folder. Pick a folder inside one the gateway listed.');
     const socket = await this.connection();
     const move = async (fresh: boolean) => {
-      const id = await this.runtime(socket, sessionId, fresh);
-      if (this.generations.has(id)) {
-        throw new HermesError('Changing the folder isn’t available on this gateway’s session setup yet. Start a new chat in the folder instead.');
-      }
+      const id = fresh ? await this.runtime(socket, sessionId, true) : await this.modeKnownRuntime(socket, sessionId);
+      if (this.generations.has(id)) throw new HermesError(FOLDER_CHANGE_UNAVAILABLE);
       return obj(await socket.call('session.cwd.set', { session_id: id, cwd: plan.to }));
     };
     let body: Json;
@@ -705,8 +745,13 @@ export class DashboardClient implements Gateway {
     }
     const [active, totals] = await Promise.all([
       this.request('GET', '/api/profiles/active').catch(() => null),
-      // limit=0: counts only (`profile_totals`), never another profile's chat rows.
-      this.request('GET', '/api/profiles/sessions?profile=all&limit=0&min_messages=1').catch(() => null),
+      // limit=0 still returns rows: _pinned_window (hermes_cli/web_routers/profiles.py) appends every
+      // profile's pinned chats. exclude_pinned is not sent: it makes Hermes read every row and count
+      // only the unpinned ones, so the counts would be wrong. The rows are dropped here, unread (D116).
+      this.request('GET', '/api/profiles/sessions?profile=all&limit=0&min_messages=1').then(
+        (body) => ({ profile_totals: obj(body).profile_totals }),
+        () => null,
+      ),
     ]);
     return parseProfileRoster(list, active, totals);
   }
@@ -834,6 +879,7 @@ export class DashboardClient implements Gateway {
               throw new HermesError(DISPOSED_MESSAGE);
             }
             this.socket = socket;
+            socket.onEvent((e) => this.noteSessionInfo(socket, e));
             return socket;
           },
           (e: Error) => {
@@ -1351,6 +1397,7 @@ export class DashboardClient implements Gateway {
   /** Gateway sessions report the run's execution generation; legacy dashboards never do. */
   /** A resume snapshot: its generation, and whether the owner knows `hold_queue` (it reports `queue_held`). */
   private noteSnapshot(runtimeId: string, resumed: Json): void {
+    this.snapshots.add(runtimeId);
     this.noteGeneration(runtimeId, resumed.execution_generation);
     if (typeof resumed.queue_held === 'boolean') this.holdsQueue.add(runtimeId);
   }

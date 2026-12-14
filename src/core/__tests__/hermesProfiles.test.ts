@@ -31,6 +31,39 @@ describe('Hermes profiles on a gateway (1.3, D116)', () => {
     expect(roster.profiles.find((p) => p.name === 'quiet')!.label).toBe('quiet');
   });
 
+  it('checks the profile’s own name and its model the same way: hidden, control and mixed-script text is never shown as if it read normally', () => {
+    const roster = parseProfileRoster(
+      {
+        profiles: [
+          { name: 'w\u200Bork', model: 'claude\u202Ex' },
+          { name: 'tab\tbed', model: 'gpt\ny' },
+          { name: 'cоder', model: 'mоdel' },
+          { name: 'plain', model: 'gpt-5' },
+        ],
+      },
+      null,
+      null,
+    );
+    const by = (name: string) => roster.profiles.find((p) => p.name === name)!;
+    for (const name of ['w\u200Bork', 'tab\tbed', 'cоder']) {
+      expect(by(name).label).toBe('Profile (name can’t be shown)');
+      expect(by(name).model).toBeNull();
+    }
+    expect(by('plain')).toMatchObject({ label: 'plain', model: 'gpt-5' });
+  });
+
+  it('cuts a long profile name or model at a whole character, never through an emoji', () => {
+    const flag = '🇬🇧'; // two code points, four UTF-16 units: one character
+    const roster = parseProfileRoster(
+      { profiles: [{ name: `${'n'.repeat(38)}${flag}${flag}${flag}`, model: `${'m'.repeat(58)}${flag}${flag}${flag}` }] },
+      null,
+      null,
+    );
+    const p = roster.profiles[0]!;
+    expect(p.label).toBe(`${'n'.repeat(38)}${flag}…`);
+    expect(p.model).toBe(`${'m'.repeat(58)}${flag}…`);
+  });
+
   it('does not guess which profile the Chats list shows when the gateway does not say', () => {
     for (const active of [null, {}, { current: 'custom' }, { current: 42 }]) {
       const roster = parseProfileRoster(PROFILES, active, null);
@@ -64,11 +97,19 @@ describe('Hermes profiles on a gateway (1.3, D116)', () => {
     expect(seen.map((s) => s.url.replace('https://dash.example.com', ''))).toEqual(['/api/profiles', '/api/profiles/active']);
   });
 
-  it('asks the all-profiles chat list for counts only (limit=0), never for rows', async () => {
+  it('asks the all-profiles chat list with limit=0 and reads only the counts, dropping the pinned chats Hermes still sends', async () => {
     const seen: { url: string; headers: Record<string, string> }[] = [];
-    await client(new FakeServer(), okFetch({ '/api/profiles': PROFILES }, seen)).profiles();
+    const answer = {
+      // _pinned_window (hermes_cli/web_routers/profiles.py) appends pinned chats past limit=0.
+      sessions: [{ id: 'other-1', profile: 'work', title: 'Pinned in work', pinned: true }],
+      profile_totals: { work: 3, default: 5 },
+    };
+    const roster = await client(new FakeServer(), okFetch({ '/api/profiles': PROFILES, '/api/profiles/sessions': answer }, seen)).profiles();
     const counts = seen.find((s) => s.url.includes('/api/profiles/sessions'));
     expect(counts?.url).toBe('https://dash.example.com/api/profiles/sessions?profile=all&limit=0&min_messages=1');
+    expect(roster.profiles.find((p) => p.name === 'work')!.chats).toBe(3);
+    expect(JSON.stringify(roster)).not.toContain('Pinned in work');
+    expect(JSON.stringify(roster)).not.toContain('other-1');
   });
 
   it('treats a gateway without profile routes (older than Hermes 1.0) as having none to show', async () => {

@@ -4,6 +4,7 @@ import {
   folderChangeNote,
   folderChangeRefusal,
   folderChangeSummary,
+  folderRowLabel,
   gatewayFolders,
   parentFolder,
   planFolderChange,
@@ -47,6 +48,44 @@ describe('change a chat’s folder (1.3)', () => {
   it('compares folders without caring about a trailing slash', () => {
     expect(sameFolder('/srv/app', '/srv/app/')).toBe(true);
     expect(sameFolder('/srv/app', '/srv/apps')).toBe(false);
+  });
+
+  it('compares Windows folders without caring about case, and every other folder with it', () => {
+    expect(sameFolder('C:\\Work\\App', 'c:\\work\\app\\')).toBe(true);
+    expect(sameFolder('C:/Work/App', 'c:\\work\\app')).toBe(true);
+    expect(sameFolder('C:/Work/App', 'c:/work/app/')).toBe(true);
+    expect(sameFolder('\\\\server\\Share\\App', '\\\\SERVER\\share\\app')).toBe(true);
+    // A Linux or macOS-style path: case is part of the name.
+    expect(sameFolder('/srv/App', '/srv/app')).toBe(false);
+    expect(planFolderChange('C:\\Work\\App', 'c:\\work\\app')).toEqual({ ok: false, reason: 'same' });
+    expect(planFolderChange('/srv/App', '/srv/app')).toEqual({ ok: true, from: '/srv/App', to: '/srv/app' });
+  });
+
+  it('names each folder row by the last part of the path it leads to, never by the name the gateway sent', () => {
+    const raw = {
+      entries: [
+        // A name that reads as another folder than the one the row opens.
+        { name: 'safe', path: '/srv/app/prod', isDirectory: true },
+        { name: 'web', path: '/srv/app/w\u200Beb', isDirectory: true },
+        { name: 'api', path: 'C:\\srv\\app\\Api', isDirectory: true },
+      ],
+    };
+    const got = gatewayFolders(raw, '/srv/app');
+    expect(got.map((f) => f.name)).toEqual(['prod', 'w\u200Beb']);
+    expect(got.map(folderRowLabel)).toEqual(['prod', 'w⟨U+200B⟩eb']);
+    expect(gatewayFolders(raw, 'C:\\srv\\app')).toEqual([{ name: 'Api', path: 'C:\\srv\\app\\Api' }]);
+  });
+
+  it('leaves out a folder whose name holds a control character, including ones the path rule lets through', () => {
+    const raw = {
+      entries: [
+        { name: 'ok', path: '/srv/app/ok', isDirectory: true },
+        // U+0085 (next line) and U+007F (delete) are control characters outside U+0000–U+001F.
+        { name: 'nel', path: '/srv/app/a\u0085b', isDirectory: true },
+        { name: 'del', path: '/srv/app/a\u007fb', isDirectory: true },
+      ],
+    };
+    expect(gatewayFolders(raw, '/srv/app')).toEqual([{ name: 'ok', path: '/srv/app/ok' }]);
   });
 
   it('plans a change only to a different, usable folder that reads as itself', () => {
