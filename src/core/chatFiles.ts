@@ -9,6 +9,7 @@
  */
 
 import { insideFolder } from './atPaths';
+import { revealHidden } from './hiddenText';
 
 export interface FolderEntry {
   name: string;
@@ -40,8 +41,13 @@ export function usableFolder(cwd: string | null | undefined): string | null {
   return c;
 }
 
-/** Longest folder line on an approval before its middle is cut: fits an iPhone SE beside its label. */
-export const FOLDER_LABEL_MAX = 40;
+/**
+ * Longest folder line on an approval before its middle is cut. An estimate, not
+ * a measurement: about what fits beside the label on a small phone (iPhone SE)
+ * in the mono face at default text size. The row also sets numberOfLines and a
+ * middle ellipsis as a backstop for larger text or narrower screens.
+ */
+export const FOLDER_LABEL_MAX = 32;
 
 /**
  * The chat's folder as an approval shows it (1.3): the start and the end of the
@@ -56,6 +62,9 @@ export function folderLabel(
 ): { text: string; full: string } | null {
   const full = usableFolder(path);
   if (!full) return null;
+  // Bidi controls and zero-width characters can make one folder read as another:
+  // an approval leaves the line out rather than showing them, raw or as markers.
+  if (revealHidden(full).hidden > 0) return null;
   let text = full;
   const home = opts.home ? usableFolder(opts.home)?.replace(/[\\/]+$/, '') : null;
   if (home) {
@@ -63,6 +72,54 @@ export function folderLabel(
     else if (text.startsWith(home) && /[\\/]/.test(text.charAt(home.length))) text = `~${text.slice(home.length)}`;
   }
   return { text: cutMiddle(text, opts.max ?? FOLDER_LABEL_MAX), full };
+}
+
+/**
+ * One reading of the chat's folder, tagged with what it was read for: the
+ * gateway (compared by identity), the chat, and the approval on screen when the
+ * request went out. `path` is null when the gateway answered with no folder or
+ * the request failed.
+ */
+export interface FolderReading {
+  gatewayKey: unknown;
+  sessionId: string;
+  approvalId: string | null;
+  path: string | null;
+}
+
+/** What an approval knows about its folder: still being read, read, or not reported. */
+export type ApprovalFolder = { state: 'loading' } | { state: 'known'; path: string } | { state: 'unknown' };
+
+/**
+ * The folder for the approval on screen (1.3). A reading counts only when it
+ * was made for this gateway, this chat and this approval: a folder read for an
+ * earlier approval, or for another chat, is never shown on this one, since a
+ * resumed run can be working somewhere else.
+ */
+export function folderForApproval(
+  reading: FolderReading | null,
+  on: { gatewayKey: unknown; sessionId: string; approvalId: string },
+): ApprovalFolder {
+  if (!reading || reading.gatewayKey !== on.gatewayKey || reading.sessionId !== on.sessionId || reading.approvalId !== on.approvalId) {
+    return { state: 'loading' };
+  }
+  return reading.path === null ? { state: 'unknown' } : { state: 'known', path: reading.path };
+}
+
+/** The approval sheet's Folder row. */
+export type FolderRow = { kind: 'loading' } | { kind: 'known'; text: string; full: string } | { kind: 'not-reported' };
+
+/**
+ * The Folder row for an approval, or null to leave it out. Once the row has
+ * taken space on this approval (`reserved`), it keeps it, saying "Not reported"
+ * when the folder turns out unknown, so the Allow hold below never moves under
+ * a finger that may be on it.
+ */
+export function folderRow(folder: ApprovalFolder, reserved: boolean, opts: { home?: string | null } = {}): FolderRow | null {
+  if (folder.state === 'loading') return { kind: 'loading' };
+  const label = folder.state === 'known' ? folderLabel(folder.path, opts) : null;
+  if (label) return { kind: 'known', ...label };
+  return reserved ? { kind: 'not-reported' } : null;
 }
 
 /** "/home/…/payments/src": keeps the first segment and as many final ones as fit. */

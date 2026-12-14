@@ -24,7 +24,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { folderLabel } from '../core/chatFiles';
+import { folderForApproval, type ApprovalFolder, type FolderReading } from '../core/chatFiles';
 import { MAX_QUEUED } from '../core/chatStore';
 import { suggestions } from '../core/slashCommands';
 import { statusSlot } from '../core/contextUsage';
@@ -92,20 +92,11 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
   const headerHeight = useHeaderHeight();
   const gateway = useGateway();
   // The chat's folder on the gateway: file paths in replies open from it (1.2), and every approval names it (1.3).
+  // `chatFolder` is the last folder read for this chat, for file links. `folderReading` is tagged with the
+  // gateway, chat and approval it was read for, so an approval only ever shows its own folder (see folderForApproval).
   const [chatFolder, setChatFolder] = useState<string | null>(null);
-  const [folderTick, setFolderTick] = useState(0);
+  const [folderReading, setFolderReading] = useState<FolderReading | null>(null);
   useEffect(() => setChatFolder(null), [gateway, id]);
-  useEffect(() => {
-    if (!gateway.chatFolder) return;
-    let live = true;
-    gateway.chatFolder(id).then(
-      (got) => live && setChatFolder(got),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [gateway, id, folderTick]);
   // "~" only when the gateway itself reports its home; otherwise the path stays in full.
   const [home, setHome] = useState<string | null>(null);
   useEffect(() => {
@@ -120,7 +111,6 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
       live = false;
     };
   }, [gateway]);
-  const folder = useMemo(() => folderLabel(chatFolder, { home }), [chatFolder, home]);
   const fileLinks = useMemo<FileLinks | null>(
     () =>
       chatFolder && gateway.readFile ? { folder: chatFolder, open: (rel) => router.push({ pathname: '/file', params: { id, rel } }) } : null,
@@ -312,8 +302,28 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
   // A resumed run can name a different folder than the stored chat did: read it again for each approval.
   const approvalId = pendingApproval?.id ?? null;
   useEffect(() => {
-    if (approvalId) setFolderTick((n) => n + 1);
-  }, [approvalId]);
+    const key = { gatewayKey: gateway, sessionId: id, approvalId };
+    if (!gateway.chatFolder) {
+      setFolderReading({ ...key, path: null });
+      return;
+    }
+    let live = true;
+    gateway.chatFolder(id).then(
+      (got) => {
+        if (!live) return;
+        setFolderReading({ ...key, path: got });
+        setChatFolder(got);
+      },
+      () => live && setFolderReading({ ...key, path: null }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [gateway, id, approvalId]);
+  const sheetFolder = useMemo<ApprovalFolder | null>(
+    () => (sheetItem ? folderForApproval(folderReading, { gatewayKey: gateway, sessionId: id, approvalId: sheetItem.id }) : null),
+    [sheetItem, folderReading, gateway, id],
+  );
   const othersNeeding = [...chats.waitingChats()].filter((other) => other !== id).length;
   // Say so when the gateway no longer offers this chat's model (1.2). Checked on open and when a run ends; never resumes the chat.
   // Only a chat's own model counts (forChat): the gateway default says nothing about this chat.
@@ -971,7 +981,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
         approval={sheetItem?.approval ?? null}
         sending={sheetItem?.status === 'sending'}
         where={where}
-        folder={folder}
+        folder={sheetFolder}
+        home={home}
         onChoose={(choice) => {
           if (!sheetItem) return;
           // Allow already confirmed with its own haptic in the hold button.

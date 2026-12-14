@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { fileKind, folderLabel, formatSize, joinFolder, parseFileText, parseDataUrl, parseListing, pathInReply, relativeTo, splitRel } from '../chatFiles';
+import { FOLDER_LABEL_MAX, fileKind, folderForApproval, folderLabel, folderRow, formatSize, joinFolder, parseFileText, parseDataUrl, parseListing, pathInReply, relativeTo, splitRel } from '../chatFiles';
 
 describe('joinFolder and relativeTo', () => {
   it('keeps every path inside the chat folder', () => {
@@ -152,5 +152,64 @@ describe('folderLabel (every approval shows the folder, 1.3)', () => {
     expect(got.text.endsWith('/seven')).toBe(true);
     expect(got.text.length).toBeLessThanOrEqual(24);
     expect(got.full).toBe(path);
+  });
+});
+
+describe('folderLabel refuses hidden characters (1.3)', () => {
+  it('leaves the line out when the folder holds a bidi override or a zero-width character', () => {
+    // U+202E can make "/srv/evil/ppa" read as "/srv/app/live"; U+200B makes two folders look the same.
+    expect(folderLabel('/srv/\u202Eppa/live')).toBeNull();
+    expect(folderLabel('/srv/ap\u200Bp')).toBeNull();
+    expect(folderLabel('/home/demo/\u202Eproject', { home: '/home/demo' })).toBeNull();
+    expect(folderLabel('/srv/app')).not.toBeNull();
+  });
+
+  it('cuts at an estimated 32 characters by default', () => {
+    expect(FOLDER_LABEL_MAX).toBe(32);
+    const got = folderLabel('/home/someone/projects/client-work/backend-services/payments/src')!;
+    expect(got.text.length).toBeLessThanOrEqual(32);
+  });
+});
+
+describe('folderForApproval (a folder only for the approval it was read for)', () => {
+  const gw = {};
+  const on = { gatewayKey: gw, sessionId: 's1', approvalId: 'a2' };
+
+  it('shows no folder for a new approval before its own reading lands', () => {
+    const earlier = { gatewayKey: gw, sessionId: 's1', approvalId: 'a1', path: '/srv/old' };
+    expect(folderForApproval(earlier, on)).toEqual({ state: 'loading' });
+    const beforeAny = { gatewayKey: gw, sessionId: 's1', approvalId: null, path: '/srv/old' };
+    expect(folderForApproval(beforeAny, on)).toEqual({ state: 'loading' });
+    expect(folderForApproval(null, on)).toEqual({ state: 'loading' });
+  });
+
+  it('shows no folder when the reading for this approval failed', () => {
+    expect(folderForApproval({ gatewayKey: gw, sessionId: 's1', approvalId: 'a2', path: null }, on)).toEqual({ state: 'unknown' });
+  });
+
+  it('never shows another chat’s or another gateway’s folder', () => {
+    expect(folderForApproval({ gatewayKey: gw, sessionId: 's0', approvalId: 'a2', path: '/srv/other' }, on)).toEqual({ state: 'loading' });
+    expect(folderForApproval({ gatewayKey: {}, sessionId: 's1', approvalId: 'a2', path: '/srv/other' }, on)).toEqual({ state: 'loading' });
+  });
+
+  it('shows the folder when the reading matches gateway, chat and approval', () => {
+    expect(folderForApproval({ gatewayKey: gw, sessionId: 's1', approvalId: 'a2', path: '/srv/app' }, on)).toEqual({ state: 'known', path: '/srv/app' });
+  });
+});
+
+describe('folderRow (the Allow hold never moves)', () => {
+  it('reserves the row while the folder is read', () => {
+    expect(folderRow({ state: 'loading' }, false)).toEqual({ kind: 'loading' });
+  });
+  it('fills the row when the folder is known', () => {
+    expect(folderRow({ state: 'known', path: '/srv/app' }, true)).toEqual({ kind: 'known', text: '/srv/app', full: '/srv/app' });
+  });
+  it('keeps a reserved row as "Not reported" rather than collapsing it', () => {
+    expect(folderRow({ state: 'unknown' }, true)).toEqual({ kind: 'not-reported' });
+    expect(folderRow({ state: 'known', path: '/srv/\u202Eppa' }, true)).toEqual({ kind: 'not-reported' });
+  });
+  it('leaves the row out when it never took space', () => {
+    expect(folderRow({ state: 'unknown' }, false)).toBeNull();
+    expect(folderRow({ state: 'known', path: 'relative' }, false)).toBeNull();
   });
 });
