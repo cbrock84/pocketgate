@@ -10,7 +10,9 @@
 import type { ApprovalPolicy } from './approvalPolicy';
 import { locateReply, locateTurn, type EditTarget, type ReplyAddress, type ReplyTarget, type TurnAddress } from './editResend';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
-import { joinFolder, type FileContent, type FolderEntry } from './chatFiles';
+import { joinFolder, relativeTo, type FileContent, type FolderEntry } from './chatFiles';
+import { folderChangeRefusal, parentFolder, planFolderChange, sameFolder, type GatewayFolder } from './folderChange';
+import type { ProfileRoster } from './hermesProfiles';
 import type { Effort, EffortReading } from './modelPicker';
 import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
@@ -133,6 +135,8 @@ export class DemoGateway implements Gateway {
   readonly server: ServerSource;
   readonly hostAlerts: HostAlertsSource;
   private asked = new Map<string, (answer: PromptAnswer) => void>();
+  /** Chats moved to another folder with Change folder; every other chat works in DEMO_FOLDER. */
+  private readonly folders = new Map<string, string>();
   private model = 'demo-large';
   private provider = 'demo';
 
@@ -242,45 +246,113 @@ export class DemoGateway implements Gateway {
 
   async chatFolder(sessionId: string): Promise<string | null> {
     this.find(sessionId);
-    return DEMO_FOLDER;
+    return this.folders.get(sessionId) ?? DEMO_FOLDER;
   }
 
   async homeFolder(): Promise<string | null> {
     return DEMO_HOME;
   }
 
+  /** Where `rel` in this chat's folder sits: 'home', a path in DEMO_TREE ("" for the project), or null when the demo has nothing there. */
+  private demoPath(sessionId: string, rel: string): 'home' | string | null {
+    const full = joinFolder(this.folders.get(sessionId) ?? DEMO_FOLDER, rel);
+    if (full === null) throw new Error('That folder is outside the chat’s folder.');
+    if (sameFolder(full, DEMO_HOME)) return 'home';
+    return relativeTo(DEMO_FOLDER, full);
+  }
+
   async listFolder(sessionId: string, rel: string): Promise<FolderEntry[]> {
     this.find(sessionId);
-    if (joinFolder(DEMO_FOLDER, rel) === null) throw new Error('That folder is outside the chat’s folder.');
-    const dir = rel.replace(/\/+$/, '') === '' ? '' : `${rel.replace(/\/+$/, '')}/`;
+    const at = this.demoPath(sessionId, rel);
+    const base = rel.replace(/\/+$/, '');
+    const relOf = (name: string) => (base ? `${base}/${name}` : name);
+    if (at === 'home') return [{ name: 'project', rel: relOf('project'), isDir: true }];
+    if (at === null) throw new Error('This folder is gone.');
+    const dir = at === '' ? '' : `${at}/`;
     return DEMO_TREE.filter((p) => p.startsWith(dir) && p !== dir && !p.slice(dir.length).replace(/\/$/, '').includes('/'))
-      .map((p) => ({ name: p.slice(dir.length).replace(/\/$/, ''), rel: p.replace(/\/$/, ''), isDir: p.endsWith('/') }))
+      .map((p) => {
+        const name = p.slice(dir.length).replace(/\/$/, '');
+        return { name, rel: relOf(name), isDir: p.endsWith('/') };
+      })
       .sort((a, b) => Number(b.isDir) - Number(a.isDir) || a.name.localeCompare(b.name));
   }
 
-  async readFile(sessionId: string, rel: string): Promise<FileContent> {
+  private demoFile(sessionId: string, rel: string): string {
     this.find(sessionId);
-    const text = DEMO_FILES[rel];
+    const at = this.demoPath(sessionId, rel);
+    const text = at && at !== 'home' ? DEMO_FILES[at] : undefined;
     if (text === undefined) throw new Error('This file is gone.');
+    return text;
+  }
+
+  async readFile(sessionId: string, rel: string): Promise<FileContent> {
+    const text = this.demoFile(sessionId, rel);
     if (text.startsWith('data:')) return { kind: 'binary', size: 68, mime: 'image/png' };
     return { kind: 'text', text, truncated: false, size: text.length, language: rel.endsWith('.md') ? 'markdown' : 'text' };
   }
 
   async fileDataUrl(sessionId: string, rel: string): Promise<string> {
-    this.find(sessionId);
-    const text = DEMO_FILES[rel];
-    if (text === undefined) throw new Error('This file is gone.');
+    const text = this.demoFile(sessionId, rel);
     return text.startsWith('data:') ? text : `data:text/plain;base64,${btoa(unescape(encodeURIComponent(text)))}`;
+  }
+
+  /** The demo's folders: its home, the project and the project's folders. Nothing else exists here. */
+  async gatewayFolders(path: string): Promise<GatewayFolder[]> {
+    const plan = planFolderChange(null, path);
+    if (!plan.ok) throw new Error('Pocketgate doesn’t list that folder.');
+    if (sameFolder(plan.to, DEMO_HOME)) return [{ name: 'project', path: DEMO_FOLDER }];
+    const at = relativeTo(DEMO_FOLDER, plan.to);
+    if (at === null) {
+      // Above the demo's home: show the way back down, nothing else.
+      return parentFolder(DEMO_HOME) && sameFolder(plan.to, parentFolder(DEMO_HOME)!) ? [{ name: 'demo', path: DEMO_HOME }] : [];
+    }
+    const dir = at === '' ? '' : `${at}/`;
+    return DEMO_TREE.filter((p) => p.endsWith('/') && p.startsWith(dir) && p !== dir && !p.slice(dir.length, -1).includes('/'))
+      .map((p) => ({ name: p.slice(dir.length, -1), path: `${DEMO_FOLDER}/${p.slice(0, -1)}` }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  canSetFolder(_sessionId: string): boolean {
+    return true;
+  }
+
+  async setChatFolder(sessionId: string, path: string): Promise<string> {
+    this.find(sessionId);
+    const plan = planFolderChange(null, path);
+    if (!plan.ok) throw new Error('Pocketgate won’t move a chat to that folder.');
+    const at = relativeTo(DEMO_FOLDER, plan.to);
+    const exists = sameFolder(plan.to, DEMO_HOME) || at === '' || (at !== null && DEMO_TREE.includes(`${at}/`));
+    if (!exists) throw new Error(folderChangeRefusal(4017));
+    const cwd = plan.to.replace(/\/+$/, '');
+    if (sameFolder(cwd, DEMO_FOLDER)) this.folders.delete(sessionId);
+    else this.folders.set(sessionId, cwd);
+    return cwd;
+  }
+
+  /** Two sample profiles; the demo's chats belong to the default one. */
+  async profiles(): Promise<ProfileRoster> {
+    return {
+      shown: 'default',
+      profiles: [
+        { name: 'default', label: 'default', isDefault: true, model: this.model, shownInChats: true, chats: this.sessions.filter((x) => x.messages.length > 0).length },
+        { name: 'research', label: 'Research', isDefault: false, model: 'demo-small', shownInChats: false, chats: 3 },
+      ],
+    };
   }
 
   async completePath(sessionId: string, query: string): Promise<PathItem[] | null> {
     this.find(sessionId);
     const word = completionWord(query);
     if (word === null) return [];
+    const at = this.demoPath(sessionId, '');
+    // The demo completes only inside its project; a chat moved to its home folder completes nothing.
+    if (at === null || at === 'home') return [];
+    const prefix = at === '' ? '' : `${at}/`;
     const q = word === '@./' ? '' : word.slice(1).replace(/^(file|folder):/, '');
     const dir = q.includes('/') ? q.slice(0, q.lastIndexOf('/') + 1) : '';
     const rest = q.slice(dir.length).toLowerCase();
-    const items = DEMO_TREE.filter((p) => p.startsWith(dir) && p !== dir)
+    const items = DEMO_TREE.filter((p) => p.startsWith(prefix + dir) && p !== prefix + dir)
+      .map((p) => p.slice(prefix.length))
       .filter((p) => !p.slice(dir.length).replace(/\/$/, '').includes('/'))
       .filter((p) => p.slice(dir.length).toLowerCase().startsWith(rest))
       .map((p) => ({ text: `@${p.endsWith('/') ? 'folder' : 'file'}:${p}` }));

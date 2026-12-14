@@ -15,6 +15,8 @@ import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
 import type { HostAlertsSource } from './hostAlerts';
 import type { GatewayVersions } from './updates';
+import type { GatewayFolder } from './folderChange';
+import type { ProfileRoster } from './hermesProfiles';
 
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import type { ServerSource } from './serverStats';
@@ -167,6 +169,20 @@ export interface Gateway {
    * gateway that does not say leaves this out, and paths stay in full.
    */
   homeFolder?(): Promise<string | null>;
+  /**
+   * Folders directly inside `path` on the gateway, for the Change folder picker (1.3, D115).
+   * Refuses the root of the gateway or a drive, and anything that is not an absolute path.
+   */
+  gatewayFolders?(path: string): Promise<GatewayFolder[]>;
+  /**
+   * Move this chat to another working folder; the next turns run there (1.3, D115). Resolves
+   * with the folder Hermes now reports. Refused while a turn runs, and on gateway-mode sessions.
+   */
+  setChatFolder?(sessionId: string, path: string): Promise<string>;
+  /** Whether setChatFolder can work for this chat, as far as the app knows without asking (false once known to be a gateway-mode session). */
+  canSetFolder?(sessionId: string): boolean;
+  /** The Hermes profiles on this gateway and which one the Chats list shows (1.3, D116). Read-only. */
+  profiles?(): Promise<ProfileRoster>;
   /** One folder inside the chat's folder; `rel` "" is the folder itself. Read-only. */
   listFolder?(sessionId: string, rel: string): Promise<FolderEntry[]>;
   /** A file inside the chat's folder, as text, or a note that it is binary. */

@@ -55,6 +55,8 @@ import type {
 import { SignInExpired, type DashboardLogin } from './dashboardAuth';
 import { waitLineFor } from './waitLine';
 import type { GatewayVersions } from './updates';
+import { folderChangeRefusal, gatewayFolders, planFolderChange, type GatewayFolder } from './folderChange';
+import { parseProfileRoster, type ProfileRoster } from './hermesProfiles';
 import { HermesError, Waker, toHistoryMessage, toSessionSummary, type FetchLike } from './hermesClient';
 import {
   parseCronJobs,
@@ -309,6 +311,11 @@ export class DashboardClient implements Gateway {
   private readonly generations = new Map<string, number>();
   /** Each chat's working folder, as Hermes reported it when this socket resumed the chat. "@" lists only there. */
   private readonly sessionCwds = new Map<string, { cwd: string; socket: RpcSocket }>();
+  /**
+   * Folders this app moved a chat to with `session.cwd.set`, on the socket that did it (D115). While
+   * that socket is open the chat runs there even if the stored row has not caught up yet.
+   */
+  private readonly movedFolders = new Map<string, { cwd: string; socket: RpcSocket }>();
   /** Where catalog names lead (aliases), read with the catalog. */
   private routes: CommandRoutes | null = null;
   /** Gateway sessions whose owner accepts `hold_queue` (owners that predate it refuse the key). */
@@ -563,6 +570,9 @@ export class DashboardClient implements Gateway {
    * through joinFolder, so nothing outside this folder is asked for.
    */
   async chatFolder(sessionId: string): Promise<string | null> {
+    // A move this socket made wins over the stored row while the socket is open (D115): Hermes pinned it.
+    const moved = this.movedFolders.get(sessionId);
+    if (moved && moved.socket === this.socket && !moved.socket.closed) return usableFolder(moved.cwd);
     try {
       const cwd = str(obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}`)).cwd);
       if (cwd?.trim()) return usableFolder(cwd);
@@ -625,6 +635,80 @@ export class DashboardClient implements Gateway {
     const cwd = str(obj(resumed.info).cwd);
     if (cwd) this.sessionCwds.set(storedId, { cwd, socket });
     else this.sessionCwds.delete(storedId);
+    // Hermes has just named the chat's folder itself: that is newer than a move remembered here.
+    this.movedFolders.delete(storedId);
+  }
+
+  /** Folders directly inside `path`, for the Change folder picker. Never the root, never a relative path. */
+  async gatewayFolders(path: string): Promise<GatewayFolder[]> {
+    const folder = usableFolder(path);
+    if (!folder) throw new HermesError('Pocketgate doesn’t list that folder.');
+    const raw = obj(await this.fsRequest(`/api/fs/list?path=${encodeURIComponent(folder)}`));
+    if (str(raw.error)) throw new HermesError(raw.error === 'ENOENT' ? 'This folder is gone.' : `Hermes could not read this folder (${str(raw.error)}).`);
+    return gatewayFolders(raw, folder);
+  }
+
+  canSetFolder(sessionId: string): boolean {
+    // Gateway sessions have no session.cwd.set; their move is session.mutate `workspace`, not built yet (D115).
+    const known = this.runtimeIds.get(sessionId);
+    return !(known && this.generations.has(known));
+  }
+
+  /**
+   * Move the chat with Hermes's `session.cwd.set` (tui_gateway/methods_session.py): Hermes refuses
+   * while a turn runs (4009) and when the folder does not exist (4017), persists the new folder on the
+   * stored chat and pins it so the agent's own `cd` does not drag it elsewhere.
+   */
+  async setChatFolder(sessionId: string, path: string): Promise<string> {
+    const plan = planFolderChange(null, path);
+    if (!plan.ok) throw new HermesError('Pocketgate won’t move a chat to that folder. Pick a folder inside one the gateway listed.');
+    const socket = await this.connection();
+    const move = async (fresh: boolean) => {
+      const id = await this.runtime(socket, sessionId, fresh);
+      if (this.generations.has(id)) {
+        throw new HermesError('Changing the folder isn’t available on this gateway’s session setup yet. Start a new chat in the folder instead.');
+      }
+      return obj(await socket.call('session.cwd.set', { session_id: id, cwd: plan.to }));
+    };
+    let body: Json;
+    try {
+      body = await move(false);
+    } catch (e) {
+      if (!(e instanceof RpcError)) throw e;
+      // 4001: Hermes no longer holds that runtime id (restarted or reaped); resume and try once more.
+      if (e.code !== 4001 || !this.runtimeIds.has(sessionId)) throw new HermesError(folderChangeRefusal(e.code));
+      try {
+        body = await move(true);
+      } catch (again) {
+        if (again instanceof RpcError) throw new HermesError(folderChangeRefusal(again.code));
+        throw again;
+      }
+    }
+    const cwd = usableFolder(str(body.cwd));
+    if (!cwd) throw new HermesError('Your gateway didn’t say which folder the chat is in now. Open Files to check before sending.');
+    this.movedFolders.set(sessionId, { cwd, socket });
+    this.sessionCwds.set(sessionId, { cwd, socket });
+    return cwd;
+  }
+
+  /**
+   * The gateway's Hermes profiles (D116): three GET routes, the last two optional. A gateway older
+   * than the profile routes (404) has none to show.
+   */
+  async profiles(): Promise<ProfileRoster> {
+    let list: unknown;
+    try {
+      list = await this.request('GET', '/api/profiles');
+    } catch (e) {
+      if (e instanceof HermesError && e.status === 404) return { profiles: [], shown: null };
+      throw e;
+    }
+    const [active, totals] = await Promise.all([
+      this.request('GET', '/api/profiles/active').catch(() => null),
+      // limit=0: counts only (`profile_totals`), never another profile's chat rows.
+      this.request('GET', '/api/profiles/sessions?profile=all&limit=0&min_messages=1').catch(() => null),
+    ]);
+    return parseProfileRoster(list, active, totals);
   }
 
   async locateTurn(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null> {

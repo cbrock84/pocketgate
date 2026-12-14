@@ -1,11 +1,12 @@
 import { MenuView } from '@react-native-menu/menu';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { APPEARANCE_CHOICES } from '../core/appearance';
-import type { CheckStep } from '../core/gateway';
+import type { CheckStep, Gateway } from '../core/gateway';
+import { profileLine, type ProfileRoster } from '../core/hermesProfiles';
 import { bookIsFull, GATEWAY_LIMIT_MESSAGE, gatewayScope, hostOf, nameTakenBy, NameTakenError, nameTakenMessage, type SavedGateway } from '../core/gatewayBook';
 import { READABLE_WIDTH } from '../core/layout';
 import { writeReviewUrl } from '../core/reviewPrompt';
@@ -192,6 +193,8 @@ export default function Settings() {
         ) : null}
       </Section>
 
+      {gateway?.profiles && profile ? <ProfilesSection gateway={gateway} name={profile.mode === 'hermes' ? profile.gateway.name : 'Demo'} /> : null}
+
       {updates.length > 0 ? (
         <Section title="Updates">
           <UpdateNoticeCards notices={updates} />
@@ -364,6 +367,53 @@ export default function Settings() {
         </View>
       </Section>
     </ScrollView>
+  );
+}
+
+/**
+ * The Hermes profiles on the gateway in use (1.3, D116), read-only. Shown when it has more than one:
+ * which profile the Chats list shows, the default, each one's chat count and model.
+ */
+function ProfilesSection({ gateway, name }: { gateway: Gateway; name: string }) {
+  const styles = useStyles();
+  const [roster, setRoster] = useState<ProfileRoster | null>(null);
+  useEffect(() => {
+    let live = true;
+    setRoster(null);
+    gateway.profiles?.().then(
+      (got) => live && setRoster(got),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [gateway]);
+  if (!roster || roster.profiles.length < 2) return null;
+  return (
+    <Section
+      title={`Profiles on ${name}`}
+      footer="Chats shows the chats of the profile marked Shown in Chats. Chats in other profiles stay on your gateway; opening them from Pocketgate is planned."
+    >
+      <View style={styles.card}>
+        {roster.profiles.map((p, i) => {
+          const line = profileLine(p);
+          return (
+            <View key={p.name} accessible accessibilityLabel={line ? `${p.label}, ${line}` : p.label} style={[styles.row, i > 0 && styles.rowDivider]}>
+              <View style={styles.rowText}>
+                <Text style={styles.value} numberOfLines={1}>
+                  {p.label}
+                </Text>
+                {line ? (
+                  <Text style={styles.small} numberOfLines={2}>
+                    {line}
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+          );
+        })}
+      </View>
+    </Section>
   );
 }
 
