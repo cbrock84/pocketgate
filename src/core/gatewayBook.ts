@@ -129,6 +129,30 @@ export function gatewayScope(book: GatewayBook): string | null {
 }
 
 /**
+ * What the screens holding one gateway's open chat are keyed on: the gateway
+ * id and its address, `'demo'`, or null. A new address on the same entry is
+ * most often the same gateway moved, but it may be another one, so an open
+ * chat, a selection or a handed-over chat id from the old address is never
+ * carried to the new one. Stored data (drafts, Done marks, pins) stays filed
+ * under the id alone (`gatewayDataKeys`), so an address edit keeps it (D102).
+ */
+export function chatScope(book: GatewayBook): string | null {
+  if (book.demo) return 'demo';
+  const g = activeGateway(book);
+  return g ? `${g.id} ${g.baseUrl}` : null;
+}
+
+/**
+ * The chat id a route hands to the Chats list, if it belongs to the scope in
+ * use. Route params outlive a gateway switch, so an id without its scope, or
+ * from another scope, is dropped rather than opened on the wrong gateway.
+ */
+export function handedOverChat(params: { open?: string; scope?: string }, scope: string | null): string | null {
+  if (!params.open || scope === null || params.scope !== scope) return null;
+  return params.open;
+}
+
+/**
  * Whether `next` keeps the connection `current` has open, so its streams can
  * stay. A rename or a new alert id keeps it; another gateway, demo mode, or a
  * new address, key or kind closes it.

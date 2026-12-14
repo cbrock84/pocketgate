@@ -2,7 +2,7 @@ import * as Crypto from 'expo-crypto';
 import { fetch as expoFetch } from 'expo/fetch';
 import { usePathname } from 'expo-router';
 import { AppState } from 'react-native';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { ChatStore } from '../core/chatStore';
 import { DashboardLogin, revokeSession, type DashboardTokens, type PkceTools } from '../core/dashboardAuth';
@@ -17,18 +17,17 @@ import {
   enterDemo,
   forgetGateway,
   GATEWAY_LIMIT_MESSAGE,
-  gatewayScope,
+  chatScope,
   hostOf,
   leave,
   renameGateway,
-  sameConnection,
   setAlertId,
   saveGateway,
   switchGateway,
-  updateTokens,
   type GatewayBook,
   type SavedGateway,
 } from '../core/gatewayBook';
+import { GatewaySwitch, type OpenGateway } from '../core/gatewaySwitch';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
 import { refuseRedirects } from '../core/noRedirects';
 import type { OpenSocket } from '../core/rpcSocket';
@@ -96,65 +95,75 @@ interface GatewayContextValue {
 
 const GatewayContext = createContext<GatewayContextValue | null>(null);
 
-type OnRenew = (id: string, tokens: DashboardTokens) => void;
+type Ready = Extract<GatewayState, { status: 'ready' }>;
+type OpenOne = OpenGateway & { gateway: Gateway; chats: ChatStore };
 
-function stateFor(book: GatewayBook, onRenew: OnRenew): GatewayState {
+function openFor(book: GatewayBook, renew: (id: string, tokens: DashboardTokens, heldBy: ReadonlySet<string>) => void): OpenOne | null {
   if (book.demo) {
     const gateway = new DemoGateway();
-    return { status: 'ready', profile: { mode: 'demo' }, gateway, chats: new ChatStore(gateway, draftStoreFor('demo'), marksStoreFor('demo')) };
+    return { target: 'demo', gateway, chats: new ChatStore(gateway, draftStoreFor('demo'), marksStoreFor('demo')) };
   }
   const saved = activeGateway(book);
-  if (!saved) return { status: 'signedOut' };
-  const gateway = gatewayFor(saved, (tokens) => onRenew(saved.id, tokens));
-  return { status: 'ready', profile: { mode: 'hermes', gateway: saved }, gateway, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id)) };
+  if (!saved) return null;
+  // Each renewal carries the refresh tokens this client has held, so a client that has since been replaced
+  // cannot write over a newer sign-in.
+  const held = new Set(saved.login ? [saved.login.refreshToken] : []);
+  const gateway = gatewayFor(saved, (tokens) => {
+    held.add(tokens.refreshToken);
+    renew(saved.id, tokens, held);
+  });
+  return { target: saved, gateway, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id)) };
 }
 
-/** Same gateway in use: keep its open streams. */
-function sameTarget(a: GatewayState, book: GatewayBook): boolean {
-  if (a.status !== 'ready') return false;
-  return sameConnection(a.profile.mode === 'demo' ? 'demo' : a.profile.gateway, book);
+function stateOf(open: OpenOne | null): GatewayState {
+  if (!open) return { status: 'signedOut' };
+  const profile: Profile = open.target === 'demo' ? { mode: 'demo' } : { mode: 'hermes', gateway: open.target };
+  return { status: 'ready', profile, gateway: open.gateway, chats: open.chats } satisfies Ready;
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<GatewayState>({ status: 'loading' });
   const [book, setBook] = useState<GatewayBook>(emptyBook);
-  const bookRef = useRef<GatewayBook>(emptyBook);
   // Read by the alert tap handler, which must not re-open the chat already on screen.
   const pathRef = useRef('');
   pathRef.current = usePathname();
 
-  // A signed-in gateway rotated its tokens (D13): save them, and keep the open client and its streams.
-  const onRenew = useCallback<OnRenew>((id, tokens) => {
-    const next = updateTokens(bookRef.current, id, tokens);
-    bookRef.current = next;
-    setBook(next);
-    void saveBook(next);
-    const saved = next.gateways.find((g) => g.id === id);
-    setState((prev) =>
-      prev.status === 'ready' && prev.profile.mode === 'hermes' && prev.profile.gateway.id === id && saved
-        ? { ...prev, profile: { mode: 'hermes', gateway: saved } }
-        : prev,
+  // Every change to the book goes through one queue (D102), each applied to the book as it is when its turn
+  // comes; a different gateway closes the old one's streams, socket and transcripts first (src/core/gatewaySwitch.ts).
+  const switcherRef = useRef<GatewaySwitch<OpenOne> | null>(null);
+  if (switcherRef.current === null) {
+    const switcher: GatewaySwitch<OpenOne> = new GatewaySwitch<OpenOne>(
+      {
+        save: saveBook,
+        clearCookies,
+        clearPendingQuick,
+        // A signed-in gateway rotated its tokens (D13): save them, and keep the open client and its streams.
+        open: (b) => openFor(b, (id, tokens, heldBy) => void switcher.renew(id, tokens, heldBy).catch(() => undefined)),
+        publish: (b, open) => {
+          setBook(b);
+          setState(stateOf(open));
+        },
+      },
+      emptyBook,
     );
-  }, []);
+    switcherRef.current = switcher;
+  }
+  const switcher = switcherRef.current;
 
   useEffect(() => {
     clearCookies();
     // The Allow check (D53) is read before any gateway, so no approval can be shown without it.
     loadAllowLock()
       .then(loadBook)
-      .then((loaded) => {
-        bookRef.current = loaded;
-        setBook(loaded);
-        setState(stateFor(loaded, onRenew));
-      })
+      .then((loaded) => switcher.load(loaded))
       .catch(() => setState({ status: 'signedOut' }));
-  }, [onRenew]);
+  }, [switcher]);
 
   // Returning to the app reconnects any run stream the OS dropped while suspended (D9).
   const chats = state.status === 'ready' ? state.chats : null;
   useEffect(() => {
     if (!chats) return;
-    // A reopened app starts with no streams: ask the server what is running so a
+    // A reopened app starts with no streams: ask the gateway what is running so a
     // run that was waiting on the person shows under "Needs you" again (D19).
     void chats.resync();
     const sub = AppState.addEventListener('change', (next) => {
@@ -188,63 +197,39 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     };
   }, [chats]);
 
-  /** Persist a new book; a different gateway closes the old one's streams (and its key's socket). */
-  const commit = useCallback(async (next: GatewayBook) => {
-    await saveBook(next);
-    // Whatever a sign-in or the last server left in the cookie jar goes with the change (D45).
-    clearCookies();
-    bookRef.current = next;
-    setBook(next);
-    setState((prev) => {
-      if (sameTarget(prev, next)) {
-        // Same server; a rename only changes the label.
-        return prev.status === 'ready' && prev.profile.mode === 'hermes'
-          ? { ...prev, profile: { mode: 'hermes', gateway: activeGateway(next)! } }
-          : prev;
-      }
-      // Another gateway (D102): the old one's streams, socket and in-memory transcripts close
-      // before the new one opens, and a quick action meant for the old one is dropped.
-      if (prev.status === 'ready') {
-        prev.chats.dispose();
-        prev.gateway.dispose?.();
-      }
-      clearPendingQuick();
-      return stateFor(next, onRenew);
-    });
-  }, [onRenew]);
-
-  const value = useMemo<GatewayContextValue>(
-    () => ({
+  const value = useMemo<GatewayContextValue>(() => {
+    const commit = (change: (b: GatewayBook) => GatewayBook) => switcher.commit(change).then(() => undefined);
+    return {
       state,
       book,
       connect: (input) =>
-        canSaveGateway(bookRef.current, input)
-          ? commit(saveGateway(bookRef.current, input))
-          : Promise.reject(new Error(GATEWAY_LIMIT_MESSAGE)),
-      switchTo: (id) => commit(switchGateway(bookRef.current, id)),
-      rename: (id, name) => commit(renameGateway(bookRef.current, id, name)),
-      rememberAlertId: (id, alertId) => {
-        const g = bookRef.current.gateways.find((x) => x.id === id);
-        if (!g || g.alertId === alertId) return Promise.resolve();
-        return commit(setAlertId(bookRef.current, id, alertId));
-      },
+        commit((b) => {
+          // Checked when this change's turn comes, against the book as it is then.
+          if (!canSaveGateway(b, input)) throw new Error(GATEWAY_LIMIT_MESSAGE);
+          return saveGateway(b, input);
+        }),
+      switchTo: (id) => commit((b) => switchGateway(b, id)),
+      rename: (id, name) => commit((b) => renameGateway(b, id, name)),
+      rememberAlertId: (id, alertId) => commit((b) => (b.gateways.find((x) => x.id === id)?.alertId === alertId ? b : setAlertId(b, id, alertId))),
       forget: async (id) => {
-        // A signed-in dashboard also ends this device's session on the server, best effort.
-        const g = bookRef.current.gateways.find((x) => x.id === id);
-        if (g?.login) {
-          const tokens = { accessToken: g.secret, refreshToken: g.login.refreshToken, provider: g.login.provider };
-          void revokeSession({ baseUrl: g.baseUrl, fetch: streamingFetch, tokens });
-        }
+        let removed: SavedGateway | undefined;
+        // The book is written first: if that fails, nothing else has happened and the gateway is still saved.
+        const next = await switcher.commit((b) => {
+          removed = b.gateways.find((x) => x.id === id);
+          return forgetGateway(b, id);
+        });
         forgetGatewayData(id);
-        const next = forgetGateway(bookRef.current, id);
-        await commit(next);
+        // A signed-in dashboard also ends this device's session on the gateway, best effort.
+        if (removed?.login) {
+          const tokens = { accessToken: removed.secret, refreshToken: removed.login.refreshToken, provider: removed.login.provider };
+          void revokeSession({ baseUrl: removed.baseUrl, fetch: streamingFetch, tokens });
+        }
         return next;
       },
-      enterDemo: () => commit(enterDemo(bookRef.current)),
-      signOut: () => commit(leave(bookRef.current)),
-    }),
-    [state, book, commit],
-  );
+      enterDemo: () => commit(enterDemo),
+      signOut: () => commit(leave),
+    };
+  }, [state, book, switcher]);
   return <GatewayContext.Provider value={value}>{children}</GatewayContext.Provider>;
 }
 
@@ -271,13 +256,14 @@ export function useChats(): ChatStore {
 }
 
 /**
- * What the app is connected to: a gateway id, 'demo', or null. Screens keyed
- * on it start over when the gateway changes, so nothing from one gateway is
- * shown, or sent, on another (D102).
+ * What the app is connected to: a gateway id with its address, 'demo', or
+ * null. Screens keyed on it start over when the gateway or its address
+ * changes, so nothing from one gateway (or address) is shown, or sent, on
+ * another (D102).
  */
 export function useGatewayScope(): string | null {
   const { book, state } = useGatewayContext();
-  return state.status === 'ready' ? gatewayScope(book) : null;
+  return state.status === 'ready' ? chatScope(book) : null;
 }
 
 /** Host shown in the approval sheet's "Where" row. */

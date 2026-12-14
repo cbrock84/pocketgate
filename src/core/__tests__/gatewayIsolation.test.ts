@@ -3,10 +3,12 @@ import { describe, expect, it } from 'vitest';
 import { ChatStore } from '../chatStore';
 import type { Gateway, HistoryMessage } from '../gateway';
 import {
+  chatScope,
   emptyBook,
   enterDemo,
   gatewayDataKeys,
   gatewayScope,
+  handedOverChat,
   leave,
   renameGateway,
   sameConnection,
@@ -67,6 +69,30 @@ describe('when the connection is kept and when it closes', () => {
     expect(sameConnection('demo', enterDemo(two))).toBe(true);
     expect(sameConnection('demo', two)).toBe(false);
     expect(sameConnection(null, two)).toBe(false);
+  });
+
+  it('the open chat’s scope follows the gateway and its address, not its name; stored data follows the id alone', () => {
+    const scope = chatScope(two);
+    expect(chatScope(renameGateway(two, vpsId, 'Office'))).toBe(scope);
+    expect(chatScope(setAlertId(two, vpsId, '0123456789abcdef'))).toBe(scope);
+    const moved = saveGateway(two, { ...vps, id: vpsId, baseUrl: 'https://moved.example' });
+    expect(chatScope(moved)).not.toBe(scope);
+    expect(chatScope(switchGateway(two, homeId))).not.toBe(scope);
+    expect(chatScope(enterDemo(two))).toBe('demo');
+    expect(chatScope(leave(two))).toBeNull();
+    // Drafts, Done marks and pins stay with the entry across an address edit.
+    expect(gatewayScope(moved)).toBe(vpsId);
+  });
+
+  it('a chat handed over by a route opens only on the gateway and address it came from', () => {
+    const scope = chatScope(two);
+    expect(handedOverChat({ open: 'c1', scope: scope! }, scope)).toBe('c1');
+    // The route's params outlive a switch, or an address edit, to another scope.
+    expect(handedOverChat({ open: 'c1', scope: scope! }, chatScope(switchGateway(two, homeId)))).toBeNull();
+    expect(handedOverChat({ open: 'c1', scope: scope! }, chatScope(saveGateway(two, { ...vps, id: vpsId, baseUrl: 'https://moved.example' })))).toBeNull();
+    expect(handedOverChat({ open: 'c1' }, scope)).toBeNull();
+    expect(handedOverChat({ open: 'c1', scope: '' }, null)).toBeNull();
+    expect(handedOverChat({ scope: scope! }, scope)).toBeNull();
   });
 
   it('the scope the Chats list is keyed on follows the gateway, not its name', () => {

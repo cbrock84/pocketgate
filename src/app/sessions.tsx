@@ -12,7 +12,7 @@ import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { ChatStatus } from '../core/chatStore';
 import type { SessionSummary } from '../core/gateway';
 import { revealHidden } from '../core/hiddenText';
-import { hostOf } from '../core/gatewayBook';
+import { handedOverChat, hostOf } from '../core/gatewayBook';
 import { canHideList, listShown, SIDEBAR_WIDTH } from '../core/layout';
 import { rowPreview } from '../core/rowPreview';
 import { UpdateNoticeLine, useUpdateNotices } from '../ui/UpdateNotices';
@@ -59,10 +59,10 @@ type ListRow = { kind: 'header'; id: string; title: string } | { kind: 'item'; i
  */
 export default function Sessions() {
   const scope = useGatewayScope();
-  return <ChatsScreen key={scope ?? 'none'} />;
+  return <ChatsScreen key={scope ?? 'none'} scope={scope} />;
 }
 
-function ChatsScreen() {
+function ChatsScreen({ scope }: { scope: string | null }) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -73,8 +73,11 @@ function ChatsScreen() {
   const { mode } = useLayout();
   const twoPane = mode === 'twoPane';
   const appearance = useAppearance();
-  const params = useLocalSearchParams<{ open?: string; title?: string }>();
-  const [selected, setSelected] = useState<Selection | null>(params.open ? { id: params.open, title: params.title ?? '' } : null);
+  const params = useLocalSearchParams<{ open?: string; title?: string; scope?: string }>();
+  // A chat handed over from the full-screen route names the gateway it belongs to. The route's params outlive a
+  // switch (D102), so a chat id from another gateway, or another address, is never opened, or sent to, here.
+  const handedOver = handedOverChat(params, scope);
+  const [selected, setSelected] = useState<Selection | null>(handedOver ? { id: handedOver, title: params.title ?? '' } : null);
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
   // Hide the Chats list beside an open chat (1.3): remembered per device, and back whenever no chat is open.
   const listHidden = useListHidden();
@@ -98,15 +101,15 @@ function ChatsScreen() {
 
   // A full-screen chat handed over after the window widened.
   useEffect(() => {
-    if (params.open) setSelected({ id: params.open, title: params.title ?? '' });
-  }, [params.open, params.title]);
+    if (handedOver) setSelected({ id: handedOver, title: params.title ?? '' });
+  }, [handedOver, params.title]);
 
   // The window narrowed with a chat open beside the list: keep it open, full screen.
   useEffect(() => {
     if (mode !== 'compact' || !selected) return;
     pushChat(selected.id, selected.title);
     setSelected(null);
-    router.setParams({ open: undefined, title: undefined });
+    router.setParams({ open: undefined, title: undefined, scope: undefined });
     // Only a change of mode should move the open chat.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
@@ -418,7 +421,7 @@ function ChatsScreen() {
         <Text accessibilityRole="header" style={styles.largeTitle} maxFontSizeMultiplier={1.5}>
           Chats
         </Text>
-        <GatewaySwitcher>
+        <GatewaySwitcher reconnecting={chats.anyReconnecting()}>
           <StatusPill demo={gateway.kind === 'demo'} name={gatewayName} reconnecting={chats.anyReconnecting()} />
         </GatewaySwitcher>
       </View>
@@ -759,7 +762,7 @@ function SessionRow({
  * The gateway name in the Chats header opens a menu of the saved gateways
  * (D102). Choosing one closes this gateway's connection and opens that one.
  */
-function GatewaySwitcher({ children }: { children: ReactNode }) {
+function GatewaySwitcher({ children, reconnecting }: { children: ReactNode; reconnecting: boolean }) {
   const styles = useStyles();
   const { book, state, switchTo } = useGatewayContext();
   if (book.gateways.length === 0) return <>{children}</>;
@@ -789,7 +792,9 @@ function GatewaySwitcher({ children }: { children: ReactNode }) {
       <View
         accessible
         accessibilityRole="button"
-        accessibilityLabel={current ? `Gateway: ${current.name}` : 'Gateway'}
+        // The wrapper is one element to VoiceOver, so the pill's "Reconnecting…" has to be in its label.
+        accessibilityLabel={`${current ? `Gateway: ${current.name}` : 'Gateway'}${reconnecting ? ', reconnecting' : ''}`}
+        accessibilityLiveRegion={reconnecting ? 'polite' : 'none'}
         accessibilityHint="Opens a menu to switch gateways"
         style={styles.pillTarget}
       >
@@ -866,7 +871,7 @@ const useStyles = themed((t) =>
     borderRadius: 12,
     backgroundColor: t.raised,
   },
-  pillTarget: { minHeight: 44, justifyContent: 'center' },
+  pillTarget: { minHeight: 44, minWidth: 44, justifyContent: 'center' },
   pillDot: { width: 7, height: 7, borderRadius: 4 },
   pillText: { fontFamily: font.semibold, fontSize: 13, color: t.muted, maxWidth: 200, flexShrink: 1 },
   section: { gap: 8 },

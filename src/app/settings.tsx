@@ -88,12 +88,16 @@ export default function Settings() {
         text: g.login ? 'Sign out' : 'Forget',
         style: 'destructive',
         onPress: () =>
-          void forget(g.id).then((next) => {
-            if (g.id !== activeId) return;
-            // D102: the first gateway left opens in its place; with none left, the start screen.
-            if (gatewayScope(next)) router.dismissTo('/sessions');
-            else router.replace('/');
-          }),
+          void forget(g.id).then(
+            (next) => {
+              if (g.id !== activeId) return;
+              // D102: the first gateway left opens in its place; with none left, the start screen.
+              if (gatewayScope(next)) router.dismissTo('/sessions');
+              else router.replace('/');
+            },
+            // Nothing was removed: the book is written before drafts are deleted or the sign-in is ended.
+            () => Alert.alert(g.login ? 'Not signed out' : 'Not removed', `${g.name} is still saved. Unlock this device and try again.`),
+          ),
       },
     ]);
 

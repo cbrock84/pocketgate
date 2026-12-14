@@ -81,7 +81,8 @@ export default function Connect() {
     }
     haptic.success();
     await save({ ...saved, name: label.trim() || (editing?.name ?? ''), id: editing?.id });
-    router.replace('/sessions');
+    // Opened from Settings, a Chats list is already underneath: go back to it rather than stack a second one.
+    router.dismissTo('/sessions');
   }
 
   async function run(work: () => Promise<void>) {
@@ -100,7 +101,8 @@ export default function Connect() {
   function applyPairing(p: Pairing) {
     return run(async () => {
       // D102: a fifth gateway is refused before anything is sent, so no sign-in is left unused on it.
-      if (!canSaveGateway(book, { baseUrl: p.baseUrl })) return setMessage(GATEWAY_LIMIT_MESSAGE);
+      // A code scanned from a saved gateway's edit screen replaces that entry, so it always fits.
+      if (!canSaveGateway(book, { id: editing?.id, baseUrl: p.baseUrl })) return setMessage(GATEWAY_LIMIT_MESSAGE);
       if (p.kind === 'tokens') {
         return finish(
           {
