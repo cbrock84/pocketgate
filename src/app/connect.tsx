@@ -7,7 +7,7 @@ import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView,
 import { signIn, type DashboardTokens } from '../core/dashboardAuth';
 import { isConnectLink, prefillFromLink } from '../core/connectLink';
 import { detectTransport } from '../core/detect';
-import { accessFromForm, formFromAccess, type AccessForm, type GatewayAccess } from '../core/gatewayAccess';
+import { accessFromDraft, draftAt, editDraft, emptyDraft, type AccessDraft, type GatewayAccess } from '../core/gatewayAccess';
 import { addressTakenBy, addressTakenMessage, canSaveGateway, GATEWAY_LIMIT_MESSAGE, type SavedGateway } from '../core/gatewayBook';
 import { hasPairingParams, outsideLinkNotice, parsePairing, reviewPairing, type Pairing } from '../core/pairing';
 import { normalizeBaseUrl } from '../core/url';
@@ -56,11 +56,11 @@ export default function Connect() {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  // D103: a Cloudflare Access token or proxy headers, for a gateway behind a sign-in proxy. Untouched, the
-  // entry saved at the address being connected keeps its own.
+  // D103: a Cloudflare Access token or proxy headers, for a gateway behind a sign-in proxy. The form follows
+  // the address being connected: until the person changes it, the entry saved at that address keeps its own,
+  // whether the address was typed, came from a link or is the one being edited (draftAt).
   const [proxyOpen, setProxyOpen] = useState(false);
-  const [accessForm, setAccessForm] = useState<AccessForm>(() => formFromAccess(editing?.access));
-  const [accessTouched, setAccessTouched] = useState(false);
+  const [accessDraft, setAccessDraft] = useState<AccessDraft>(emptyDraft);
   // The last link handled, so a second, different link opened while this screen is up is not ignored.
   const lastLink = useRef<string | null>(null);
   // D31: a scanned or pasted code waits here until the person confirms. Nothing is sent before that.
@@ -75,15 +75,12 @@ export default function Connect() {
   };
 
   /**
-   * The proxy sign-in to use for an address: what the form says once it was touched, else what the entry
-   * saved at that address has. Saved values are never carried to a different address (D103).
+   * The proxy sign-in to use for an address: what the form says once the person changed it for that saved
+   * entry (or for a new address), else what the entry saved at that address has. Saved values are never
+   * carried to a different address (D103).
    */
   function accessFor(baseUrl: string): { ok: true; access: GatewayAccess | undefined } | { ok: false; message: string } {
-    const saved = book.gateways.find((g) => g.baseUrl === baseUrl)?.access;
-    if (!accessTouched) return { ok: true, access: saved };
-    const result = accessFromForm(saved, accessForm);
-    // Explicitly empty, so a cleared form clears what was saved.
-    return result.ok ? { ok: true, access: result.access ?? {} } : result;
+    return accessFromDraft(accessDraft, book.gateways.find((g) => g.baseUrl === baseUrl));
   }
 
   /** Test a gateway, keep the newest tokens a refresh may have rotated, save it, and open it. */
@@ -213,8 +210,7 @@ export default function Connect() {
     setPassword('');
     setNeedsSignIn(false);
     setNeedsKey(false);
-    setAccessTouched(false);
-    setAccessForm(formFromAccess(book.gateways.find((g) => g.baseUrl === prefill.address)?.access));
+    setAccessDraft(emptyDraft);
     setMessage(prefill.message);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
@@ -299,7 +295,8 @@ export default function Connect() {
   }
   if (state.status === 'locked') return <Redirect href="/" />;
   const typed = normalizeBaseUrl(address);
-  const savedAccessAtTyped = typed.ok ? book.gateways.find((g) => g.baseUrl === typed.baseUrl)?.access : undefined;
+  const savedAtTyped = typed.ok ? book.gateways.find((g) => g.baseUrl === typed.baseUrl) : undefined;
+  const shownAccess = draftAt(accessDraft, savedAtTyped);
   return (
     // SDK 58 draws edge to edge on Android, so the window does not resize for the keyboard there either:
     // without padding on both platforms the keyboard covers the fields being typed in and the Connect button.
@@ -449,12 +446,9 @@ export default function Connect() {
             }}
           >
             <AccessEditor
-              form={accessForm}
-              onChange={(next) => {
-                setAccessTouched(true);
-                setAccessForm(next);
-              }}
-              saved={savedAccessAtTyped}
+              form={shownAccess.form}
+              onChange={(next) => setAccessDraft(editDraft(next, savedAtTyped))}
+              saved={savedAtTyped?.access}
             />
           </Disclosure>
           {message && manual ? (

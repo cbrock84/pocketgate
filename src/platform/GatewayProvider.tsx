@@ -1,7 +1,7 @@
 import * as Crypto from 'expo-crypto';
 import { fetch as expoFetch } from 'expo/fetch';
 import { usePathname } from 'expo-router';
-import { AppState } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
 import { initialBookRead, offerStartOver, readFailed, readStarted, readSucceeded, type BookRead } from '../core/bookRead';
@@ -35,6 +35,7 @@ import {
 import { GatewaySwitch, type CommitResult, type OpenGateway } from '../core/gatewaySwitch';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
 import { refuseRedirects } from '../core/noRedirects';
+import { refuseSocketRedirects } from '../../modules/pocketgate-keys';
 import type { OpenSocket } from '../core/rpcSocket';
 import { loadAllowLock } from './allowLock';
 import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
@@ -62,9 +63,18 @@ export function fetchFor(baseUrl: string, access: GatewayAccess | undefined): Fe
  */
 const NativeSocket = WebSocket as unknown as new (url: string, protocols: undefined, options: { headers: Record<string, string> }) => WebSocket;
 
+/**
+ * D103: proxy headers go on the upgrade only where a redirect cannot carry them to another host. On Android
+ * that needs the native guard in modules/pocketgate-keys (OkHttp follows redirects otherwise); it is
+ * installed again just before each socket opens, and a build without it opens the socket with no headers.
+ */
+function socketPlatform() {
+  return { os: Platform.OS, redirectsRefused: Platform.OS === 'android' && refuseSocketRedirects() };
+}
+
 function openSocketFor(baseUrl: string, access: GatewayAccess | undefined): OpenSocket {
   return (url) => {
-    const headers = socketHeaders(url, baseUrl, access);
+    const headers = socketHeaders(url, baseUrl, access, socketPlatform());
     return (headers ? new NativeSocket(url, undefined, { headers }) : new WebSocket(url)) as unknown as ReturnType<OpenSocket>;
   };
 }

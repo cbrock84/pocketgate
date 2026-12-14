@@ -12,6 +12,7 @@ import {
   looksLikeAddress,
   versionAtLeast,
 } from '../hostAlerts';
+import addressVectors from '../../../plugins/hermes/tests/address_vectors.json';
 
 const ID = '0123456789abcdef';
 
@@ -135,13 +136,14 @@ describe('long-run minutes in the view', () => {
 
 describe('alerts name a gateway, never its address (D99, D105)', () => {
   it('reads URLs, hosts, IPs and this gateway’s host as addresses', () => {
-    for (const text of ['box.tail1234.ts.net', 'https://h.example.com', 'Home (h.example.com)', '100.101.102.103', '10.0.0.5:8443', 'fd7a:115c:a1e0::1', '[::1]', 'localhost', 'me@box']) {
-      expect(looksLikeAddress(text), text).toBe(true);
+    // Shared with the host plugin's test (plugins/hermes/tests/test_alerts.py), so the two rules cannot drift.
+    for (const text of addressVectors.address) {
+      expect(looksLikeAddress(text), JSON.stringify(text)).toBe(true);
+    }
+    for (const text of addressVectors.notAddress) {
+      expect(looksLikeAddress(text, 'https://h.example.com'), JSON.stringify(text)).toBe(false);
     }
     expect(looksLikeAddress('Box', 'https://box')).toBe(true);
-    for (const text of ['Home', 'Home server', 'VPS 2', 'Mac mini', 'Work: lab', '']) {
-      expect(looksLikeAddress(text, 'https://h.example.com'), text).toBe(false);
-    }
   });
 
   it('labels alerts with the saved name, or nothing, never the address', () => {

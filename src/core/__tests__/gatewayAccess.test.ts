@@ -3,17 +3,23 @@ import { describe, expect, it } from 'vitest';
 import { revokeSession } from '../dashboardAuth';
 import { DashboardClient } from '../dashboardClient';
 import {
+  accessFromDraft,
   accessFromForm,
   accessHeaders,
   attachesTo,
   checkAccess,
+  draftAt,
+  editDraft,
+  emptyDraft,
   formFromAccess,
   headerNameProblem,
   headerValueProblem,
   MAX_PROXY_HEADERS,
+  mergeHeaders,
   parseAccess,
   sameAccess,
   socketHeaders,
+  socketMayCarryHeaders,
   withAccess,
   type GatewayAccess,
 } from '../gatewayAccess';
@@ -89,6 +95,35 @@ describe('only this gateway gets the headers (D103)', () => {
     expect(attachesTo('https://h.example.com/hermes-other/api', 'https://h.example.com/hermes')).toBe(false);
   });
 
+  it('refuses a path a server could resolve outside the gateway path', () => {
+    const gw = 'https://h.example.com/gw';
+    for (const url of [
+      'https://h.example.com/gw/../admin',
+      'https://h.example.com/gw/./x',
+      'https://h.example.com/gw/..',
+      'https://h.example.com/gw/..;/admin',
+      'https://h.example.com/gw/%2e%2e/admin',
+      'https://h.example.com/gw/%2E%2E/admin',
+      'https://h.example.com/gw/.%2e/admin',
+      'https://h.example.com/gw/%2e/x',
+      'https://h.example.com/gw/..%2fadmin',
+      'https://h.example.com/gw/x%5C..%5Cadmin',
+      'https://h.example.com/gw/..\\admin',
+      'https://h.example.com/gw//x',
+      'https://h.example.com/gw///x',
+      'wss://h.example.com/gw/../ws',
+    ]) {
+      expect(attachesTo(url, gw), url).toBe(false);
+    }
+    // At the root too: nothing is outside it, but the same request is refused the same way.
+    expect(attachesTo('https://dash.example.com/a/../b', BASE)).toBe(false);
+    expect(attachesTo('https://dash.example.com//b', BASE)).toBe(false);
+    // Dots in a name, a trailing slash, and anything after ? or # are fine.
+    for (const url of ['https://h.example.com/gw/', 'https://h.example.com/gw/a.b/c..d', 'https://h.example.com/gw/x?path=../..%2e//', 'https://h.example.com/gw/x#../y', 'https://h.example.com/gw?x=1']) {
+      expect(attachesTo(url, gw), url).toBe(true);
+    }
+  });
+
   it('adds the headers to gateway requests only', async () => {
     const r = recorder();
     const fetch = withAccess(r.fetch, BASE, access);
@@ -105,10 +140,39 @@ describe('only this gateway gets the headers (D103)', () => {
     expect(r.calls[2]!.init.headers).toEqual({ Authorization: 'Bearer other' });
   });
 
+  it('lets the headers that Pocketgate sets win over proxy headers, in any letter case', async () => {
+    const r = recorder();
+    const fetch = withAccess(r.fetch, BASE, { headers: [{ name: 'X-Trace', value: 'proxy' }, { name: 'X-Other', value: 'kept' }] });
+    await fetch(`${BASE}/a`, { method: 'GET', headers: { 'X-Trace': 'own' } });
+    await fetch(`${BASE}/b`, { method: 'GET', headers: { 'x-trace': 'own' } });
+    expect(r.calls[0]!.init.headers).toEqual({ 'X-Trace': 'own', 'X-Other': 'kept' });
+    // Not both spellings: a fetch would join them into one "own, proxy" header.
+    expect(r.calls[1]!.init.headers).toEqual({ 'x-trace': 'own', 'X-Other': 'kept' });
+    expect(mergeHeaders({ A: '1' }, undefined)).toEqual({ A: '1' });
+  });
+
+  const IOS = { os: 'ios', redirectsRefused: false };
+  const ANDROID_GUARDED = { os: 'android', redirectsRefused: true };
+  const ANDROID_BARE = { os: 'android', redirectsRefused: false };
+
   it('gives the websocket the headers only for this gateway', () => {
-    expect(socketHeaders('wss://dash.example.com/api/ws?ticket=t', BASE, access)).toMatchObject({ 'CF-Access-Client-Secret': 'cf-secret-value' });
-    expect(socketHeaders('wss://elsewhere.example.com/api/ws', BASE, access)).toBeNull();
-    expect(socketHeaders('wss://dash.example.com/api/ws', BASE, undefined)).toBeNull();
+    expect(socketHeaders('wss://dash.example.com/api/ws?ticket=t', BASE, access, IOS)).toMatchObject({ 'CF-Access-Client-Secret': 'cf-secret-value' });
+    expect(socketHeaders('wss://elsewhere.example.com/api/ws', BASE, access, IOS)).toBeNull();
+    expect(socketHeaders('wss://dash.example.com/api/ws', BASE, undefined, IOS)).toBeNull();
+    expect(socketHeaders('wss://dash.example.com/x/../ws', BASE, access, IOS)).toBeNull();
+  });
+
+  it('puts headers on the websocket only where a redirect cannot carry them to another host', () => {
+    // iOS: SocketRocket fails a 3xx handshake rather than following it.
+    expect(socketMayCarryHeaders(IOS)).toBe(true);
+    // Android: OkHttp follows redirects with custom headers, unless the native guard turned that off.
+    expect(socketMayCarryHeaders(ANDROID_GUARDED)).toBe(true);
+    expect(socketMayCarryHeaders(ANDROID_BARE)).toBe(false);
+    expect(socketMayCarryHeaders({ os: 'web', redirectsRefused: true })).toBe(false);
+    const url = 'wss://dash.example.com/api/ws?ticket=t';
+    expect(socketHeaders(url, BASE, access, ANDROID_GUARDED)).toMatchObject({ 'CF-Access-Client-Id': 'abc123.access' });
+    expect(socketHeaders(url, BASE, access, ANDROID_BARE)).toBeNull();
+    expect(socketHeaders(url, BASE, access, { os: 'windows', redirectsRefused: false })).toBeNull();
   });
 
   it('sends nothing extra when there is no access entry, or a broken one', async () => {
@@ -172,6 +236,41 @@ describe('the access form (D103)', () => {
     expect(accessFromForm(undefined, { ...fresh, headers: [{ name: 'Authorization', value: 'Bearer x' }] })).toMatchObject({ ok: false });
     // A row saved for another address has no saved value to keep.
     expect(accessFromForm(undefined, formFromAccess(access))).toMatchObject({ ok: false });
+  });
+
+  it('keeps the saved proxy sign-in when a saved address is connected again (not Edit, not a link)', () => {
+    const savedEntry = { baseUrl: BASE, access };
+    // The person types the saved address: the form shown is that entry's, not a blank one.
+    const shown = draftAt(emptyDraft, savedEntry);
+    expect(shown.form).toEqual(formFromAccess(access));
+    // Untouched, connecting uses what was saved.
+    expect(accessFromDraft(emptyDraft, savedEntry)).toEqual({ ok: true, access });
+    // Adding a header to the form shown keeps the saved Cloudflare token and header.
+    const edited = editDraft({ ...shown.form, headers: [...shown.form.headers, { name: 'X-New', value: 'n' }] }, savedEntry);
+    expect(accessFromDraft(edited, savedEntry)).toEqual({
+      ok: true,
+      access: { cloudflare: access.cloudflare, headers: [...access.headers!, { name: 'X-New', value: 'n' }] },
+    });
+    // Switching the token off is a change the person made, and it is kept.
+    const off = editDraft({ ...shown.form, cloudflare: { ...shown.form.cloudflare, on: false } }, savedEntry);
+    expect(accessFromDraft(off, savedEntry)).toEqual({ ok: true, access: { headers: access.headers } });
+  });
+
+  it('never reads one saved entry’s form against another address', () => {
+    const a = { baseUrl: BASE, access };
+    const b = { baseUrl: 'https://b.example.com', access: { headers: [{ name: 'X-B', value: 'b-secret' }] } };
+    const editedForA = editDraft(formFromAccess(access), a);
+    // Moved to B: B's own entry, not A's rows with B's values.
+    expect(draftAt(editedForA, b)).toEqual({ form: formFromAccess(b.access), touched: false, from: b.baseUrl });
+    expect(accessFromDraft(editedForA, b)).toEqual({ ok: true, access: b.access });
+    // Moved to an address with nothing saved: nothing from A goes with it.
+    expect(accessFromDraft(editedForA, undefined)).toEqual({ ok: true, access: undefined });
+    // A form typed for a new address is kept while the address stays new.
+    const typed = editDraft({ cloudflare: { on: true, clientId: 'id', clientSecret: 's' }, headers: [] }, undefined);
+    expect(accessFromDraft(typed, undefined)).toEqual({ ok: true, access: { cloudflare: { clientId: 'id', clientSecret: 's' } } });
+    // Cleared on purpose: an explicit empty entry, so what was saved is cleared.
+    const cleared = editDraft({ cloudflare: { on: false, clientId: '', clientSecret: '' }, headers: [] }, a);
+    expect(accessFromDraft(cleared, a)).toEqual({ ok: true, access: {} });
   });
 
   it('saves nothing for an empty form', () => {

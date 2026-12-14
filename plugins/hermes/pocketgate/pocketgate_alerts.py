@@ -28,6 +28,7 @@ import secrets
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -460,34 +461,59 @@ class Alert:
     link: Optional[str]
 
 
-_IPV4_IN_TEXT = re.compile(r"(?:^|[^\d.])\d{1,3}(?:\.\d{1,3}){3}(?:$|[^\d.])")
-_IPV6_WORD = re.compile(r"^\[?[0-9a-f:.]+\]?(?::\d+)?$")
-_HOST_WORD = re.compile(r"^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*[a-z0-9]\.?(?::\d+)?(?:/\S*)?$")
+_IPV4_IN_TEXT = re.compile(r"(?:^|[^0-9.])[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?=$|[^0-9.]|\.(?:$|[^0-9]))", re.ASCII)
+_IPV4 = re.compile(r"^[0-9]{1,3}(?:\.[0-9]{1,3}){3}$", re.ASCII)
+_IPV6 = re.compile(r"^\[?[0-9a-f:.]+(?:%[a-z0-9]+)?\]?(?::[0-9]+)?$", re.ASCII)
+_HOST = re.compile(r"^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*[a-z0-9]$", re.ASCII)
+_LABEL_PORT = re.compile(r"^[a-z][a-z0-9-]*:[0-9]{1,5}$", re.ASCII)
+# Every character a host name, IP address or port cannot hold.
+_NOT_HOST_CHAR = re.compile(r"[^a-z0-9.:%\[\]-]+", re.ASCII)
+
+
+def _fold_for_address(text: str) -> str:
+    """NFKC, fullwidth ASCII folded to ASCII, the ideographic full stops read as dots, lower case."""
+    t = unicodedata.normalize("NFKC", text)
+    t = "".join(chr(ord(c) - 0xFEE0) if "\uff01" <= c <= "\uff5e" else c for c in t)
+    return t.replace("\u3002", ".").replace("\uff61", ".").lower()
+
+
+def _token_is_address(token: str) -> bool:
+    w = token.strip(".-")
+    if not w:
+        return False
+    # IPv6, bracketed or not: hex groups and at least two colons.
+    if _IPV6.match(w) and w.count(":") >= 2 and re.search(r"[0-9a-f]", w):
+        return True
+    if _LABEL_PORT.match(w):
+        return True
+    for piece in re.split(r"[:\[\]]+", w):
+        p = piece.strip(".-")
+        if p == "localhost" or p.endswith(".localhost"):
+            return True
+        if _IPV4.match(p) or _HOST.match(p):
+            return True
+    return False
 
 
 def looks_like_address(text: str) -> bool:
-    """Whether a label reads as an address: a URL, user@host, an IP, localhost or a dotted host name (D99).
+    """Whether a label reads as an address: a URL, user@host, an IP, localhost, a dotted host name or a
+    name with a port such as nas:8642 (D99, D105).
 
     Alerts pass through ntfy or Pushover and Apple and show on the Lock Screen, so such a label is left
-    out of them. The app applies the same rule (looksLikeAddress, src/core/hostAlerts.ts) before it saves
-    a label, and also refuses its gateway's own host; this is the host's own check for labels set by hand.
+    out of them. The text is NFKC-normalized and fullwidth forms folded first, then split on every
+    character a host name cannot hold, and each piece is tested, so punctuation cannot hide a host. The
+    app applies the same rule (looksLikeAddress, src/core/hostAlerts.ts) before it saves a label, and also
+    refuses its gateway's own host; both are tested against plugins/hermes/tests/address_vectors.json.
+    This is the host's own check for labels set by hand.
     """
-    t = text.strip().lower()
+    t = _fold_for_address(text).strip()
     if not t:
         return False
     if "://" in t or "@" in t:
         return True
     if _IPV4_IN_TEXT.search(t):
         return True
-    for word in t.split():
-        w = re.sub(r"^[(\"'\[]+|[)\"'\],;!?]+$", "", word)
-        if w == "localhost" or w.endswith(".localhost"):
-            return True
-        if _IPV6_WORD.match(w) and w.count(":") >= 2 and re.search(r"[0-9a-f]", w):
-            return True
-        if _HOST_WORD.match(w):
-            return True
-    return False
+    return any(_token_is_address(token) for token in _NOT_HOST_CHAR.split(t))
 
 
 def compose(payload: dict, s: Settings, chat_title: str = "") -> Alert:

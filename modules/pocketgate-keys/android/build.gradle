@@ -17,3 +17,8 @@ android {
     versionName '0.1.0'
   }
 }
+
+dependencies {
+  // WebSocketModule.setCustomClientBuilder and OkHttp (an api dependency of react-android), for SocketRedirects.
+  implementation 'com.facebook.react:react-android'
+}

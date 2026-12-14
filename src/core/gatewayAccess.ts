@@ -167,6 +167,10 @@ function normalized(a: GatewayAccess | undefined): GatewayAccess | null {
  * Whether a request URL is on this gateway: the same scheme, host and port,
  * and under its path. `wss://` is matched as `https://`. Parsed by hand; a URL
  * with userinfo, a backslash or anything odd in the authority never matches.
+ * Nor does a path that a server or proxy could resolve outside the gateway's
+ * path: a `.` or `..` segment (also with `;` parameters), a percent-encoded
+ * dot, slash or backslash (any case), a backslash, or an empty segment (`//`)
+ * before the last one.
  */
 export function attachesTo(url: string, baseUrl: string): boolean {
   const target = url.replace(/^wss:\/\//i, 'https://');
@@ -179,25 +183,71 @@ export function attachesTo(url: string, baseUrl: string): boolean {
   const path = (u: string) => u.slice('https://'.length + authority(u).length);
   const basePath = path(base);
   const rest = path(target);
+  if (!plainPath(rest.split(/[?#]/)[0] ?? '')) return false;
   if (basePath === '') return true;
   return rest === basePath || rest.startsWith(`${basePath}/`) || rest.startsWith(`${basePath}?`);
 }
 
+/** A path with nothing a server could resolve to somewhere else: see `attachesTo`. */
+function plainPath(p: string): boolean {
+  if (p.includes('\\') || /%(?:2e|2f|5c)/i.test(p)) return false;
+  const segments = p.split('/').slice(1);
+  return segments.every((seg, i) => {
+    // `..;x` is `..` to servers that take `;` parameters off a segment.
+    const name = seg.split(';')[0];
+    return name !== '.' && name !== '..' && (seg !== '' || i === segments.length - 1);
+  });
+}
+
 /**
  * A fetch that adds this gateway's proxy headers to requests on its own
- * address and leaves every other request alone. Headers Pocketgate sets itself
- * win over these, though the reserved names make that moot.
+ * address and leaves every other request alone. A header Pocketgate sets
+ * itself wins over a proxy header of the same name, in any letter case. Today
+ * every name Pocketgate sets is also reserved, so the two cannot meet; this
+ * keeps it so if Pocketgate ever sets a new one.
  */
 export function withAccess(fetch: FetchLike, baseUrl: string, access: GatewayAccess | undefined): FetchLike {
   const extra = accessHeaders(access);
   if (Object.keys(extra).length === 0) return fetch;
-  return (url, init) => fetch(url, attachesTo(url, baseUrl) ? { ...init, headers: { ...extra, ...init.headers } } : init);
+  return (url, init) => fetch(url, attachesTo(url, baseUrl) ? { ...init, headers: mergeHeaders(extra, init.headers) } : init);
 }
 
-/** The headers to open a websocket with, or null when there are none for this URL. */
-export function socketHeaders(url: string, baseUrl: string, access: GatewayAccess | undefined): Record<string, string> | null {
+/** `own` over `extra`, names compared without regard to case, so no name is sent twice. */
+export function mergeHeaders(extra: Record<string, string>, own: Record<string, string> | undefined): Record<string, string> {
+  const ownNames = new Set(Object.keys(own ?? {}).map((n) => n.toLowerCase()));
+  const out: Record<string, string> = {};
+  for (const [name, value] of Object.entries(extra)) if (!ownNames.has(name.toLowerCase())) out[name] = value;
+  return { ...out, ...own };
+}
+
+/**
+ * Whether the websocket upgrade on this platform may carry proxy headers
+ * (D103). A proxy header must never reach a host the gateway's upgrade is
+ * redirected to:
+ * - iOS: React Native's RCTWebSocketModule uses SocketRocket 0.7.1, which
+ *   fails any handshake answer without a matching Sec-WebSocket-Accept, so a
+ *   3xx is an error and is never followed.
+ * - Android: WebSocketModule uses OkHttp, which follows redirects and keeps
+ *   custom headers on them. Only when the app's own native guard reports it
+ *   has turned that off for websockets (`redirectsRefused`) are headers sent.
+ * - Anything else (web, tests): never.
+ */
+export interface SocketPlatform {
+  os: string;
+  /** Android only: the native guard that stops websocket redirects is installed. */
+  redirectsRefused: boolean;
+}
+
+export function socketMayCarryHeaders(platform: SocketPlatform): boolean {
+  if (platform.os === 'ios') return true;
+  if (platform.os === 'android') return platform.redirectsRefused;
+  return false;
+}
+
+/** The headers to open a websocket with, or null when there are none for this URL on this platform. */
+export function socketHeaders(url: string, baseUrl: string, access: GatewayAccess | undefined, platform: SocketPlatform): Record<string, string> | null {
   const extra = accessHeaders(access);
-  if (Object.keys(extra).length === 0 || !attachesTo(url, baseUrl)) return null;
+  if (Object.keys(extra).length === 0 || !attachesTo(url, baseUrl) || !socketMayCarryHeaders(platform)) return null;
   return extra;
 }
 
@@ -261,4 +311,48 @@ export function accessFromForm(saved: GatewayAccess | undefined, form: AccessFor
   const check = checkAccess(out);
   if (!check.ok) return check;
   return { ok: true, access: isEmptyAccess(out) ? undefined : out };
+}
+
+/**
+ * The Connect screen's access form, and which saved gateway it was started
+ * from (its address, or null for none). The form follows the address being
+ * connected: until the person changes it, it is the saved entry's at that
+ * address, so connecting a saved address again keeps its proxy sign-in.
+ */
+export interface AccessDraft {
+  form: AccessForm;
+  touched: boolean;
+  from: string | null;
+}
+
+export const emptyDraft: AccessDraft = { form: formFromAccess(undefined), touched: false, from: null };
+
+/**
+ * The draft for the saved gateway at the address being connected (or none).
+ * A form the person changed is kept while the address still means the same
+ * saved entry; anything else starts again from that entry, so one gateway's
+ * saved rows are never read against another's values. An unchanged form is
+ * always read afresh from the saved entry.
+ */
+export function draftAt(draft: AccessDraft, saved: { baseUrl: string; access?: GatewayAccess } | undefined): AccessDraft {
+  const from = saved?.baseUrl ?? null;
+  if (draft.touched && draft.from === from) return draft;
+  return { form: formFromAccess(saved?.access), touched: false, from };
+}
+
+/** The draft after the person edits the form shown for `saved`. */
+export function editDraft(form: AccessForm, saved: { baseUrl: string } | undefined): AccessDraft {
+  return { form, touched: true, from: saved?.baseUrl ?? null };
+}
+
+/**
+ * The proxy sign-in to connect with: the saved entry's when the form was not
+ * changed, else what the form says, with empty fields keeping saved values.
+ * A form changed to nothing clears what was saved (an explicit empty entry).
+ */
+export function accessFromDraft(draft: AccessDraft, saved: { baseUrl: string; access?: GatewayAccess } | undefined): AccessFormResult {
+  const d = draftAt(draft, saved);
+  if (!d.touched) return { ok: true, access: saved?.access };
+  const result = accessFromForm(saved?.access, d.form);
+  return result.ok ? { ok: true, access: result.access ?? {} } : result;
 }

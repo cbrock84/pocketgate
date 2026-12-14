@@ -22,8 +22,14 @@ class PocketgateKeysModule : Module() {
     Name("PocketgateKeys")
     Events("onKeyCommand")
 
-    OnCreate { install(appContext.currentActivity) }
+    OnCreate {
+      SocketRedirects.refuse()
+      install(appContext.currentActivity)
+    }
     OnActivityEntersForeground { install(appContext.currentActivity) }
+
+    // D103: called just before a websocket with proxy headers opens. JavaScript sends the headers only on true.
+    Function("refuseSocketRedirects") { SocketRedirects.refuse() }
 
     Function("setCommands") { list: List<Map<String, Any?>> ->
       val next = mutableMapOf<Combo, String>()
