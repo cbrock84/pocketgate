@@ -1,7 +1,8 @@
+import { MenuView } from '@react-native-menu/menu';
 import Constants from 'expo-constants';
 import * as Clipboard from 'expo-clipboard';
-import { useEffect, useState } from 'react';
-import { Alert, LayoutAnimation, Linking, Platform, Pressable, Share, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Alert, LayoutAnimation, Linking, Platform, Pressable, Share, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { looksLikeDiff, REVIEW_DRAFTS } from '../core/diffs';
 import type { PromptAnswer } from '../core/events';
@@ -34,17 +35,23 @@ interface Props {
   editAction?: boolean;
   /** Put review words in the message box (a reply that proposes a diff; 1.2). Never sends. */
   onDraft?(text: string): void;
+  /** Quote this message in the message box (1.2.x), from its long-press menu. Never sends. */
+  onQuote?(text: string): void;
 }
 
-export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer, onEdit, editAction = false, onDraft }: Props) {
+/** SF Symbols exist on iOS only; Android menus go without icons. */
+const symbol = (name: string) => (Platform.OS === 'ios' ? name : undefined);
+
+export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer, onEdit, editAction = false, onDraft, onQuote }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const reading = useReadingMetrics();
   switch (row.kind) {
     case 'user': {
       const editable = !!onEdit && !row.steer && !row.attachments?.length && row.text.trim() !== '';
+      const quotable = !!onQuote && row.text.trim() !== '';
       const bubble = (
-        <View style={[styles.bubble, styles.user, editable && styles.fill]}>
+        <View style={[styles.bubble, styles.user, (editable || quotable) && styles.fill]}>
           {row.steer ? <Text style={styles.steerLabel}>Note during the turn</Text> : null}
           {row.text ? (
             <Text selectable style={[styles.text, { color: t.userText, fontSize: reading.body, lineHeight: reading.lineHeight }]}>
@@ -61,21 +68,19 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer,
           ))}
         </View>
       );
-      if (!editable) return bubble;
+      if (!editable && !quotable) return bubble;
       return (
         <View style={styles.userWrap}>
-          <Pressable
+          <MessageMenu
             style={styles.userPress}
-            onLongPress={() => {
-              haptic.light();
-              onEdit!(row.id);
-            }}
-            accessibilityActions={[{ name: 'edit', label: 'Edit and resend' }]}
-            onAccessibilityAction={(e) => e.nativeEvent.actionName === 'edit' && onEdit!(row.id)}
+            grouped
+            text={row.text}
+            onQuote={quotable ? () => onQuote!(row.text) : undefined}
+            onEdit={editable ? () => onEdit!(row.id) : undefined}
           >
             {bubble}
-          </Pressable>
-          {editAction ? (
+          </MessageMenu>
+          {editable && editAction ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Edit and resend this message"
@@ -94,9 +99,11 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer,
     case 'assistant':
       return (
         <View style={styles.agentWrap}>
-          <View style={[styles.bubble, styles.agent]}>
-            <PacedMarkdown text={row.text} streaming={row.streaming} />
-          </View>
+          <MessageMenu text={row.text} onQuote={onQuote && !row.streaming && row.text.trim() !== '' ? () => onQuote(row.text) : undefined}>
+            <View style={[styles.bubble, styles.agent]}>
+              <PacedMarkdown text={row.text} streaming={row.streaming} />
+            </View>
+          </MessageMenu>
           {onDraft && !row.streaming && proposesDiff(row.text) ? <ReviewChoices onDraft={onDraft} /> : null}
           {actions && !row.streaming ? <ReplyActions text={row.text} speakKey={`${chatId ?? ''}:${row.id}`} /> : null}
         </View>
@@ -145,6 +152,74 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer,
     case 'notice':
       return <Text style={[styles.notice, { color: row.tone === 'error' ? t.error : t.muted }]}>{row.text}</Text>;
   }
+}
+
+/**
+ * A message's long-press menu: Quote, Copy, and Edit and resend on your own
+ * messages. The same choices are screen reader actions. Web has no native
+ * menu, so there a long press keeps opening Edit, as before.
+ *
+ * `grouped` makes the message one screen reader element, which is what lets a
+ * screen reader reach its actions. Only for a plain bubble (your own
+ * messages): grouping an agent reply would hide the links and buttons inside it.
+ */
+function MessageMenu({
+  text,
+  onQuote,
+  onEdit,
+  grouped = false,
+  style,
+  children,
+}: {
+  text: string;
+  onQuote?: () => void;
+  onEdit?: () => void;
+  grouped?: boolean;
+  style?: StyleProp<ViewStyle>;
+  children: ReactNode;
+}) {
+  if (!onQuote && !onEdit) return <View style={style}>{children}</View>;
+  const pick = (action: string) => {
+    if (action === 'quote' && onQuote) {
+      haptic.tap();
+      onQuote();
+    } else if (action === 'edit' && onEdit) {
+      haptic.light();
+      onEdit();
+    } else if (action === 'copy') {
+      void Clipboard.setStringAsync(text).then(
+        () => haptic.tap(),
+        () => haptic.error(),
+      );
+    }
+  };
+  const a11y = [
+    ...(onQuote ? [{ name: 'quote', label: 'Quote in your message' }, { name: 'copy', label: 'Copy' }] : []),
+    ...(onEdit ? [{ name: 'edit', label: 'Edit and resend' }] : []),
+  ];
+  if (Platform.OS === 'web') {
+    return (
+      <Pressable style={style} onLongPress={onEdit ? () => pick('edit') : undefined} accessibilityActions={a11y} onAccessibilityAction={(e) => pick(e.nativeEvent.actionName)}>
+        {children}
+      </Pressable>
+    );
+  }
+  return (
+    <MenuView
+      shouldOpenOnLongPress
+      style={style}
+      actions={[
+        ...(onQuote ? [{ id: 'quote', title: 'Quote', image: symbol('text.quote') }] : []),
+        { id: 'copy', title: 'Copy', image: symbol('doc.on.doc') },
+        ...(onEdit ? [{ id: 'edit', title: 'Edit and resend', image: symbol('pencil') }] : []),
+      ]}
+      onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}
+    >
+      <View accessible={grouped} accessibilityActions={a11y} onAccessibilityAction={(e) => pick(e.nativeEvent.actionName)}>
+        {children}
+      </View>
+    </MenuView>
+  );
 }
 
 /** A reply with a ```diff or ```patch block (or an unlabeled unified diff) proposes changes. */

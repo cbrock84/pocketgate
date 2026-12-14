@@ -26,7 +26,9 @@ import { MAX_QUEUED } from '../core/chatStore';
 import { suggestions } from '../core/slashCommands';
 import { statusSlot } from '../core/contextUsage';
 import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
-import { sizeLabel } from '../core/attachmentRules';
+import { admit, MAX_ATTACHMENTS, sizeLabel } from '../core/attachmentRules';
+import { detectLongPaste, pastedFile, putBack, removePasted, type PastedSpan } from '../core/longPaste';
+import { withQuote } from '../core/quote';
 import { finalReplyIds, toRows } from '../core/rows';
 import { stopSpeaking } from '../platform/speech';
 import { modelNotice } from '../core/modelPicker';
@@ -49,6 +51,15 @@ import { useScreenReader } from './motion';
 import { usePathSuggestions } from './usePathSuggestions';
 import { applyPathItem, type PathItem } from '../core/atPaths';
 import { themed, useTheme, font, radius } from './theme';
+
+/** A paste sent to a file: enough to match its chip and put the text back. `after` is the draft right after the paste was taken out. */
+interface PasteRecord {
+  name: string;
+  base64: string;
+  text: string;
+  at: number;
+  after: string;
+}
 
 interface Props {
   id: string;
@@ -97,6 +108,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const where = useGatewayLabel();
   const screenReader = useScreenReader();
   const [draft, setDraftState] = useState(() => chats.draft(id));
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   const [paneWidth, setPaneWidth] = useState(0);
   const [following, setFollowing] = useState(true);
@@ -112,6 +125,20 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const canDictate = useMemo(dictationAvailable, []);
   const canAttach = gateway.attachments === true;
   const files = chats.files(id);
+  // A long paste waiting for the person to choose file or text (1.2.x), and pastes they sent to a file, which can come back as text until sent.
+  // Kept per chat, so a chat's attached paste keeps "Put back as text" while two-pane mode switches chats here. On a phone, leaving
+  // the chat closes this pane and the records go with it: the file stays attached, but it can no longer be put back as text.
+  const [pasteOffer, setPasteOffer] = useState<PastedSpan | null>(null);
+  const [pastesByChat, setPastesByChat] = useState<ReadonlyMap<string, PasteRecord[]>>(new Map());
+  const pastes = pastesByChat.get(id) ?? [];
+  const setPastes = (chatId: string, update: (p: PasteRecord[]) => PasteRecord[]) =>
+    setPastesByChat((m) => {
+      const next = new Map(m);
+      const list = update(m.get(chatId) ?? []);
+      if (list.length > 0) next.set(chatId, list);
+      else next.delete(chatId);
+      return next;
+    });
 
   // Switching chats in two-pane mode reuses this component.
   const cancelDictation = dictation.cancel;
@@ -122,6 +149,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     setDraftState(chats.draft(id));
     setDismissed(new Set());
     setFileError(null);
+    setPasteOffer(null);
     followingRef.current = true;
     setFollowing(true);
     // Dictation started in one chat must not keep writing into the next one's message box.
@@ -143,6 +171,56 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const setDraft = (text: string) => {
     setDraftState(text);
     chats.setDraft(id, text);
+  };
+
+  // Typing in the box. One change that adds a lot of text at once is a long paste: offer to send it
+  // as a file, and only on a gateway that takes files. The clipboard is never read.
+  const onChangeDraft = (next: string) => {
+    const span = canAttach && chats.files(id).length < MAX_ATTACHMENTS ? detectLongPaste(draft, next) : null;
+    setDraft(next);
+    if (span) {
+      haptic.tap();
+      setPasteOffer(span);
+      // Android reads the offer out through its live region; iOS has none, so say it.
+      if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility('Long paste. Attach it as a file, or keep it as text?');
+    }
+  };
+
+  const attachPaste = () => {
+    const offer = pasteOffer;
+    setPasteOffer(null);
+    const cut = offer ? removePasted(draft, offer) : null;
+    if (!offer || !cut) return;
+    const got = admit(pastedFile(offer.text, chats.files(id).map((f) => f.name)), chats.files(id).length);
+    if (!got.ok) {
+      haptic.error();
+      setFileError(got.reason);
+      return;
+    }
+    haptic.light();
+    setFileError(null);
+    chats.addFile(id, got.file);
+    setPastes(id, (p) => [...p, { name: got.file.name, base64: got.file.base64, text: offer.text, at: cut.at, after: cut.draft }]);
+    setDraft(cut.draft);
+  };
+
+  const keepPasteAsText = () => {
+    haptic.tap();
+    setPasteOffer(null);
+  };
+
+  /** The attached paste this chip stands for, if it was one. */
+  const pasteFor = (f: { name: string; base64: string }) => pastes.find((p) => p.name === f.name && p.base64 === f.base64);
+
+  const putPasteBack = (index: number) => {
+    const f = chats.files(id)[index];
+    const paste = f ? pasteFor(f) : undefined;
+    if (!f || !paste) return;
+    haptic.light();
+    chats.removeFile(id, index);
+    setPastes(id, (p) => p.filter((x) => x !== paste));
+    setDraft(putBack(draft, paste.text, paste.at, paste.after));
+    input.current?.focus();
   };
 
   // The store keeps the stream when this pane closes, so a waiting run
@@ -226,6 +304,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
       if (dictation.listening) dictation.stop();
       if (chats.send(id, text)) {
         setFileError(null);
+        setPasteOffer(null);
+        setPastes(id, () => []);
         haptic.light();
         setDraftState('');
         followingRef.current = true;
@@ -360,6 +440,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const side = readableInset(paneWidth, 16);
   const composerSide = readableInset(paneWidth, 12);
   const canSend = draft.trim() !== '' || files.length > 0;
+  // The offer goes away once the pasted text is no longer in the box whole.
+  const offer = pasteOffer && canAttach && removePasted(draft, pasteOffer) ? pasteOffer : null;
   const loaded = chats.isLoaded(id);
   const empty = loaded && rows.length === 0 && !loadError && !state.busy;
 
@@ -493,6 +575,11 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
               actions={finalReplies.has(item.id)}
               onEdit={canEdit ? (itemId) => router.push({ pathname: '/edit-message', params: { id, item: itemId } }) : undefined}
               editAction={item.id === lastUserId}
+              onQuote={(text) => {
+                // Read the box as it is now: a list cell can hold an older render's closure.
+                setDraft(withQuote(draftRef.current, text));
+                input.current?.focus();
+              }}
               onDraft={
                 item.id === lastReplyId && !state.busy
                   ? (text) => {
@@ -527,6 +614,17 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
             {fileError ?? dictation.error}
           </Text>
         ) : null}
+        {offer ? (
+          <View accessibilityLiveRegion="polite" style={styles.pasteOffer}>
+            <Text style={styles.pasteOfferText}>
+              Long paste ({offer.text.length.toLocaleString('en-US')} characters). Send it as a file?
+            </Text>
+            <View style={styles.pasteOfferActions}>
+              <Button label="Keep as text" variant="secondary" compact onPress={keepPasteAsText} />
+              <Button label="Attach as file" compact onPress={attachPaste} />
+            </View>
+          </View>
+        ) : null}
         {files.length > 0 ? (
           <View style={styles.files}>
             {files.map((f, i) => (
@@ -535,6 +633,17 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
                   {f.name}
                 </Text>
                 <Text style={styles.fileSize}>{sizeLabel(f.bytes)}</Text>
+                {pasteFor(f) ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Put ${f.name} back in the message as text`}
+                    hitSlop={8}
+                    onPress={() => putPasteBack(i)}
+                    style={({ pressed }) => [styles.putBack, pressed && { opacity: 0.6 }]}
+                  >
+                    <Text style={styles.putBackText}>Put back as text</Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel={`Remove ${f.name}`}
@@ -646,7 +755,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           <TextInput
             ref={input}
             value={draft}
-            onChangeText={setDraft}
+            onChangeText={onChangeDraft}
             placeholder={dictation.listening ? 'Listening…' : 'Message your agent'}
             placeholderTextColor={t.muted}
             accessibilityLabel="Message your agent"
@@ -808,6 +917,11 @@ const useStyles = themed((t) =>
     fileName: { flexShrink: 1, fontFamily: font.semibold, fontSize: 13, color: t.text },
     fileSize: { fontSize: 13, color: t.muted },
     fileRemove: { fontSize: 13, color: t.muted },
+    putBack: { minHeight: 36, justifyContent: 'center' },
+    putBackText: { fontFamily: font.semibold, fontSize: 13, color: t.link },
+    pasteOffer: { gap: 10, padding: 12, paddingLeft: 14, borderRadius: radius.card, backgroundColor: t.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.divider },
+    pasteOfferText: { fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: t.text },
+    pasteOfferActions: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 },
     more: {
       width: 44,
       height: 44,

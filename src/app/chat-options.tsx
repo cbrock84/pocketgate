@@ -1,5 +1,6 @@
+import * as Clipboard from 'expo-clipboard';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -107,6 +108,8 @@ export default function ChatOptions() {
         </View>
       </View>
 
+      <ChatIdRow id={id} />
+
       <View style={styles.block}>
         <Text style={styles.label}>Take it elsewhere</Text>
         <View style={styles.card}>
@@ -118,6 +121,46 @@ export default function ChatOptions() {
         </View>
       </View>
     </ScrollView>
+  );
+}
+
+/**
+ * The chat's stored id, the one Hermes lists it by and `hermes --resume` takes;
+ * never a run's id, which changes each time the chat is resumed.
+ */
+function ChatIdRow({ id }: { id: string }) {
+  const styles = useStyles();
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const copy = () =>
+    void Clipboard.setStringAsync(id).then(
+      () => {
+        haptic.tap();
+        setCopied(true);
+      },
+      () => haptic.error(),
+    );
+  return (
+    <View style={styles.block}>
+      <Text style={styles.label}>Chat ID</Text>
+      <View style={[styles.card, styles.row]}>
+        <Text selectable numberOfLines={1} ellipsizeMode="middle" accessibilityLabel={`Chat ID ${id}`} style={[styles.idText, mono]}>
+          {id}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={copied ? 'Copied' : 'Copy chat ID'}
+          onPress={copy}
+          style={({ pressed }) => [styles.copy, pressed && { opacity: 0.6 }]}
+        >
+          <Text style={styles.copyText}>{copied ? 'Copied' : 'Copy'}</Text>
+        </Pressable>
+      </View>
+    </View>
   );
 }
 
@@ -173,6 +216,9 @@ const useStyles = themed((t) =>
     small: { fontSize: 13, lineHeight: 19, color: t.muted },
     notice: { fontSize: 13, lineHeight: 19, color: t.error },
     chevron: { fontSize: 20, color: t.muted },
+    idText: { flex: 1, fontSize: 14, lineHeight: 20, color: t.text },
+    copy: { minHeight: 44, minWidth: 64, paddingHorizontal: 4, alignItems: 'flex-end', justifyContent: 'center' },
+    copyText: { fontFamily: font.semibold, fontSize: 15, color: t.link },
     policy: { paddingVertical: 14, gap: 8 },
     chip: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 999, backgroundColor: t.chipBg },
     chipText: { fontFamily: font.semibold, fontSize: 14, color: t.text },

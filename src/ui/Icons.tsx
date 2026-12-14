@@ -39,3 +39,13 @@ export function ClipIcon({ color, size = 14 }: Props) {
     </Svg>
   );
 }
+
+/** New chat: a square with a pencil, after the system's compose symbol. */
+export function ComposeIcon({ color, size = 22 }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Path d="M11 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" stroke={color} {...stroke} />
+      <Path d="M17.6 3.6a2 2 0 0 1 2.8 2.8L12 14.8l-3.6.8.8-3.6z" stroke={color} {...stroke} />
+    </Svg>
+  );
+}
