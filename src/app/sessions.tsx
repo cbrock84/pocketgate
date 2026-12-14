@@ -1,11 +1,12 @@
 import { MenuView } from '@react-native-menu/menu';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, findNodeHandle, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { prefetchOrder } from '../core/transcriptCache';
+import { ListingQueue } from '../core/chatSeen';
 import { MUTE_CHOICES, muteSeconds, mutedLabel, type MuteChoice } from '../core/chatMarks';
 import { CHAT_FILTERS, chatGroups, filterCounts, type ChatFilter, type GroupInput } from '../core/chatFilters';
 import { shortWhen, withDayHeaders } from '../core/dayGroups';
@@ -173,34 +174,32 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   }, [query, canSearch, gateway]);
 
   // One listing at a time: returning from a chat both refocuses this list and asks for a listing (D109).
-  const listing = useRef<Promise<boolean> | null>(null);
-  const load = useCallback((): Promise<boolean> => {
-    if (listing.current) return listing.current;
-    const run = (async () => {
-      try {
-        const list = await gateway.listSessions();
-        setSessions(list);
-        chats.marks.prune(list);
-        chats.seen.noteList(list);
-        setError(null);
-        // The chats most likely opened next read ahead, in memory only and never resuming a run (1.2.x).
-        chats.prefetch(prefetchOrder(list, chats.marks.pinnedIds()));
-        return true;
-      } catch (e) {
-        setError((e as Error).message);
-        return false;
-      }
-    })();
-    listing.current = run;
-    void run.then(() => {
-      if (listing.current === run) listing.current = null;
-    });
-    return run;
-  }, [gateway, chats]);
+  // Refreshing shares a listing in flight; closing a chat queues one behind it (`ListingQueue`).
+  const listings = useMemo(
+    () =>
+      new ListingQueue(async () => {
+        try {
+          const list = await gateway.listSessions();
+          setSessions(list);
+          chats.marks.prune(list);
+          chats.seen.noteList(list);
+          setError(null);
+          // The chats most likely opened next read ahead, in memory only and never resuming a run (1.2.x).
+          chats.prefetch(prefetchOrder(list, chats.marks.pinnedIds()));
+          return true;
+        } catch (e) {
+          setError((e as Error).message);
+          return false;
+        }
+      }),
+    [gateway, chats],
+  );
+  const load = useCallback((): Promise<boolean> => listings.run(), [listings]);
 
   // Closing a chat (a phone going back, or another chat taking the pane) lists again, so Unread takes the
-  // closed chat as it ended up, and nothing that arrives later (D109).
-  useEffect(() => chats.seen.listWith(load), [chats, load]);
+  // closed chat as it ended up, and nothing that arrives later (D109). That listing starts after the close:
+  // one already in flight may have read the chat before the person's reply landed.
+  useEffect(() => chats.seen.listWith(() => listings.run(true)), [chats, listings]);
 
   useFocusEffect(
     useCallback(() => {

@@ -10,11 +10,14 @@
  *   taken as read, so an update never opens on a wall of unread chats.
  * - A chat on screen is read. The chat list on screen can be older than the
  *   chat itself (a reply streamed in while it was open), so closing a chat asks
- *   for a fresh listing and that listing takes it as it ended up. If that
- *   listing fails, the chat keeps the newest row known while it was open, so
- *   nothing that arrived after it closed is taken as read.
+ *   for a fresh listing (one that starts after it closed, `ListingQueue`) and
+ *   that listing takes it as it ended up. If that listing fails or lists
+ *   nothing, the chat keeps the newest row known while it was open, so nothing
+ *   that arrived after it closed is taken as read.
  * - Chats on screen are saved with the marks, so a chat that was on screen when
  *   the app was killed is taken as it ended up by the first listing after launch.
+ *   The cost: a reply from elsewhere that lands before that listing is taken as
+ *   read too (D109).
  * - Done (D87) marks a chat read: tidying it away is dealing with it.
  * - An empty listing changes nothing (an odd reply from the gateway reads as an
  *   empty list). A chat that drops out of the listing keeps its mark, up to
@@ -35,6 +38,8 @@ export interface SavedSeen {
   marks: [string, string][];
   /** Chats that were on screen, or closed and not yet listed, when this was saved. */
   reading: string[];
+  /** Whether a listing with chats in it has been seen for this gateway; until then the next one is a first listing. */
+  listed: boolean;
 }
 
 export interface SeenStore {
@@ -56,16 +61,58 @@ export function readSavedSeen(raw: unknown): SavedSeen | null {
       if (Array.isArray(pair) && typeof pair[0] === 'string' && typeof pair[1] === 'string') marks.push([pair[0], pair[1]]);
     }
     const reading = Array.isArray(record.reading) ? record.reading.filter((id): id is string => typeof id === 'string') : [];
-    return { marks, reading };
+    // Records saved before `listed` existed: an earlier build saved an empty one on a launch that listed nothing.
+    const listed = typeof record.listed === 'boolean' ? record.listed : marks.length > 0;
+    return { marks, reading, listed };
   }
   const marks: [string, string][] = [];
   for (const [id, marker] of Object.entries(record)) if (typeof marker === 'string') marks.push([id, marker]);
-  return { marks, reading: [] };
+  return { marks, reading: [], listed: marks.length > 0 };
 }
 
 /** The stored form of what `readSavedSeen` reads. */
 export function writeSavedSeen(seen: SavedSeen): string {
-  return JSON.stringify({ v: 2, marks: seen.marks, reading: seen.reading });
+  return JSON.stringify({ v: 2, marks: seen.marks, reading: seen.reading, listed: seen.listed });
+}
+
+/**
+ * Demo mode keeps no read marks: its chats are made anew, dated now, on every launch, so saved marks would call
+ * every chat unread from the second launch (D109). Unread works in memory there.
+ */
+export function seenStoreUnlessDemo(demo: boolean, make: () => SeenStore): SeenStore | undefined {
+  return demo ? undefined : make();
+}
+
+/**
+ * One gateway listing at a time (D109). A caller that only wants the list current shares the listing in flight;
+ * a caller that needs a listing started after it asked (closing a chat, so the listing sees the reply that just
+ * landed) gets one queued behind it, shared by everyone who asks for a fresh one meanwhile.
+ */
+export class ListingQueue {
+  private running: Promise<boolean> | null = null;
+
+  constructor(private readonly list: () => Promise<boolean>) {}
+
+  run(fresh = false): Promise<boolean> {
+    if (!this.running) return this.start();
+    if (!fresh) return this.running;
+    // Every fresh caller waits for the one in flight; the first to wake starts the next listing and the rest share
+    // it, since a listing started after the one in flight ended is fresh enough.
+    return this.running.then(
+      () => this.running ?? this.start(),
+      () => this.running ?? this.start(),
+    );
+  }
+
+  private start(): Promise<boolean> {
+    const run = this.list();
+    this.running = run;
+    const clear = () => {
+      if (this.running === run) this.running = null;
+    };
+    run.then(clear, clear);
+    return run;
+  }
 }
 
 export class ChatSeen {
@@ -82,10 +129,17 @@ export class ChatSeen {
   private readonly open = new Map<string, number>();
   /** Chats that closed (or were on screen at the last launch) since the last listing: the next one takes them as they ended up. */
   private readonly closed = new Set<string>();
+  /**
+   * Closed chats whose own close-listing is still running, counted per close. Every listing until then takes them
+   * as read, and they keep waiting: a listing that started before the close can carry a row older than the chat.
+   */
+  private readonly asked = new Map<string, number>();
+  /** Set by the chat store's dispose: nothing is saved, told or listed after it. */
+  private disposed = false;
   /** What was last saved, so an unchanged listing writes nothing. */
   private lastSaved: string | null = null;
-  /** Lists the gateway's chats again; true when it worked. Set by the Chats list while it is mounted. */
-  private lister: (() => Promise<boolean>) | null = null;
+  /** Lists the gateway's chats again, starting after it is called. Set by the Chats list while it is mounted. */
+  private lister: (() => Promise<unknown>) | null = null;
 
   constructor(
     private readonly onChange: () => void,
@@ -100,7 +154,7 @@ export class ChatSeen {
 
   private restore(saved: SavedSeen | null): void {
     if (saved) {
-      this.listedBefore = true;
+      this.listedBefore = saved.listed;
       // A mark made before what was saved arrived is newer, so it wins and stays most recent.
       const merged = new Map(saved.marks);
       for (const [id, marker] of this.seen) {
@@ -119,7 +173,7 @@ export class ChatSeen {
   }
 
   /** The Chats list registers how to list again, so closing a chat can take it as it ended up. */
-  listWith(lister: () => Promise<boolean>): () => void {
+  listWith(lister: () => Promise<unknown>): () => void {
     this.lister = lister;
     return () => {
       if (this.lister === lister) this.lister = null;
@@ -148,7 +202,7 @@ export class ChatSeen {
       next.delete(id);
     }
     this.listedBefore = true;
-    this.closed.clear();
+    for (const id of this.closed) if (!this.asked.has(id)) this.closed.delete(id);
     this.seen = next;
     this.persist();
   }
@@ -173,6 +227,12 @@ export class ChatSeen {
     };
   }
 
+  /** The chat store is gone (Forget, a gateway switch): save, tell and list nothing from now on. */
+  dispose(): void {
+    this.disposed = true;
+    this.lister = null;
+  }
+
   /** Take a chat as read as it is now (Done does this). */
   markRead(s: SessionSummary): void {
     this.setMark(s.id, activityMarker(s));
@@ -187,23 +247,26 @@ export class ChatSeen {
 
   /**
    * Closing a chat lists again, so only what was on screen is taken as read.
-   * If that listing fails, the chat keeps the newest row known while it was
-   * open rather than waiting for a later listing, which would take as read a
-   * reply that arrived after it closed.
+   * When that listing ends the chat stops waiting: if it worked and had rows,
+   * it has already taken the chat as it ended up; if it failed or listed
+   * nothing, the chat keeps the newest row known while it was open rather than
+   * waiting for a later listing, which would take as read a reply that arrived
+   * after it closed.
    */
   private listAfterClose(sessionId: string): void {
     const lister = this.lister;
     if (!lister) return;
-    const drop = () => {
-      if (!this.closed.delete(sessionId)) return;
-      this.persist();
+    this.asked.set(sessionId, (this.asked.get(sessionId) ?? 0) + 1);
+    const done = () => {
+      const left = (this.asked.get(sessionId) ?? 1) - 1;
+      if (left > 0) {
+        this.asked.set(sessionId, left);
+        return;
+      }
+      this.asked.delete(sessionId);
+      if (this.closed.delete(sessionId)) this.persist();
     };
-    lister().then(
-      (ok) => {
-        if (!ok) drop();
-      },
-      drop,
-    );
+    lister().then(done, done);
   }
 
   private takeLatest(sessionId: string): void {
@@ -222,9 +285,10 @@ export class ChatSeen {
   }
 
   private persist(): void {
+    if (this.disposed) return;
     if (this.ready && this.store) {
       const reading = [...new Set([...this.open.keys(), ...this.closed])];
-      const payload: SavedSeen = { marks: [...this.seen], reading };
+      const payload: SavedSeen = { marks: [...this.seen], reading, listed: this.listedBefore };
       const text = writeSavedSeen(payload);
       if (text !== this.lastSaved) {
         this.lastSaved = text;

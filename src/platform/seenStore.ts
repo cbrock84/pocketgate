@@ -19,7 +19,8 @@ export function seenStoreFor(gatewayId: string): SeenStore {
       }
     },
     save(seen) {
-      // Saved even when empty: an empty record still says this gateway was listed before.
+      // Whether this gateway was listed before is the record's own `listed` flag, never its being there: a launch
+      // that listed nothing (offline, or a gateway with no chats yet) saves `listed: false`.
       void AsyncStorage.setItem(key, writeSavedSeen(seen)).catch(() => undefined);
     },
   };

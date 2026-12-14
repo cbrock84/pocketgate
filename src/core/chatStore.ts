@@ -1030,6 +1030,8 @@ export class ChatStore {
   /** Close every stream. Called when the person disconnects or switches gateways. */
   dispose(): void {
     this.disposed = true;
+    // Closing a chat after this must not write pocketgate.seen.<id> back after Forget removed it, nor list.
+    this.seen.dispose();
     for (const handle of this.streams.values()) handle.abort();
     this.streams.clear();
     this.listeners.clear();
