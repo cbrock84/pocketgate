@@ -4,6 +4,7 @@ import { usePathname } from 'expo-router';
 import { AppState, Platform } from 'react-native';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
+import { approvalHost, type HostName } from '../core/approvalHost';
 import { initialBookRead, offerStartOver, readFailed, readStarted, readSucceeded, type BookRead } from '../core/bookRead';
 import { seenStoreUnlessDemo } from '../core/chatSeen';
 import { ChatStore } from '../core/chatStore';
@@ -23,7 +24,6 @@ import {
   forgetGateway,
   GATEWAY_LIMIT_MESSAGE,
   chatScope,
-  hostOf,
   leave,
   renameGateway,
   setAlertId,
@@ -385,11 +385,13 @@ export function useGatewayScope(): string | null {
   return state.status === 'ready' ? chatScope(book) : null;
 }
 
-/** Host shown in the approval sheet's "Where" row. */
-export function useGatewayLabel(): string {
+/**
+ * The gateway an approval from `owner` (the chat store it came from) will run on, by saved name, never its
+ * address (D111). Null when `owner` is not the open gateway's store: an approval from a gateway that has been
+ * closed is named after no one, and is not shown.
+ */
+export function useApprovalHost(owner: ChatStore | null): HostName | null {
   const { state } = useGatewayContext();
-  if (state.status !== 'ready' || state.profile.mode === 'demo') return 'Demo (no gateway)';
-  const g = state.profile.gateway;
-  const host = hostOf(g.baseUrl);
-  return g.name && g.name !== host ? `${g.name} · ${host}` : host;
+  if (state.status !== 'ready') return null;
+  return approvalHost(owner, { target: state.profile.mode === 'demo' ? 'demo' : state.profile.gateway, chats: state.chats });
 }

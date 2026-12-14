@@ -105,9 +105,8 @@
       "items": [
         { "title": "Keep up to four gateways connected at once", "status": "in-progress" },
         { "title": "One Needs you list and one Chats list across hosts, each row marked with its host", "status": "planned" },
-        { "title": "Every approval names the host it will run on", "status": "planned" },
+        { "title": "Every approval names the host it will run on", "status": "done" },
         { "title": "Profiles on each host, and all profiles' chats together", "status": "planned" },
-        { "title": "Projects: chats grouped by folder", "status": "planned" },
         { "title": "Unread and Active filters; chat rows show tool and file counts", "status": "in-progress" },
         { "title": "Two chats side by side on iPad", "status": "planned" },
         { "title": "Hide the chat list on iPad", "status": "done" },
@@ -136,7 +135,8 @@
         { "title": "Every host change shows what will change and on which host before you confirm; keys, installs, restarts and deletions also ask for Face ID, Touch ID or fingerprint", "status": "planned" },
         { "title": "Inbox: scheduled-job results as a filter in Chats; reply to one to keep going", "status": "planned" },
         { "title": "See where each chat came from (Pocketgate, CLI, Telegram, Discord), filter by it, or hide a source, once your gateway's chat list is shown to carry it", "status": "planned" },
-        { "title": "Chat rows show tool and file counts, once your gateway's chat list is shown to carry them", "status": "planned" }
+        { "title": "Chat rows show tool and file counts, once your gateway's chat list is shown to carry them", "status": "planned" },
+        { "title": "Projects: chats grouped by folder, once your gateway's chat list is shown to carry each chat's folder", "status": "planned" }
       ]
     },
     {

@@ -42,7 +42,7 @@ import { confirmAllow } from '../platform/allowLock';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { dictationAvailable, useDictation } from '../platform/dictation';
 import { useKeyCommands } from '../platform/keyCommands';
-import { useChats, useGateway, useGatewayLabel } from '../platform/GatewayProvider';
+import { useApprovalHost, useChats, useGateway } from '../platform/GatewayProvider';
 import { FileLinksContext, type FileLinks } from './fileLinks';
 import { ApprovalSheet } from './ApprovalSheet';
 import { Button } from './Button';
@@ -117,7 +117,9 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
     [chatFolder, gateway, id],
   );
   const chats = useChats();
-  const where = useGatewayLabel();
+  // The gateway every approval in this chat runs on, from the store the approvals come from (D111): never
+  // read from an approval, and null once that store is no longer the open gateway's.
+  const host = useApprovalHost(chats);
   const screenReader = useScreenReader();
   const [draft, setDraftState] = useState(() => chats.draft(id));
   const draftRef = useRef(draft);
@@ -722,6 +724,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
                 onRegenerate={choices?.regenerate ? (itemId) => newChatFrom(itemId, 'regenerate') : undefined}
                 onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
                 focusSignal={promptFocus && promptFocus.id === item.id ? promptFocus.signal : undefined}
+                host={host?.text}
                 onReview={(itemId) =>
                   setDismissed((d) => {
                     const next = new Set(d);
@@ -977,9 +980,9 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
         </View>
       </View>
       <ApprovalSheet
-        approval={sheetItem?.approval ?? null}
+        approval={host ? (sheetItem?.approval ?? null) : null}
         sending={sheetItem?.status === 'sending'}
-        where={where}
+        host={host?.text ?? ''}
         folder={sheetFolder}
         home={home}
         onChoose={(choice) => {

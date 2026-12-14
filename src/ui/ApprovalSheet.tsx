@@ -20,8 +20,11 @@ import { themed, useTheme, font, mono, radius } from './theme';
 interface Props {
   approval: ApprovalRequest | null;
   sending: boolean;
-  /** The gateway host, for the "Where" row. */
-  where: string;
+  /**
+   * The saved name of the gateway the command runs on, for the Gateway row (1.3, D111): from the gateway whose
+   * connection the approval came on, never from the approval, and never an address ("This gateway" instead).
+   */
+  host: string;
   /**
    * The chat's working folder for this approval (1.3): still being read, read, or not reported. Only a
    * folder read for this very approval reaches here; an unknown one is never replaced by a guess.
@@ -43,7 +46,7 @@ interface Props {
  * nothing but Allow ever approves. The sheet follows the finger, can be caught
  * while it moves, and keeps the finger's speed when let go (D29).
  */
-export function ApprovalSheet({ approval, sending, where, folder, home, onChoose, onDismiss }: Props) {
+export function ApprovalSheet({ approval, sending, host, folder, home, onChoose, onDismiss }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -228,7 +231,8 @@ export function ApprovalSheet({ approval, sending, where, folder, home, onChoose
 
           <View style={styles.facts}>
             <Fact label="What" value={shown.description ? revealHidden(shown.description).text : 'Run a shell command on your gateway'} />
-            <Fact label="Where" value={where} />
+            {/* One line, even for a long name or a rename while open, so the Allow hold below never moves. */}
+            <Fact label="Gateway" value={host} oneLine />
             {row?.kind === 'known' ? <Fact label="Folder" value={row.text} spoken={row.full} mono /> : null}
             {row?.kind === 'loading' ? <Fact label="Folder" value="…" a11yLabel="Folder loading" muted mono /> : null}
             {row?.kind === 'not-reported' ? <Fact label="Folder" value="Not reported" muted mono /> : null}
@@ -259,15 +263,16 @@ function Fact({
   mono: code,
   muted,
   a11yLabel,
+  oneLine,
   last,
-}: { label: string; value: string; spoken?: string; mono?: boolean; muted?: boolean; a11yLabel?: string; last?: boolean }) {
+}: { label: string; value: string; spoken?: string; mono?: boolean; muted?: boolean; a11yLabel?: string; oneLine?: boolean; last?: boolean }) {
   const styles = useStyles();
   return (
     // One stop for VoiceOver; `spoken` carries what a shortened value leaves out, such as a folder's full path.
     // A muted placeholder sits in the same one-line mono slot as the value it stands for, so filling it moves nothing.
     <View accessible accessibilityLabel={a11yLabel ?? `${label}: ${spoken ?? value}`} style={[styles.fact, !last && styles.factDivider]}>
       <Text style={styles.factLabel}>{label}</Text>
-      <Text numberOfLines={code ? 1 : undefined} ellipsizeMode="middle" style={[styles.factValue, code && styles.factCode, muted && styles.factMuted]}>
+      <Text numberOfLines={code || oneLine ? 1 : undefined} ellipsizeMode={code ? 'middle' : 'tail'} style={[styles.factValue, code && styles.factCode, muted && styles.factMuted]}>
         {value}
       </Text>
     </View>

@@ -294,6 +294,15 @@ function tokenIsAddress(token: string): boolean {
   return false;
 }
 
+/**
+ * Whether a gateway's saved name must not be shown as its name (D105, D111): it
+ * reads as an address (`looksLikeAddress`, including this gateway's own host) or
+ * holds hidden characters. Alerts send nothing then; approvals say "This gateway".
+ */
+export function nameUnfitToShow(name: string, baseUrl: string): boolean {
+  return looksLikeAddress(name, baseUrl) || revealHidden(name).hidden > 0;
+}
+
 export const ALERT_NAME_IS_ADDRESS =
   'This gateway’s name reads as an address. Rename it in Settings to name it in alerts: alerts never show a gateway’s address.';
 
@@ -304,6 +313,6 @@ export const ALERT_NAME_IS_ADDRESS =
  */
 export function alertLabelFor(gateway: { name: string; baseUrl: string }, on: boolean): { label: string; problem: string | null } {
   const name = gateway.name.trim();
-  const problem = looksLikeAddress(name, gateway.baseUrl) || revealHidden(name).hidden > 0 ? ALERT_NAME_IS_ADDRESS : null;
+  const problem = nameUnfitToShow(name, gateway.baseUrl) ? ALERT_NAME_IS_ADDRESS : null;
   return { label: on && !problem ? name.slice(0, 40) : '', problem };
 }

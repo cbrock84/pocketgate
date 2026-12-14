@@ -23,7 +23,7 @@ import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
 import { setListHidden, useListHidden } from '../platform/listHidden';
 import { onPendingQuick, takePendingQuick } from '../platform/quickActions';
-import { useChats, useGateway, useGatewayContext, useGatewayScope } from '../platform/GatewayProvider';
+import { useApprovalHost, useChats, useGateway, useGatewayContext, useGatewayScope } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { ChatPane } from '../ui/ChatPane';
 import { GateGlyph } from '../ui/GateGlyph';
@@ -71,6 +71,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const gateway = useGateway();
   const updates = useUpdateNotices(gateway);
   const chats = useChats();
+  // Everything under Needs you waits on the gateway in use: the section names it, by saved name only (D111).
+  const needsHost = useApprovalHost(chats);
   const focused = useIsFocused();
   const { mode } = useLayout();
   const twoPane = mode === 'twoPane';
@@ -519,7 +521,14 @@ function ChatsScreen({ scope }: { scope: string | null }) {
       ) : null}
       {!searching && pending.length > 0 ? (
         <View style={styles.section}>
-          <Text style={[styles.sectionLabel, { color: t.amberText }]}>Needs you</Text>
+          <View accessible accessibilityRole="header" style={styles.sectionHead}>
+            <Text style={[styles.sectionLabel, { color: t.amberText }]}>Needs you</Text>
+            {needsHost ? (
+              <Text numberOfLines={1} style={styles.sectionHost}>
+                {needsHost.text}
+              </Text>
+            ) : null}
+          </View>
           {pending.map((p) => (
             <NeedsYouRow key={p.key} need={p} title={titleOf(p.sessionId)} onOpen={openChat} />
           ))}
@@ -942,6 +951,8 @@ const useStyles = themed((t) =>
   pillDot: { width: 7, height: 7, borderRadius: 4 },
   pillText: { fontFamily: font.semibold, fontSize: 13, color: t.muted, maxWidth: 200, flexShrink: 1 },
   section: { gap: 8 },
+  sectionHead: { flexDirection: 'row', alignItems: 'baseline', gap: 8 },
+  sectionHost: { flexShrink: 1, fontFamily: font.medium, fontSize: 13, color: t.muted },
   sectionLabel: { fontFamily: font.bold, fontSize: 13, color: t.muted, textTransform: 'uppercase', letterSpacing: 1 },
   needs: {
     flexDirection: 'row',
