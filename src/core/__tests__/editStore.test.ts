@@ -82,3 +82,42 @@ describe('ChatStore edit and resend (D75)', () => {
     await expect(store.editAsNewChat(id, item, 'x')).rejects.toThrow(/Wait for the reply/);
   });
 });
+
+const replyItem = (store: ChatStore, id: string, text: string) => store.get(id).items.find((i) => i.kind === 'assistant' && i.text === text)!.id;
+
+describe('ChatStore branch from here and regenerate as a new chat (D96)', () => {
+  it('branches: the new chat holds everything up to and including the reply; the original is untouched', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const store = new ChatStore(demo);
+    const id = await chatWithTurns(demo);
+    await store.load(id);
+    const fork = await store.branchFrom(id, replyItem(store, id, 'r2'));
+    expect((await demo.getMessages(fork.sessionId)).map((m) => m.content)).toEqual(['one', 'r1', 'two', 'r2']);
+    expect(store.get(fork.sessionId).busy).toBe(false);
+    expect((await demo.getMessages(id)).map((m) => m.content)).toEqual(['one', 'r1', 'two', 'r2', 'three', 'r3']);
+  });
+
+  it('regenerates the newest reply: everything before its message, then that message sent again', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const store = new ChatStore(demo);
+    const id = await chatWithTurns(demo);
+    await store.load(id);
+    const fork = await store.regenerateAsNewChat(id, replyItem(store, id, 'r3'));
+    await until(() => !store.get(fork.sessionId).busy && store.get(fork.sessionId).items.some((i) => i.kind === 'assistant' && i.text.includes('demo mode')));
+    const texts = store.get(fork.sessionId).items.filter((i) => i.kind === 'user').map((i) => (i.kind === 'user' ? i.text : ''));
+    expect(texts).toEqual(['one', 'two', 'three']);
+    expect(store.get(fork.sessionId).items.some((i) => i.kind === 'assistant' && i.text === 'r3')).toBe(false);
+  });
+
+  it('offers Regenerate on the newest reply only, and neither on a gateway that can’t fork or while a turn runs', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const store = new ChatStore(demo);
+    const id = await chatWithTurns(demo);
+    await store.load(id);
+    expect(store.replyChoices(id, replyItem(store, id, 'r3'))).toEqual({ branch: true, regenerate: true });
+    expect(store.replyChoices(id, replyItem(store, id, 'r1'))).toEqual({ branch: true, regenerate: false });
+    await expect(store.regenerateAsNewChat(id, replyItem(store, id, 'r1'))).rejects.toThrow(/newest/);
+    demo.canFork = () => false;
+    expect(store.replyChoices(id, replyItem(store, id, 'r3'))).toEqual({ branch: false, regenerate: false });
+  });
+});

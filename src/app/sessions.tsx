@@ -59,7 +59,7 @@ export default function Sessions() {
   const { mode } = useLayout();
   const twoPane = mode === 'twoPane';
   const appearance = useAppearance();
-  const params = useLocalSearchParams<{ open?: string; title?: string }>();
+  const params = useLocalSearchParams<{ open?: string; title?: string; quick?: string }>();
   const [selected, setSelected] = useState<Selection | null>(params.open ? { id: params.open, title: params.title ?? '' } : null);
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
 
@@ -94,6 +94,15 @@ export default function Sessions() {
     const timer = setTimeout(() => setCopied(false), 1600);
     return () => clearTimeout(timer);
   }, [copied]);
+  // A Home Screen quick action's one-line answer, such as "Nothing needs you right now" (D96).
+  const [quickNote, setQuickNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!quickNote) return;
+    const timer = setTimeout(() => setQuickNote(null), 2400);
+    return () => clearTimeout(timer);
+  }, [quickNote]);
+  const listRef = useRef<FlatList<ListRow>>(null);
+  const [lookForNeeds, setLookForNeeds] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SessionSummary[] | null>(null);
@@ -228,6 +237,29 @@ export default function Sessions() {
   for (const id of waiting) if (!needs.some((n) => n.sessionId === id)) needs.push({ key: `waiting-${id}`, sessionId: id, detail: 'Is waiting for you', code: false, action: 'Open' });
   const pending = needs;
   const searching = results !== null;
+
+  // Home Screen quick actions (D96), handed over by src/app/quick.tsx once the gateway is ready.
+  // New chat does what the button does; Needs you clears a search and brings the section into view.
+  useEffect(() => {
+    const q = params.quick;
+    if (q !== 'new-chat' && q !== 'needs-you') return;
+    router.setParams({ quick: undefined });
+    if (q === 'new-chat') {
+      void newChat();
+      return;
+    }
+    setQuery('');
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    setLookForNeeds(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.quick]);
+  useEffect(() => {
+    if (!lookForNeeds || sessions === null) return;
+    setLookForNeeds(false);
+    if (pending.length === 0) setQuickNote('Nothing needs you right now.');
+    else AccessibilityInfo.announceForAccessibility(`${pending.length} ${pending.length === 1 ? 'chat needs' : 'chats need'} you.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookForNeeds, sessions]);
   // Pinned chats lead the list in pin order (1.2.x); one waiting on the person shows under Needs you instead, once.
   const pinnedChats = searching ? [] : chats.marks.pinned(sessions ?? [], (id) => waiting.has(id));
   const doneChats = searching ? [] : (sessions ?? []).filter((s) => !waiting.has(s.id) && chats.marks.isDone(s, chats.statusOf(s.id) === 'needs'));
@@ -359,6 +391,11 @@ export default function Sessions() {
           Copied chat ID
         </Text>
       ) : null}
+      {quickNote ? (
+        <Text accessibilityLiveRegion="polite" style={styles.copied}>
+          {quickNote}
+        </Text>
+      ) : null}
       {error ? (
         <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.error}>
           {error}
@@ -381,6 +418,7 @@ export default function Sessions() {
         <ActivityIndicator style={{ marginTop: 32 }} color={t.accent} />
       ) : (
         <FlatList
+          ref={listRef}
           data={rows}
           keyExtractor={(r) => r.id}
           ListHeaderComponent={header}

@@ -7,7 +7,7 @@
  * The store owns the streams and folds their events through `chatReducer`.
  */
 
-import { editTarget, type TurnAddress } from './editResend';
+import { editTarget, newestReplyId, replyTarget, type ReplyAddress, type TurnAddress } from './editResend';
 import { BLOCKED_COMMANDS, splitCommand, type SlashCommand } from './slashCommands';
 import { ChatMarks, type MarksStore } from './chatMarks';
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
@@ -862,6 +862,57 @@ export class ChatStore {
         : await this.gateway.createSession().then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
     await this.load(fork.sessionId).catch(() => undefined);
     this.send(fork.sessionId, trimmed);
+    return fork;
+  }
+
+  /**
+   * Branch from here and Regenerate as a new chat (1.2.x, D96): which of the two
+   * a reply's menu offers. Neither while a turn runs, on a gateway or session
+   * that can't fork, or on a turn whose message carried files.
+   */
+  replyChoices(sessionId: string, itemId: string): { branch: boolean; regenerate: boolean } {
+    const state = this.get(sessionId);
+    const none = { branch: false, regenerate: false };
+    if (state.busy || !this.gateway.forkChat || !this.gateway.locateReply) return none;
+    if (this.gateway.canFork && !this.gateway.canFork(sessionId)) return none;
+    if (!replyTarget(state.items, itemId)) return none;
+    return { branch: true, regenerate: newestReplyId(state.items) === itemId };
+  }
+
+  private async locateReply(sessionId: string, itemId: string): Promise<ReplyAddress> {
+    const state = this.get(sessionId);
+    const target = replyTarget(state.items, itemId);
+    if (!target || !this.gateway.locateReply || !this.gateway.forkChat) {
+      throw new Error('This reply can’t start a new chat. Replies to messages with files stay where they are.');
+    }
+    if (state.busy) throw new Error('Wait for the reply to finish, or stop it, then try again.');
+    const address = await this.gateway.locateReply(sessionId, target);
+    if (!address) throw new Error('This chat changed on the gateway. Pull down to reload it, then try again.');
+    return address;
+  }
+
+  /** A new chat with everything up to and including this reply. The original is untouched. */
+  async branchFrom(sessionId: string, itemId: string): Promise<{ sessionId: string; title: string }> {
+    const address = await this.locateReply(sessionId, itemId);
+    const fork = await this.gateway.forkChat!(sessionId, address.through);
+    await this.load(fork.sessionId).catch(() => undefined);
+    return fork;
+  }
+
+  /**
+   * A new chat with everything before the message that produced this reply,
+   * then that message sent again there for a fresh answer. Newest reply only.
+   */
+  async regenerateAsNewChat(sessionId: string, itemId: string): Promise<{ sessionId: string; title: string }> {
+    if (newestReplyId(this.get(sessionId).items) !== itemId) throw new Error('Only the newest reply can be asked again.');
+    const address = await this.locateReply(sessionId, itemId);
+    // The chat's first message has nothing before it to keep: it simply starts a new chat.
+    const fork =
+      address.before > 0
+        ? await this.gateway.forkChat!(sessionId, address.before)
+        : await this.gateway.createSession().then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
+    await this.load(fork.sessionId).catch(() => undefined);
+    this.send(fork.sessionId, address.promptText);
     return fork;
   }
 

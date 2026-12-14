@@ -1,0 +1,36 @@
+/**
+ * Home Screen quick actions (1.2.x, D96). On Android they are static
+ * shortcuts that open `pocketgate://quick?a=…` links, which the router
+ * handles like any link. On iOS the static items come to the app as a
+ * shortcut type through the local module; this turns that type into the same
+ * route, so both platforms land on src/app/quick.tsx and its checks.
+ */
+
+import { router } from 'expo-router';
+import { useEffect } from 'react';
+import { AppState } from 'react-native';
+
+import { addQuickActionListener, takeQuickAction } from '../../modules/pocketgate-keys';
+import { shortcutAction } from '../core/quickActions';
+
+function handlePending(): void {
+  const action = shortcutAction(takeQuickAction());
+  if (action) router.navigate({ pathname: '/quick', params: { a: action } });
+}
+
+/** Call once the root navigator is mounted (`ready`), so a cold-start action has somewhere to go. */
+export function useQuickActions(ready: boolean): void {
+  useEffect(() => {
+    if (!ready) return;
+    handlePending();
+    const unlisten = addQuickActionListener(handlePending);
+    // A chosen item can arrive just before the app becomes active; look again then.
+    const sub = AppState.addEventListener('change', (s) => {
+      if (s === 'active') handlePending();
+    });
+    return () => {
+      unlisten();
+      sub.remove();
+    };
+  }, [ready]);
+}

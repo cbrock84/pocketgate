@@ -4,13 +4,14 @@ import { ActivityIndicator, Alert, Image, Platform, Pressable, ScrollView, Style
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fileKind, formatSize, splitRel, type FileContent } from '../core/chatFiles';
-import { decodedDataUrlBytes, pdfBase64Body, PDF_PREVIEW_MAX_BYTES } from '../core/localMedia';
+import { decodedDataUrlBytes, MEDIA_PREVIEW_MAX_BYTES, mediaPreview, pdfBase64Body, PDF_PREVIEW_MAX_BYTES } from '../core/localMedia';
 import { useGateway } from '../platform/GatewayProvider';
-import { removePdfPreview, writePdfPreview } from '../platform/pdfPreview';
+import { removePreview, writeMediaPreview, writePdfPreview } from '../platform/previewCopies';
 import { saveCopy } from '../platform/saveFile';
 import { haptic } from '../ui/haptics';
 import { holdImage } from '../ui/imageHandoff';
 import { Markdown } from '../ui/Markdown';
+import { MediaPlayer } from '../ui/MediaPlayer';
 import { PdfFrame } from '../ui/PdfFrame';
 import { font, mono, radius, themed } from '../ui/theme';
 
@@ -21,15 +22,21 @@ type Loaded =
   | { kind: 'content'; content: FileContent }
   | { kind: 'image'; uri: string }
   | { kind: 'pdf'; uri: string; folder: string }
+  | { kind: 'media'; uri: string; audio: boolean }
   | { kind: 'too-large'; size: number }
   | { kind: 'android-pdf' }
   | { kind: 'not-pdf' }
+  /** Named as video or audio, but the bytes are something else. */
+  | { kind: 'not-media'; audio: boolean }
+  /** A real video or audio file this phone's player can't play (WebM or Ogg on iPhone). */
+  | { kind: 'media-platform'; audio: boolean }
   | { kind: 'error'; message: string };
 
 /**
  * One file from the chat's folder (1.2), read-only. Markdown reads as Markdown,
  * code as code, pictures as pictures (tap for full screen), PDFs in the
- * system's PDF view on iPhone and iPad (1.2.x); anything else offers Save a copy.
+ * system's PDF view on iPhone and iPad, small videos and audio in the system's
+ * player (1.2.x); anything else offers Save a copy.
  */
 export default function FileViewer() {
   const styles = useStyles();
@@ -41,8 +48,8 @@ export default function FileViewer() {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [saving, setSaving] = useState(false);
   const canSave = typeof gateway.fileDataUrl === 'function';
-  // The preview copy of a PDF, deleted when this screen closes.
-  const pdfCopy = useRef<string | null>(null);
+  // The preview copy of a PDF, video or audio file, deleted when this screen closes.
+  const previewCopy = useRef<string | null>(null);
 
   useEffect(() => {
     let live = true;
@@ -61,8 +68,26 @@ export default function FileViewer() {
         if (size > PDF_PREVIEW_MAX_BYTES) return setLoaded({ kind: 'too-large', size });
         try {
           const copy = writePdfPreview(name, url);
-          pdfCopy.current = copy.uri;
+          previewCopy.current = copy.uri;
           setLoaded({ kind: 'pdf', ...copy });
+        } catch (e) {
+          fail(e as Error);
+        }
+      }, fail);
+    } else if ((kind === 'video' || kind === 'audio') && Platform.OS !== 'web' && gateway.fileDataUrl) {
+      const audio = kind === 'audio';
+      gateway.fileDataUrl(id, rel).then((url) => {
+        if (!live) return;
+        const size = decodedDataUrlBytes(url);
+        if (size === null) return fail(new Error('The gateway sent the file in a form Pocketgate can’t read.'));
+        // The first bytes decide, not the name: only a real video or audio container reaches the player.
+        const checked = mediaPreview(url, kind, name, Platform.OS);
+        if (!checked.ok) return setLoaded({ kind: checked.reason === 'platform' ? 'media-platform' : 'not-media', audio });
+        if (size > MEDIA_PREVIEW_MAX_BYTES) return setLoaded({ kind: 'too-large', size });
+        try {
+          const uri = writeMediaPreview(name, url, kind);
+          previewCopy.current = uri;
+          setLoaded({ kind: 'media', uri, audio });
         } catch (e) {
           fail(e as Error);
         }
@@ -78,8 +103,8 @@ export default function FileViewer() {
     }
     return () => {
       live = false;
-      if (pdfCopy.current) removePdfPreview(pdfCopy.current);
-      pdfCopy.current = null;
+      if (previewCopy.current) removePreview(previewCopy.current);
+      previewCopy.current = null;
     };
   }, [gateway, id, rel, kind, name]);
 
@@ -137,7 +162,21 @@ function Body({ loaded, kind, name, bottom, onSave }: { loaded: Loaded | null; k
       </View>
     );
   }
-  if (loaded.kind === 'too-large' || loaded.kind === 'android-pdf' || loaded.kind === 'not-pdf') {
+  if (loaded.kind === 'media') {
+    return (
+      <View style={[styles.flex, loaded.audio && styles.pad, { paddingBottom: bottom }]}>
+        <MediaPlayer uri={loaded.uri} title={name || (loaded.audio ? 'Audio' : 'Video')} audio={loaded.audio} />
+      </View>
+    );
+  }
+  if (
+    loaded.kind === 'too-large' ||
+    loaded.kind === 'android-pdf' ||
+    loaded.kind === 'not-pdf' ||
+    loaded.kind === 'not-media' ||
+    loaded.kind === 'media-platform'
+  ) {
+    const what = 'audio' in loaded && loaded.audio ? 'audio' : 'video';
     return (
       <View style={[styles.pad, styles.binary]}>
         <Text style={styles.body}>
@@ -145,7 +184,11 @@ function Body({ loaded, kind, name, bottom, onSave }: { loaded: Loaded | null; k
             ? `Too large to preview here (${formatSize(loaded.size)}). Save a copy to open it.`
             : loaded.kind === 'not-pdf'
               ? 'This file isn’t a PDF. Save a copy to open it.'
-              : 'PDF preview is on iPhone and iPad. Save a copy to open it.'}
+              : loaded.kind === 'not-media'
+                ? `This file isn’t ${what === 'audio' ? 'audio' : 'a video'} Pocketgate can play. Save a copy to open it.`
+                : loaded.kind === 'media-platform'
+                  ? `This kind of ${what} doesn’t play on ${Platform.OS === 'ios' ? 'iPhone and iPad' : 'this phone'}. Save a copy to open it.`
+                  : 'PDF preview is on iPhone and iPad. Save a copy to open it.'}
         </Text>
         {onSave ? (
           <Pressable accessibilityRole="button" onPress={onSave} style={({ pressed }) => [styles.button, pressed && { opacity: 0.7 }]}>

@@ -8,7 +8,7 @@
  */
 
 import type { ApprovalPolicy } from './approvalPolicy';
-import { locateTurn, type EditTarget, type TurnAddress } from './editResend';
+import { locateReply, locateTurn, type EditTarget, type ReplyAddress, type ReplyTarget, type TurnAddress } from './editResend';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import { joinFolder, type FileContent, type FolderEntry } from './chatFiles';
 import type { Effort, EffortReading } from './modelPicker';
@@ -205,6 +205,15 @@ export class DemoGateway implements Gateway {
   async locateTurn(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null> {
     const rows = this.find(sessionId).messages.map((m, i) => ({ rowId: i + 1, role: m.role, text: m.content }));
     return locateTurn(rows, target, text);
+  }
+
+  async locateReply(sessionId: string, target: ReplyTarget): Promise<ReplyAddress | null> {
+    const rows = this.find(sessionId).messages.map((m, i) => ({ rowId: i + 1, role: m.role, text: m.content }));
+    return locateReply(rows, target);
+  }
+
+  canFork(_sessionId: string): boolean {
+    return true;
   }
 
   async forkChat(sessionId: string, count: number): Promise<{ sessionId: string; title: string }> {

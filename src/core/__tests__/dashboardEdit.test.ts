@@ -43,6 +43,34 @@ describe('dashboard edit and resend (1.2, D75)', () => {
     await expect(client(server).forkChat('stored-1', 2)).rejects.toThrow(/isn’t available/);
   });
 
+  it('stops offering a fork once the chat is known to be a gateway-mode session (D96)', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', execution_generation: 3 });
+    const c = client(server);
+    expect(c.canFork('stored-1')).toBe(true);
+    await expect(c.forkChat('stored-1', 2)).rejects.toThrow(/isn’t available/);
+    expect(c.canFork('stored-1')).toBe(false);
+  });
+
+  it('locates a reply and its turn over the same transcript a branch counts', async () => {
+    const fetch = okFetch({
+      '/api/sessions/s/messages': {
+        messages: [
+          { id: 10, role: 'user', content: 'one' },
+          { id: 11, role: 'assistant', content: 'r1' },
+          { id: 12, role: 'user', content: 'two' },
+          { id: 13, role: 'assistant', content: 'r2' },
+        ],
+      },
+    });
+    const c = client(new FakeServer(), fetch);
+    expect(await c.locateReply('s', { prompt: { rowId: 12 }, promptText: 'two', reply: { rowId: 13 }, replyText: 'r2' })).toEqual({
+      through: 4,
+      before: 2,
+      promptText: 'two',
+    });
+  });
+
   it('sends Replace from here as a confirmed truncation, and plain sends without it', async () => {
     const server = new FakeServer();
     const seen: Record<string, unknown>[] = [];

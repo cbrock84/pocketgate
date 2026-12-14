@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } 
 import {
   AccessibilityInfo,
   ActivityIndicator,
+  Alert,
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
@@ -254,6 +255,27 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     const last = rows[rows.length - 1];
     return last && last.kind === 'assistant' ? last.id : null;
   }, [rows]);
+  // Branch from here and Regenerate as new chat (D96): long-press choices on agent replies, one at a time.
+  const forking = useRef(false);
+  const newChatFrom = (itemId: string, how: 'branch' | 'regenerate') => {
+    if (forking.current) return;
+    forking.current = true;
+    const made = how === 'branch' ? chats.branchFrom(id, itemId) : chats.regenerateAsNewChat(id, itemId);
+    made
+      .then(
+        (fork) => {
+          haptic.success();
+          router.push({ pathname: '/chat/[id]', params: { id: fork.sessionId, title: fork.title } });
+        },
+        (e: Error) => {
+          haptic.error();
+          Alert.alert('Couldn’t start a new chat', e.message);
+        },
+      )
+      .finally(() => {
+        forking.current = false;
+      });
+  };
   const lastUserId = useMemo(() => {
     for (let i = state.items.length - 1; i >= 0; i--) {
       const it = state.items[i]!;
@@ -626,38 +648,43 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
           ListEmptyComponent={
             !loaded && !loadError ? <ActivityIndicator accessibilityLabel="Loading chat" style={styles.loading} color={t.accent} /> : undefined
           }
-          renderItem={({ item }) => (
-            <ChatItemView
-              row={item}
-              chatId={id}
-              actions={finalReplies.has(item.id)}
-              onEdit={canEdit ? (itemId) => router.push({ pathname: '/edit-message', params: { id, item: itemId } }) : undefined}
-              editAction={item.id === lastUserId}
-              onQuote={(text) => {
-                // Read the box as it is now: a list cell can hold an older render's closure.
-                setDraft(withQuote(draftRef.current, text));
-                input.current?.focus();
-              }}
-              onDraft={
-                item.id === lastReplyId && !state.busy
-                  ? (text) => {
-                      // Never throw away what the person already typed: add the choice after it.
-                      setDraft(draft.trim() === '' ? text : `${draft.trimEnd()}\n\n${text}`);
-                      input.current?.focus();
-                    }
-                  : undefined
-              }
-              onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
-              focusSignal={promptFocus && promptFocus.id === item.id ? promptFocus.signal : undefined}
-              onReview={(itemId) =>
-                setDismissed((d) => {
-                  const next = new Set(d);
-                  next.delete(itemId);
-                  return next;
-                })
-              }
-            />
-          )}
+          renderItem={({ item }) => {
+            const choices = item.kind === 'assistant' ? chats.replyChoices(id, item.id) : null;
+            return (
+              <ChatItemView
+                row={item}
+                chatId={id}
+                actions={finalReplies.has(item.id)}
+                onEdit={canEdit ? (itemId) => router.push({ pathname: '/edit-message', params: { id, item: itemId } }) : undefined}
+                editAction={item.id === lastUserId}
+                onQuote={(text) => {
+                  // Read the box as it is now: a list cell can hold an older render's closure.
+                  setDraft(withQuote(draftRef.current, text));
+                  input.current?.focus();
+                }}
+                onDraft={
+                  item.id === lastReplyId && !state.busy
+                    ? (text) => {
+                        // Never throw away what the person already typed: add the choice after it.
+                        setDraft(draft.trim() === '' ? text : `${draft.trimEnd()}\n\n${text}`);
+                        input.current?.focus();
+                      }
+                    : undefined
+                }
+                onBranch={choices?.branch ? (itemId) => newChatFrom(itemId, 'branch') : undefined}
+                onRegenerate={choices?.regenerate ? (itemId) => newChatFrom(itemId, 'regenerate') : undefined}
+                onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
+                focusSignal={promptFocus && promptFocus.id === item.id ? promptFocus.signal : undefined}
+                onReview={(itemId) =>
+                  setDismissed((d) => {
+                    const next = new Set(d);
+                    next.delete(itemId);
+                    return next;
+                  })
+                }
+              />
+            );
+          }}
         />
       )}
       {showRefreshing ? (

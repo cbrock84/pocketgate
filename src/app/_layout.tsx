@@ -16,7 +16,8 @@ import { loadAppearance } from '../platform/appearance';
 import { loadReading } from '../platform/readingComfort';
 import { useWhatsNew } from '../platform/whatsNew';
 import { purgeExports } from '../platform/exportChat';
-import { purgePdfPreviews } from '../platform/pdfPreview';
+import { purgePreviews } from '../platform/previewCopies';
+import { useQuickActions } from '../platform/quickActions';
 import { GatewayProvider, useGatewayContext } from '../platform/GatewayProvider';
 import { useReviewPrompt } from '../platform/reviewPrompt';
 import { themed, useTheme, font } from '../ui/theme';
@@ -37,7 +38,7 @@ export default function RootLayout() {
   const [appearanceReady, setAppearanceReady] = useState(false);
   useEffect(() => {
     purgeExports();
-    purgePdfPreviews();
+    purgePreviews();
     void Promise.all([loadAppearance(), loadReading()]).finally(() => setAppearanceReady(true));
   }, []);
   // Fonts are bundled, so this is a frame or two; a failure falls back to system fonts.
@@ -56,6 +57,7 @@ function RootStack() {
   const loading = state.status === 'loading';
   useReviewPrompt();
   useWhatsNew();
+  useQuickActions(!loading);
 
   // Keep the splash up until the saved profile is read, so a cold-start deep
   // link never renders a gateway screen before there is a gateway.
@@ -81,6 +83,7 @@ function RootStack() {
         <Stack.Screen name="index" options={{ headerShown: false }} />
         <Stack.Screen name="connect" options={{ title: '' }} />
         <Stack.Screen name="alert" options={{ headerShown: false, animation: 'none' }} />
+        <Stack.Screen name="quick" options={{ headerShown: false, animation: 'none' }} />
         {/* Signed out, these redirect to the welcome screen instead of throwing. */}
         <Stack.Protected guard={state.status === 'ready'}>
           <Stack.Screen name="sessions" options={{ title: '', headerBackVisible: false }} />

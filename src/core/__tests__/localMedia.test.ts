@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
-import { decodedDataUrlBytes, isLocalImageUri, pdfBase64Body, PDF_PREVIEW_MAX_BYTES, pdfNavigationAllowed, previewFileName } from '../localMedia';
+import {
+  decodedDataUrlBytes,
+  isLocalImageUri,
+  leadingBytes,
+  MEDIA_PREVIEW_MAX_BYTES,
+  mediaContainer,
+  mediaPreview,
+  pdfBase64Body,
+  PDF_PREVIEW_MAX_BYTES,
+  pdfNavigationAllowed,
+  previewFileName,
+} from '../localMedia';
 
 describe('decodedDataUrlBytes', () => {
   it('counts the bytes base64 stands for, padding left out', () => {
@@ -137,5 +148,91 @@ describe('pdfBase64Body', () => {
     expect(pdfBase64Body(`file:///tmp/a.pdf;base64,${PDF}`)).toBeNull();
     expect(pdfBase64Body(`data:application/pdf;base64${PDF}`)).toBeNull();
     expect(pdfBase64Body('')).toBeNull();
+  });
+});
+
+const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+/** Plain base64, written out here so the test doesn't lean on the code it checks. */
+function b64(bytes: number[]): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const [a, b, c] = [bytes[i]!, bytes[i + 1], bytes[i + 2]];
+    const n = (a << 16) | ((b ?? 0) << 8) | (c ?? 0);
+    out += ALPHABET[(n >> 18) & 63]! + ALPHABET[(n >> 12) & 63]! + (b === undefined ? '=' : ALPHABET[(n >> 6) & 63]!) + (c === undefined ? '=' : ALPHABET[n & 63]!);
+  }
+  return out;
+}
+const dataUrl = (mime: string, bytes: number[]) => `data:${mime};base64,${b64(bytes)}`;
+const text = (t: string) => [...t].map((c) => c.charCodeAt(0));
+const MP4 = [0, 0, 0, 0x20, ...text('ftypisom'), 0, 0, 2, 0];
+const WEBM = [0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 1, 0x42, 0xf7, 0x81];
+const WAV = [...text('RIFF'), 0x24, 0, 0, 0, ...text('WAVEfmt ')];
+
+describe('leadingBytes', () => {
+  it('decodes the first bytes of a base64 body, and nothing else', () => {
+    expect(leadingBytes(dataUrl('video/mp4', MP4), 12)).toEqual(MP4.slice(0, 12));
+    expect(leadingBytes(dataUrl('video/mp4', [1, 2]), 12)).toEqual([1, 2]);
+    expect(leadingBytes('data:video/mp4,ftyp', 12)).toBeNull();
+    expect(leadingBytes('data:video/mp4;base64,@@@@', 3)).toBeNull();
+    expect(leadingBytes('https://example.com/a.mp4', 12)).toBeNull();
+  });
+});
+
+describe('mediaContainer', () => {
+  it('tells containers by their first bytes', () => {
+    expect(mediaContainer(MP4)).toBe('iso');
+    expect(mediaContainer(WEBM)).toBe('webm');
+    expect(mediaContainer(WAV)).toBe('wav');
+    expect(mediaContainer(text('ID3\u0004\u0000'))).toBe('mp3');
+    expect(b64(text('Man'))).toBe('TWFu'); // the helper itself is right
+    expect(mediaContainer([0xff, 0xfb, 0x90, 0x64])).toBe('mp3');
+    expect(mediaContainer(text('OggS'))).toBe('ogg');
+    expect(mediaContainer(text('fLaC'))).toBe('flac');
+  });
+  it('knows nothing else: a PDF, HTML, a reserved MPEG layer, or ftyp in the wrong place', () => {
+    expect(mediaContainer(text('%PDF-1.7'))).toBeNull();
+    expect(mediaContainer(text('<html><body>'))).toBeNull();
+    expect(mediaContainer([0xff, 0xf8, 0, 0])).toBeNull();
+    expect(mediaContainer(text('ftypisom0000'))).toBeNull();
+    expect(mediaContainer(text('RIFF0000AVI '))).toBeNull();
+    expect(mediaContainer([])).toBeNull();
+  });
+});
+
+describe('mediaPreview', () => {
+  it('passes a real MP4 or MOV through with the body and a matching extension', () => {
+    const url = dataUrl('video/mp4', MP4);
+    expect(mediaPreview(url, 'video', 'clip.mp4', 'ios')).toEqual({ ok: true, body: b64(MP4), ext: 'mp4' });
+    expect(mediaPreview(url, 'video', 'clip.MOV', 'ios')).toMatchObject({ ok: true, ext: 'mov' });
+    expect(mediaPreview(url, 'video', 'clip.webm', 'android')).toMatchObject({ ok: true, ext: 'mp4' });
+  });
+  it('plays WebM on Android only', () => {
+    expect(mediaPreview(dataUrl('video/webm', WEBM), 'video', 'a.webm', 'android')).toMatchObject({ ok: true, ext: 'webm' });
+    expect(mediaPreview(dataUrl('video/webm', WEBM), 'video', 'a.webm', 'ios')).toEqual({ ok: false, reason: 'platform' });
+  });
+  it('refuses a file named as video that holds something else', () => {
+    expect(mediaPreview(dataUrl('video/mp4', text('<html><script>')), 'video', 'a.mp4', 'ios')).toEqual({ ok: false, reason: 'mismatch' });
+    expect(mediaPreview(dataUrl('video/mp4', WAV), 'video', 'a.mp4', 'android')).toEqual({ ok: false, reason: 'mismatch' });
+    expect(mediaPreview('data:video/mp4,plain', 'video', 'a.mp4', 'ios')).toEqual({ ok: false, reason: 'mismatch' });
+  });
+  it('plays M4A, MP3 and WAV audio on both, Ogg and FLAC on Android only', () => {
+    expect(mediaPreview(dataUrl('audio/mp4', MP4), 'audio', 'a.m4a', 'ios')).toMatchObject({ ok: true, ext: 'm4a' });
+    expect(mediaPreview(dataUrl('audio/mpeg', text('ID3\u0004')), 'audio', 'a.mp3', 'ios')).toMatchObject({ ok: true, ext: 'mp3' });
+    expect(mediaPreview(dataUrl('audio/wav', WAV), 'audio', 'a.wav', 'ios')).toMatchObject({ ok: true, ext: 'wav' });
+    expect(mediaPreview(dataUrl('audio/ogg', text('OggS')), 'audio', 'a.ogg', 'android')).toMatchObject({ ok: true, ext: 'ogg' });
+    expect(mediaPreview(dataUrl('audio/ogg', text('OggS')), 'audio', 'a.opus', 'ios')).toEqual({ ok: false, reason: 'platform' });
+    expect(mediaPreview(dataUrl('audio/mpeg', WEBM), 'audio', 'a.mp3', 'android')).toEqual({ ok: false, reason: 'mismatch' });
+  });
+  it('caps previews at 25 MB, above the PDF cap', () => {
+    expect(MEDIA_PREVIEW_MAX_BYTES).toBe(25 * 1024 * 1024);
+  });
+});
+
+describe('previewFileName for media', () => {
+  it('swaps the gateway’s extension for the one the bytes earned, and stays inside the folder', () => {
+    expect(previewFileName('clips/demo.webm', 't', 'mp4')).toBe('t-demo.mp4');
+    expect(previewFileName('../../x.mov', 't', 'mov')).toBe('t-x.mov');
+    expect(previewFileName('', 't', 'mp3')).toBe('t-media.mp3');
+    expect(previewFileName('a.pdf', 't', 'mp4')).toBe('t-a.pdf.mp4');
   });
 });

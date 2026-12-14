@@ -1,8 +1,9 @@
 /**
- * Rules for showing files the app already holds (1.2.x): the picture viewer
- * and the PDF preview. Neither ever fetches: the picture viewer takes only
- * data: and file: addresses, and the PDF view loads one temporary file and
- * refuses every other address, so a link inside a PDF goes nowhere.
+ * Rules for showing files the app already holds (1.2.x): the picture viewer,
+ * the PDF preview and the small video and audio preview. None ever fetches:
+ * the picture viewer takes only data: and file: addresses, the PDF view loads
+ * one temporary file and refuses every other address, so a link inside a PDF
+ * goes nowhere, and the player is handed one temporary file and nothing else.
  */
 
 /** Largest PDF previewed (decoded bytes). Bigger ones offer Save a copy instead. */
@@ -30,16 +31,19 @@ export function decodedDataUrlBytes(url: string): number | null {
  * last part of the gateway's path is kept and anything that could name a
  * folder is replaced, so the file always lands in the preview folder itself.
  */
-export function previewFileName(name: string, token: string): string {
+export function previewFileName(name: string, token: string, ext = 'pdf'): string {
   const safeToken = token.replace(/[^A-Za-z0-9]/g, '').slice(0, 24) || 'p';
+  const safeExt = ext.replace(/[^A-Za-z0-9]/g, '').toLowerCase() || 'bin';
   const last = name.split(/[\\/]/).pop() ?? '';
+  // The gateway's own extension is dropped when it is the one added, or any media one for a media copy.
+  const drop = safeExt === 'pdf' ? /\.pdf$/i : /\.(mp4|mov|m4v|webm|mp3|m4a|wav|aac|ogg|opus|flac)$/i;
   // Plain characters only, so the file's address needs no escaping and matches what the view reports.
   const base = last
     .replace(/^[.\s]+/, '')
-    .replace(/\.pdf$/i, '')
+    .replace(drop, '')
     .replace(/[^A-Za-z0-9._-]/g, '_')
     .slice(0, 64);
-  return `${safeToken}-${base || 'document'}.pdf`;
+  return `${safeToken}-${base || (safeExt === 'pdf' ? 'document' : 'media')}.${safeExt}`;
 }
 
 /** iOS reaches the app's folders through /var, a link to /private/var; the view may report either. */
@@ -75,4 +79,89 @@ export function pdfBase64Body(url: string): string | null {
   if (!/;base64$/i.test(url.slice(5, comma))) return null;
   const body = url.slice(comma + 1);
   return body.startsWith(PDF_MAGIC_BASE64) ? body : null;
+}
+
+/**
+ * Largest video or audio previewed (decoded bytes). The whole file arrives as
+ * base64 inside one JSON answer and is held in memory three times over (the
+ * answer, the data: URL, the bytes written), so this stays well under what a
+ * phone will hold; bigger ones offer Save a copy instead.
+ */
+export const MEDIA_PREVIEW_MAX_BYTES = 25 * 1024 * 1024;
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+/** The first bytes of a base64 data: URL's body, decoded, or null when it is not one. */
+export function leadingBytes(url: string, count: number): number[] | null {
+  if (!url.startsWith('data:')) return null;
+  const comma = url.indexOf(',');
+  if (comma < 0 || !/;base64$/i.test(url.slice(5, comma))) return null;
+  const chars = url.slice(comma + 1, comma + 1 + Math.ceil(count / 3) * 4);
+  const out: number[] = [];
+  let bits = 0;
+  let value = 0;
+  for (const ch of chars) {
+    if (ch === '=') break;
+    const v = B64.indexOf(ch);
+    if (v < 0) return null;
+    value = (value << 6) | v;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out.push((value >> bits) & 0xff);
+    }
+  }
+  return out.slice(0, count);
+}
+
+/** What a media file's first bytes say it is, whatever it is called. */
+export type MediaContainer = 'iso' | 'webm' | 'mp3' | 'wav' | 'ogg' | 'flac';
+
+const ascii = (bytes: readonly number[], at: number, text: string) => [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0));
+
+/**
+ * MP4, MOV, M4V and M4A carry an 'ftyp' box at byte 4; WebM opens with the
+ * EBML header 1A 45 DF A3; WAV is RIFF....WAVE; Ogg (and Opus in it) OggS;
+ * FLAC fLaC; MP3 opens with an ID3 tag or an MPEG frame sync. Anything else is null and is not handed to the player.
+ */
+export function mediaContainer(bytes: readonly number[]): MediaContainer | null {
+  if (ascii(bytes, 4, 'ftyp')) return 'iso';
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'webm';
+  if (ascii(bytes, 0, 'RIFF') && ascii(bytes, 8, 'WAVE')) return 'wav';
+  if (ascii(bytes, 0, 'OggS')) return 'ogg';
+  if (ascii(bytes, 0, 'fLaC')) return 'flac';
+  if (ascii(bytes, 0, 'ID3')) return 'mp3';
+  // MPEG audio frame sync: eleven set bits, then a layer that isn't the reserved 00.
+  if (bytes[0] === 0xff && bytes[1] !== undefined && (bytes[1] & 0xe0) === 0xe0 && (bytes[1] & 0x06) !== 0) return 'mp3';
+  return null;
+}
+
+export type MediaPreview =
+  | { ok: true; body: string; ext: string }
+  /** mismatch: the bytes aren't the kind of file the name claims. platform: this phone's player can't play it. */
+  | { ok: false; reason: 'mismatch' | 'platform' };
+
+/**
+ * Whether a gateway file named as video or audio may go to the player, and
+ * the extension its temporary copy gets. The bytes decide, not the name: a
+ * file called .mp4 that holds anything else is refused. WebM, Ogg and FLAC
+ * play on Android only: iPhone's player has no WebM or Ogg, and FLAC there is
+ * left unclaimed until it has been tried on a device.
+ */
+export function mediaPreview(url: string, kind: 'video' | 'audio', name: string, os: string): MediaPreview {
+  const bytes = leadingBytes(url, 12);
+  const container = bytes ? mediaContainer(bytes) : null;
+  const comma = url.indexOf(',');
+  const body = url.slice(comma + 1);
+  const own = /\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toLowerCase() ?? '';
+  if (kind === 'video') {
+    if (container === 'iso') return { ok: true, body, ext: ['mov', 'm4v'].includes(own) ? own : 'mp4' };
+    if (container === 'webm') return os === 'android' ? { ok: true, body, ext: 'webm' } : { ok: false, reason: 'platform' };
+    return { ok: false, reason: 'mismatch' };
+  }
+  if (container === 'iso') return { ok: true, body, ext: 'm4a' };
+  if (container === 'mp3') return { ok: true, body, ext: 'mp3' };
+  if (container === 'wav') return { ok: true, body, ext: 'wav' };
+  if (container === 'ogg' || container === 'flac') return os === 'android' ? { ok: true, body, ext: container } : { ok: false, reason: 'platform' };
+  return { ok: false, reason: 'mismatch' };
 }
