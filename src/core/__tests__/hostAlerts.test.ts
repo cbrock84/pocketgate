@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyBook, parseBook, saveGateway, setAlertId, type GatewayBook } from '../gatewayBook';
 import {
   ALERT_NAME_IS_ADDRESS,
+  ALERT_NAME_UNFIT,
   alertLabelFor,
   alertLinkTarget,
   changeFrom,
@@ -154,6 +155,30 @@ describe('alerts name a gateway, never its address (D99, D105)', () => {
     expect(unnamed.label).toBe('');
     expect(unnamed.problem).toBe(ALERT_NAME_IS_ADDRESS);
     expect(alertLabelFor({ name: 'Ho‮me', baseUrl: 'https://h.example.com' }, true).label).toBe('');
+  });
+
+  it('catches Unicode host names, dot look-alikes, spaced IPs, schemes without // and slash paths', () => {
+    // Also in the shared vectors; named here so a failure says which kind of address slipped through.
+    for (const text of ['пример.рф', '例え.jp', 'box‧ts‧net', '192 168 1 5', '1 2 3 4', 'Home 10 0 0 5', 'http:evil', 'tail1234/box', '10.0.0.5/hermes', 'box.lan/api']) {
+      expect(looksLikeAddress(text), text).toBe(true);
+    }
+    // A slash between words with no dot or digit, and four small numbers after a word, are not addresses.
+    for (const text of ['24/7', 'Дом', 'Home · Lab', 'Rack 1 2 3', 'Rack 1 2 3 4', 'Work: lab', 'Dev/Test', 'Home/Office', 'CI/CD', 'TCP/IP', 'and/or']) {
+      expect(looksLikeAddress(text), text).toBe(false);
+    }
+  });
+
+  it('cuts a long label by characters, never through an emoji', () => {
+    const name = `${'A'.repeat(39)}\u{1F600}\u{1F600}`;
+    expect(alertLabelFor({ name, baseUrl: 'https://h.example.com' }, true).label).toBe(`${'A'.repeat(39)}\u{1F600}`);
+  });
+
+  it('a reserved label or a name with a control character is not sent, and says why without calling it an address', () => {
+    for (const name of ['This gateway', 'demo (no gateway)', 'Home\tLab', 'Home\nLab']) {
+      const got = alertLabelFor({ name, baseUrl: 'https://h.example.com' }, true);
+      expect(got.label, JSON.stringify(name)).toBe('');
+      expect(got.problem, JSON.stringify(name)).toBe(ALERT_NAME_UNFIT);
+    }
   });
 
   it('sends the saved name as the label, and clears an address a host was given by hand', () => {

@@ -1,5 +1,5 @@
 {
-  "about": "Shared test vectors for the rule that keeps addresses out of alerts (D99, D105). Read by plugins/hermes/tests/test_alerts.py (looks_like_address) and src/core/__tests__/hostAlerts.test.ts (looksLikeAddress), so the plugin and the app cannot drift apart. Fullwidth characters are written as \\u escapes.",
+  "about": "Shared test vectors for the rule that keeps addresses out of alerts (D99, D105). Read by plugins/hermes/tests/test_alerts.py (looks_like_address) and src/core/__tests__/hostAlerts.test.ts (looksLikeAddress), so the plugin and the app cannot drift apart. Characters outside ASCII are written as \\u escapes.",
   "address": [
     "box.tail1234.ts.net",
     "https://h.example.com",
@@ -40,7 +40,25 @@
     "Home=box.ts.net",
     "Home\u2014box.ts.net",
     "ip10.0.0.5",
-    "[fd7a:115c:a1e0::1]:443"
+    "[fd7a:115c:a1e0::1]:443",
+    "\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444",
+    "\u4f8b\u3048.jp",
+    "Home (\u043f\u0440\u0438\u043c\u0435\u0440.\u0440\u0444)",
+    "box\u2027ts\u2027net",
+    "box\u00b7ts\u00b7net",
+    "box\u30fbts\u30fbnet",
+    "192 168 1 5",
+    "Home 10 0 0 5",
+    "http:evil",
+    "HTTPS:box",
+    "ssh:nas",
+    "tail1234/box",
+    "Home tail1234/box",
+    "nas/vm2",
+    "10.0.0.5/hermes",
+    "box.lan/api",
+    "1 2 3 4",
+    " 1 2 3 4 "
   ],
   "notAddress": [
     "Home",
@@ -54,6 +72,21 @@
     "e.g. lab",
     "Caf\u00e9",
     "\u5bb6",
-    ""
+    "",
+    "24/7",
+    "1/2",
+    "\u0414\u043e\u043c",
+    "Home \u00b7 Lab",
+    "Rack 1 2 3",
+    "VPS 1 2 3 4 5",
+    "Work: http",
+    "Dev/Test",
+    "Home/Office",
+    "CI/CD",
+    "TCP/IP",
+    "and/or",
+    "Rack 1 2 3 4",
+    "Rack 1 2 3 4 5",
+    "1 2 3 4 Rack"
   ]
 }

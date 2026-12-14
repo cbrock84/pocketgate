@@ -26,6 +26,8 @@ interface Props {
   actions?: boolean;
   /** Reopen the approval sheet for this item. */
   onReview(itemId: string): void;
+  /** The saved name of the gateway a waiting approval runs on (D111), or "This gateway". Never an address. */
+  host?: string;
   onAnswer(itemId: string, answer: PromptAnswer): void;
   /** The chat this row belongs to; keeps read-aloud state per chat. */
   chatId?: string;
@@ -48,7 +50,7 @@ interface Props {
 /** SF Symbols exist on iOS only; Android menus go without icons. */
 const symbol = (name: string) => (Platform.OS === 'ios' ? name : undefined);
 
-export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer, onEdit, editAction = false, onDraft, onQuote, onBranch, onRegenerate, focusSignal }: Props) {
+export function ChatItemView({ row, chatId, actions = false, onReview, host, onAnswer, onEdit, editAction = false, onDraft, onQuote, onBranch, onRegenerate, focusSignal }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const reading = useReadingMetrics();
@@ -134,7 +136,9 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer,
         return (
           <View accessibilityRole="alert" style={styles.waiting}>
             <View style={{ flex: 1, gap: 2 }}>
-              <Text style={styles.waitingTitle}>Waiting for you</Text>
+              <Text numberOfLines={1} style={styles.waitingTitle}>
+                Waiting for you{host ? <Text style={styles.waitingHost}>{` · ${host}`}</Text> : null}
+              </Text>
               {command ? (
                 <Text numberOfLines={1} style={styles.waitingCommand}>
                   {command}
@@ -461,6 +465,7 @@ const useStyles = themed((t) =>
     backgroundColor: t.amberBg,
   },
   waitingTitle: { fontFamily: font.bold, fontSize: 15, color: t.amberText },
+  waitingHost: { fontFamily: font.medium, color: t.muted },
   waitingCommand: { fontFamily: font.mono, fontSize: 13, color: t.text },
   review: { minHeight: 44, paddingHorizontal: 18, borderRadius: radius.button, backgroundColor: t.reviewBg, justifyContent: 'center' },
   reviewText: { fontFamily: font.bold, fontSize: 15, color: t.reviewText },
