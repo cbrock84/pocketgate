@@ -2,7 +2,7 @@ import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { AppState, Platform } from 'react-native';
 
-import { ApprovalAlerts, type AlertSink } from '../core/approvalAlerts';
+import { alertTapTarget, ApprovalAlerts, type AlertSink } from '../core/approvalAlerts';
 import type { ChatStore } from '../core/chatStore';
 
 const CHANNEL = 'approvals';
@@ -59,9 +59,25 @@ const sink: AlertSink = {
   },
 };
 
-function openChat(response: Notifications.NotificationResponse | null, currentPath: () => string) {
-  const sessionId = response?.notification.request.content.data?.sessionId;
-  if (typeof sessionId !== 'string' || sessionId === '') return;
+/**
+ * Where a tapped alert goes (D121, `alertTapTarget`). An alert from another saved gateway goes
+ * through the alert screen, which asks before switching and then opens the chat there: its chat id
+ * is never opened on the gateway that happens to be open. One from a gateway no longer saved, or a
+ * demo alert outside the demo, leaves the app where it opens (the Chats list).
+ */
+function openChat(
+  response: Notifications.NotificationResponse | null,
+  openGatewayId: string,
+  savedIds: () => readonly string[],
+  currentPath: () => string,
+) {
+  const target = alertTapTarget(response?.notification.request.content.data, openGatewayId, savedIds());
+  if (target.kind === 'ignore') return;
+  if (target.kind === 'switch') {
+    router.push({ pathname: '/alert', params: { gateway: target.gatewayId, s: target.sessionId } });
+    return;
+  }
+  const { sessionId } = target;
   const path = `/chat/${encodeURIComponent(sessionId)}`;
   // Already looking at that chat: a second copy on the stack would only add a Back that goes nowhere new.
   const here = currentPath();
@@ -74,7 +90,12 @@ function openChat(response: Notifications.NotificationResponse | null, currentPa
  * gateway they belong to (its saved id, or 'demo'), named in every alert key
  * (D121). Returns a teardown.
  */
-export function startApprovalAlerts(chats: ChatStore, gatewayId: string, currentPath: () => string = () => ''): () => void {
+export function startApprovalAlerts(
+  chats: ChatStore,
+  gatewayId: string,
+  currentPath: () => string = () => '',
+  savedIds: () => readonly string[] = () => [],
+): () => void {
   const alerts = new ApprovalAlerts(chats, sink, gatewayId);
   alerts.start();
   alerts.setForeground(AppState.currentState === 'active');
@@ -84,13 +105,13 @@ export function startApprovalAlerts(chats: ChatStore, gatewayId: string, current
     // Back in front, the chat itself shows what is waiting.
     if (next === 'active') void Notifications.dismissAllNotificationsAsync().catch(() => undefined);
   });
-  const tapped = Notifications.addNotificationResponseReceivedListener((response) => openChat(response, currentPath));
+  const tapped = Notifications.addNotificationResponseReceivedListener((response) => openChat(response, gatewayId, savedIds, currentPath));
   // A tap that launched the app arrived before this listener existed. Take it once.
   try {
     const first = Notifications.getLastNotificationResponse();
     if (first) {
       Notifications.clearLastNotificationResponse();
-      openChat(first, currentPath);
+      openChat(first, gatewayId, savedIds, currentPath);
     }
   } catch {
     // Not available on this platform; the chat list still shows what is waiting.
@@ -98,7 +119,9 @@ export function startApprovalAlerts(chats: ChatStore, gatewayId: string, current
 
   return () => {
     alerts.stop();
-    // Signed out or switched gateways: nothing from this one waits any more.
+    // Signed out or switched gateways: nothing from this one waits any more, so its delivered
+    // alerts come down too; a new open alerts again for anything still waiting once in the background.
+    alerts.takeDown();
     void Notifications.setBadgeCountAsync(0).catch(() => undefined);
     appState.remove();
     tapped.remove();

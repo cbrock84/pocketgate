@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { DEMO_HOST_NAME, HOST_NAME_MAX, NEUTRAL_HOST_NAME } from '../approvalHost';
+import { chatGroups } from '../chatFilters';
 import type { SessionSummary } from '../gateway';
 import { hostMarks, keepHost, mergeChats, mergeWaiting, rowKey, UNNAMED_GATEWAY_LABEL, type GatewayChats, type GatewayWaiting } from '../multiGateway';
 
@@ -162,6 +163,20 @@ describe('mergeChats: one Chats list across gateways', () => {
     expect(marks(one.rest)).toEqual(['Unnamed gateway 2:v']);
     // Every gateway is still reported, so the filter can be offered and changed.
     expect(one.hosts).toHaveLength(3);
+  });
+
+  it('with one gateway listing chats, the rows keep that gateway’s own order, as on one gateway today', () => {
+    // The gateway's order (here not by last activity, with a chat that has no time in the middle) is the order chatGroups gives.
+    const sessions = [chat('a', 10), chat('n', null), chat('b', 50), chat('d', 30), chat('e', 40)];
+    const g: GatewayChats<SessionSummary> = { gateway: home, state: 'ready', sessions, done: (s) => s.id === 'd' || s.id === 'e' };
+    const own = chatGroups({ sessions, pinnedIds: [], waiting: () => false, working: () => false, done: g.done!, unread: () => false }, 'all');
+    const ids = (rows: readonly { session: { id: string } }[]) => rows.map((r) => r.session.id);
+    const alone = mergeChats([g], 'all');
+    expect(ids(alone.rest)).toEqual(own.rest.map((s) => s.id));
+    expect(ids(alone.done)).toEqual(own.done.map((s) => s.id));
+    // Still one contributing gateway when the others are not ready, or the gateway filter leaves one.
+    expect(ids(mergeChats([g, { ...labChats, state: 'unreachable' }], 'all').rest)).toEqual(['a', 'n', 'b']);
+    expect(ids(mergeChats([labChats, g], 'all', { gatewayId: 'gw-home' }).rest)).toEqual(['a', 'n', 'b']);
   });
 
   it('a gateway filter for a gateway no longer there shows every gateway', () => {

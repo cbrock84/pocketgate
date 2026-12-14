@@ -164,18 +164,21 @@ function byActivity<R>(rows: readonly R[], at: (r: R) => number | null): R[] {
  * are grouped by its own pins, Done marks and the filter (`chatGroups`), then
  * merged: pinned rows by gateway in saved order, each in its own pin order (two
  * gateways' pins have no common order); the list and Done by last activity,
- * ties in saved order. Project (D118) is not offered here: a path on one
+ * ties in saved order. When only one ready gateway lists rows (one saved, the
+ * others not ready, or the gateway filter), they keep that gateway's own order. Project (D118) is not offered here: a path on one
  * gateway is not the same folder as that path on another.
  */
 export function mergeChats<T extends SessionSummary>(gateways: readonly GatewayChats<T>[], filter: TabFilter, host: HostFilter = 'all'): MergedChats<T> {
   const marks = hostMarks(gateways.map((g) => g.gateway));
   const only = keepHost(host, gateways);
   const out: MergedChats<T> = { pinned: [], rest: [], done: [], hosts: [] };
+  let listing = 0;
   for (const g of gateways) {
     const gatewayId = idOf(g.gateway);
     const mark = marks.get(gatewayId)!;
     out.hosts.push({ gatewayId, mark, state: g.state });
     if (g.state !== 'ready' || (only !== 'all' && only.gatewayId !== gatewayId)) continue;
+    listing++;
     const groups = chatGroups(
       {
         sessions: g.sessions,
@@ -192,8 +195,11 @@ export function mergeChats<T extends SessionSummary>(gateways: readonly GatewayC
     out.rest.push(...groups.rest.map(row));
     out.done.push(...groups.done.map(row));
   }
-  out.rest = byActivity(out.rest, (r) => r.session.lastActive);
-  out.done = byActivity(out.done, (r) => r.session.lastActive);
+  // One gateway listing: its own order, exactly as one gateway shows it today. Several: by last activity.
+  if (listing > 1) {
+    out.rest = byActivity(out.rest, (r) => r.session.lastActive);
+    out.done = byActivity(out.done, (r) => r.session.lastActive);
+  }
   return out;
 }
 

@@ -697,6 +697,20 @@ describe('holding a client for a gateway that is not open (D121)', () => {
     expect(opens(r, 'Lab')).toBe(1);
   });
 
+  it('releasing the open gateway’s hold lets it close when another opens, as if never held', async () => {
+    const r = rig(onHome);
+    const home = r.sw.open;
+    expect(await r.sw.hold(homeId)).toBe(home);
+    await r.sw.release(homeId);
+    // The open client is not closed by the release itself.
+    expect(r.log).not.toContain('chats Home');
+    await r.sw.commit((b) => switchGateway(b, labId));
+    expect(r.log).toContain('chats Home');
+    expect(r.log).toContain('socket Home');
+    expect(r.sw.held.size).toBe(0);
+    r.agree();
+  });
+
   it('holding a gateway already held, or not saved, opens nothing more', async () => {
     const r = rig(onHome);
     const lab = await r.sw.hold(labId);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { alertKey, ApprovalAlerts, legacyAlertKey, type ApprovalAlert } from '../approvalAlerts';
+import { alertKey, alertTapTarget, ApprovalAlerts, legacyAlertKey, type ApprovalAlert } from '../approvalAlerts';
 import type { PendingApproval } from '../chatStore';
 
 function fakeSource() {
@@ -210,5 +210,74 @@ describe('alert keys name the gateway (D121)', () => {
     alerts.start();
     source.set([approval('s1', 'a1'), approval('s1', 'a2')]);
     expect(badges).toEqual([2]);
+  });
+});
+
+describe('taking alerts down when the gateway closes', () => {
+  it('takes down every alert it delivered, and alerts again only for what waits after', () => {
+    const source = fakeSource();
+    const sink = fakeSink();
+    const alerts = new ApprovalAlerts(source, sink, GW);
+    alerts.start();
+    alerts.setForeground(false);
+    source.set([approval('s1', 'a1'), approval('s2', 'a2')]);
+    sink.cleared.length = 0;
+    alerts.stop();
+    alerts.takeDown();
+    expect(sink.cleared).toEqual([k('s1', 'a1'), k('s2', 'a2')]);
+    // Stopped: nothing it no longer listens to shows again, and a second take-down clears nothing more.
+    source.set([approval('s1', 'a1'), approval('s3', 'a3')]);
+    alerts.takeDown();
+    expect(sink.cleared).toEqual([k('s1', 'a1'), k('s2', 'a2')]);
+    expect(sink.shown.map((a) => a.key)).toEqual([k('s1', 'a1'), k('s2', 'a2')]);
+  });
+});
+
+/**
+ * Where a tapped approval alert goes (D121). Its data names the chat and, from
+ * 1.3, the gateway; a chat id means nothing on any other gateway, so a tap
+ * never opens it on whichever gateway happens to be open.
+ */
+describe('alertTapTarget', () => {
+  const saved = ['gw-home', 'gw-lab'];
+
+  it('an alert from the open gateway opens its chat', () => {
+    expect(alertTapTarget({ sessionId: 's1', gatewayId: 'gw-home' }, 'gw-home', saved)).toEqual({ kind: 'open', sessionId: 's1' });
+  });
+
+  it('an alert from another saved gateway asks to switch, and never opens the chat here', () => {
+    expect(alertTapTarget({ sessionId: 's1', gatewayId: 'gw-lab' }, 'gw-home', saved)).toEqual({ kind: 'switch', gatewayId: 'gw-lab', sessionId: 's1' });
+    // From the demo to a saved gateway, too.
+    expect(alertTapTarget({ sessionId: 's1', gatewayId: 'gw-lab' }, 'demo', saved)).toEqual({ kind: 'switch', gatewayId: 'gw-lab', sessionId: 's1' });
+  });
+
+  it('a 1.2 alert names no gateway, and opens on the gateway that is open', () => {
+    expect(alertTapTarget({ sessionId: 's1' }, 'gw-home', saved)).toEqual({ kind: 'open', sessionId: 's1' });
+    expect(alertTapTarget({ sessionId: 's1' }, 'demo', saved)).toEqual({ kind: 'open', sessionId: 's1' });
+  });
+
+  it('a demo alert opens only in the demo', () => {
+    expect(alertTapTarget({ sessionId: 's1', gatewayId: 'demo' }, 'demo', saved)).toEqual({ kind: 'open', sessionId: 's1' });
+    expect(alertTapTarget({ sessionId: 's1', gatewayId: 'demo' }, 'gw-home', saved)).toEqual({ kind: 'ignore' });
+    // Even beside a saved gateway whose stored id reads 'demo'.
+    expect(alertTapTarget({ sessionId: 's1', gatewayId: 'demo' }, 'gw-home', [...saved, 'demo'])).toEqual({ kind: 'ignore' });
+  });
+
+  it('an alert from a gateway no longer saved is ignored', () => {
+    expect(alertTapTarget({ sessionId: 's1', gatewayId: 'gw-gone' }, 'gw-home', saved)).toEqual({ kind: 'ignore' });
+    expect(alertTapTarget({ sessionId: 's1', gatewayId: 'gw-gone' }, 'demo', saved)).toEqual({ kind: 'ignore' });
+  });
+
+  it('with nothing open, only an alert from a saved gateway goes anywhere', () => {
+    expect(alertTapTarget({ sessionId: 's1', gatewayId: 'gw-lab' }, null, saved)).toEqual({ kind: 'switch', gatewayId: 'gw-lab', sessionId: 's1' });
+    expect(alertTapTarget({ sessionId: 's1' }, null, saved)).toEqual({ kind: 'ignore' });
+    expect(alertTapTarget({ sessionId: 's1', gatewayId: 'demo' }, null, saved)).toEqual({ kind: 'ignore' });
+    expect(alertTapTarget({ sessionId: 's1', gatewayId: null }, null, saved)).toEqual({ kind: 'ignore' });
+  });
+
+  it('data of the wrong shape is ignored', () => {
+    for (const data of [null, undefined, 'x', [], {}, { sessionId: '' }, { sessionId: 7 }, { sessionId: 's1', gatewayId: 7 }, { sessionId: 's1', gatewayId: '' }, { sessionId: 's1', gatewayId: null }]) {
+      expect(alertTapTarget(data, 'gw-home', saved)).toEqual({ kind: 'ignore' });
+    }
   });
 });

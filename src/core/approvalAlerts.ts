@@ -71,6 +71,35 @@ export function alertFor(gatewayId: string, p: PendingApproval | PendingPrompt):
   };
 }
 
+/** What a tapped approval alert does (D121). */
+export type AlertTap =
+  | { kind: 'open'; sessionId: string }
+  /** The alert's gateway is saved but not open: ask to switch (the `/alert` screen), then open the chat there. */
+  | { kind: 'switch'; gatewayId: string; sessionId: string }
+  | { kind: 'ignore' };
+
+/**
+ * Where a tapped approval alert goes. `data` is the alert's own data
+ * (`{ sessionId, gatewayId }`); `openGatewayId` is the gateway open now (a saved
+ * id, 'demo', or null); `savedIds` the gateways saved on this device.
+ *
+ * A chat id means nothing on another gateway, so it only ever opens on the
+ * gateway that raised the alert. An alert with no gateway is from 1.2, which
+ * only alerted for the gateway open, and opens there. A demo alert opens only
+ * in the demo; one from a gateway no longer saved goes nowhere.
+ */
+export function alertTapTarget(data: unknown, openGatewayId: string | null, savedIds: readonly string[]): AlertTap {
+  const ignore: AlertTap = { kind: 'ignore' };
+  const { sessionId, gatewayId } = (data ?? {}) as { sessionId?: unknown; gatewayId?: unknown };
+  if (typeof sessionId !== 'string' || sessionId === '') return ignore;
+  if (gatewayId === undefined) return openGatewayId === null ? ignore : { kind: 'open', sessionId };
+  // Not a gateway id: never matched against a null "nothing open".
+  if (typeof gatewayId !== 'string') return ignore;
+  if (gatewayId === openGatewayId) return { kind: 'open', sessionId };
+  if (gatewayId === 'demo' || !savedIds.includes(gatewayId)) return ignore;
+  return { kind: 'switch', gatewayId, sessionId };
+}
+
 export class ApprovalAlerts {
   private foreground = true;
   /** Approvals already alerted, so each one alerts at most once. */
@@ -94,6 +123,16 @@ export class ApprovalAlerts {
   stop(): void {
     this.unsubscribe?.();
     this.unsubscribe = null;
+  }
+
+  /**
+   * Take down every alert this has delivered and still shows: its gateway is
+   * closing (signed out, switched or forgotten), so nothing from it waits here
+   * any more, and a tap would only ask to switch back.
+   */
+  takeDown(): void {
+    for (const key of this.alerted) this.sink.clear(key);
+    this.alerted.clear();
   }
 
   setForeground(active: boolean): void {

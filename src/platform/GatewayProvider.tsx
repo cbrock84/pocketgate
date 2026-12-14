@@ -197,6 +197,9 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   // Read by the alert tap handler, which must not re-open the chat already on screen.
   const pathRef = useRef('');
   pathRef.current = usePathname();
+  // A tapped alert from another gateway goes there only while it is still saved (D121).
+  const savedIdsRef = useRef<readonly string[]>([]);
+  savedIdsRef.current = book.gateways.map((g) => g.id);
 
   // Every change to the book goes through one queue (D102), each applied to the book as it is when its turn
   // comes; a different gateway closes the old one's streams, socket and transcripts first (src/core/gatewaySwitch.ts).
@@ -289,7 +292,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   const alertGateway = state.status === 'ready' ? (state.open.target === 'demo' ? 'demo' : state.open.target.id) : null;
   useEffect(() => {
     if (!chats || alertGateway === null) return;
-    const stopAlerts = startApprovalAlerts(chats, alertGateway, () => pathRef.current);
+    const stopAlerts = startApprovalAlerts(chats, alertGateway, () => pathRef.current, () => savedIdsRef.current);
     const unsubscribe = chats.subscribe(() => {
       if (AppState.currentState === 'active' && (chats.pendingApprovals().length > 0 || chats.pendingPrompts().length > 0)) void askForAlertsOnce();
     });
