@@ -103,7 +103,7 @@
       "status": "in-progress",
       "summary": "Stop switching. Chats and everything waiting on you, from every host, in one place. Each still runs on its own host.",
       "items": [
-        { "title": "Keep up to four gateways connected at once", "status": "in-progress" },
+        { "title": "Watch up to four gateways at once", "status": "in-progress" },
         { "title": "One Needs you list and one Chats list across hosts, each row marked with its host", "status": "planned" },
         { "title": "Every approval names the host it will run on (for the gateway in use; once several gateways are connected at once, each approval will name its own)", "status": "done" },
         { "title": "See each gateway's Hermes profiles in Settings: which one Chats shows, the default, and each profile's chat count and model", "status": "done" },

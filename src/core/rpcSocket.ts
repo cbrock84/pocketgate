@@ -149,6 +149,11 @@ export class RpcSocket {
     this.closeListeners.add((e) => failReady(e));
   }
 
+  /** Calls sent and not yet answered: a socket with one out is not idle (D122, `DashboardClient.rest`). */
+  get busy(): boolean {
+    return this.pending.size > 0;
+  }
+
   get closed(): boolean {
     return this.closedWith !== null;
   }

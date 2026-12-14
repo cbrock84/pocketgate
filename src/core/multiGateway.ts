@@ -2,10 +2,12 @@
  * One Chats list and one Needs you list across saved gateways (1.3
  * groundwork, D121).
  *
- * Nothing on screen uses this yet: the owner has still to choose between
- * "watch" (the other gateways give their list and a waiting check only) and
- * "live" (each keeps a full chat store). Both need the same merge rules, which
- * live here and are tested:
+ * Needs you uses `mergeWaiting` and `hostMarks` for watched gateways (D122,
+ * `src/core/gatewayWatch.ts`); the merged Chats list (`mergeChats`) is not on
+ * screen yet. The owner's choice between "watch" (the other gateways give their
+ * list and a waiting check only) and "live" (each keeps a full chat store) is
+ * pending (D119); watch, the recommended option, is what is built. Both need
+ * the same merge rules, which live here and are tested:
  *
  * - A row is one chat on one gateway (`rowKey`): two gateways' chats with the
  *   same id are two rows and never collide.

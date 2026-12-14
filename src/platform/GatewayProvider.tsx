@@ -36,6 +36,8 @@ import {
   type SavedGateway,
 } from '../core/gatewayBook';
 import { GatewaySwitch, type CommitResult, type OpenGateway } from '../core/gatewaySwitch';
+import { GatewayWatcher, watchedNeeds, watchPlan, type WatchLine, type WatchReport, type WatchedWaiting } from '../core/gatewayWatch';
+import type { WaitingRow } from '../core/multiGateway';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
 import { refuseRedirects } from '../core/noRedirects';
 import { refuseSocketRedirects } from '../../modules/pocketgate-keys';
@@ -153,6 +155,11 @@ interface GatewayContextValue {
   startOver(): Promise<void>;
   /** Why the gateway in use did not open after it was saved or read, or null. It stays saved. */
   openProblem: string | null;
+  /**
+   * What each watched gateway last reported (1.3 watch, D122), by gateway id: the saved gateways other than
+   * the one in use, while the app is in front. Empty with one gateway saved.
+   */
+  watched: ReadonlyMap<string, WatchReport>;
 }
 
 const GatewayContext = createContext<GatewayContextValue | null>(null);
@@ -181,6 +188,24 @@ function openFor(book: GatewayBook, renew: (id: string, tokens: DashboardTokens,
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
+
+/** A watched gateway's last report, with the saved entry it was made for, so a stopped watch starts again once the entry changes. */
+interface Watched {
+  report: WatchReport;
+  entry: SavedGateway;
+}
+
+/** One watch under way: its client is the one `GatewaySwitch.hold` gave (one client per gateway, D121). */
+interface Watching {
+  cancelled: boolean;
+  watcher: GatewayWatcher | null;
+  gateway: Gateway | null;
+}
+
+const timeouts = {
+  setTimeout: (fn: () => void, ms: number) => setTimeout(fn, ms),
+  clearTimeout: (h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>),
+};
 
 function stateOf(open: OpenOne | null): GatewayState {
   if (!open) return { status: 'signedOut' };
@@ -261,6 +286,122 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     });
     return () => sub.remove();
   }, [readBook]);
+
+  // Watch (1.3, D122): the saved gateways other than the one in use are watched while the app is in front, for
+  // their list and whether anything waits; each through the one client the switch holds for it (D121). None with
+  // one gateway saved, in the background, while locked, signed out, or in the demo (`watchPlan`). Declared before
+  // the open gateway's effects, so a gateway that has just opened stops being watched before its store resyncs.
+  const [foreground, setForeground] = useState(AppState.currentState === 'active');
+  const [watchedState, setWatched] = useState<ReadonlyMap<string, Watched>>(new Map());
+  const watchedRef = useRef(watchedState);
+  watchedRef.current = watchedState;
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (next) => {
+      const active = next === 'active';
+      setForeground(active);
+      // Back in front, a gateway the watch gave up on as out of reach is tried again; a signed-out one is not.
+      if (active) {
+        setWatched((m) => {
+          if (![...m.values()].some((w) => w.report.stopped && w.report.state === 'unreachable')) return m;
+          const next = new Map(m);
+          for (const [id, w] of m) if (w.report.stopped && w.report.state === 'unreachable') next.set(id, { ...w, report: { ...w.report, stopped: false } });
+          return next;
+        });
+      }
+    });
+    return () => sub.remove();
+  }, []);
+  const plan = watchPlan({
+    book,
+    loaded: switcher.isLoaded && !lockedOut,
+    foreground,
+    skip: (id) => {
+      const w = watchedState.get(id);
+      return !!w && w.report.stopped && w.entry === book.gateways.find((g) => g.id === id);
+    },
+  });
+  const planKey = plan.join('\n');
+  const watchingRef = useRef(new Map<string, Watching>());
+  useEffect(() => {
+    const watching = watchingRef.current;
+    const want = new Set(plan);
+    const end = (id: string, w: Watching, release: boolean) => {
+      w.cancelled = true;
+      w.watcher?.stop();
+      watching.delete(id);
+      // Queued after any hold still on its way, so that client closes too. A gateway now open is not closed by this.
+      if (release) void switcher.release(id);
+    };
+    for (const [id, w] of [...watching]) {
+      if (!want.has(id)) end(id, w, true);
+      // The switch replaced or dropped the held client (a new address or key, or it would not reopen): start over.
+      else if (w.gateway !== null && switcher.held.get(id)?.gateway !== w.gateway) end(id, w, false);
+    }
+    for (const id of plan) {
+      if (watching.has(id)) continue;
+      const w: Watching = { cancelled: false, watcher: null, gateway: null };
+      watching.set(id, w);
+      switcher.hold(id, { untilOpened: true }).then(
+        (client) => {
+          if (w.cancelled) return;
+          if (!client || client.target === 'demo') {
+            watching.delete(id);
+            return;
+          }
+          const entry = client.target;
+          const gateway = client.gateway;
+          w.gateway = gateway;
+          w.watcher = new GatewayWatcher({
+            client: {
+              listSessions: () => gateway.listSessions(),
+              liveSessions: gateway.liveSessions ? () => gateway.liveSessions!() : undefined,
+              // Only while this client is still the held one, never once it is the gateway in use.
+              rest: () => {
+                if (switcher.held.get(id)?.gateway === gateway) gateway.rest?.();
+              },
+            },
+            timers: timeouts,
+            isActive: () => AppState.currentState === 'active',
+            onReport: (report) => {
+              if (!w.cancelled) setWatched((m) => new Map(m).set(id, { report, entry }));
+            },
+          });
+          w.watcher.start();
+        },
+        () => {
+          // Will not open (an entry the client refuses) or past the cap: reported as out of reach, quietly.
+          if (w.cancelled) return;
+          watching.delete(id);
+          const entry = switcher.saved.gateways.find((g) => g.id === id);
+          if (entry) setWatched((m) => new Map(m).set(id, { report: { state: 'unreachable', waiting: null, stopped: true }, entry }));
+        },
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [planKey, book, switcher]);
+  // Leaving the provider ends every watch.
+  useEffect(
+    () => () => {
+      for (const w of watchingRef.current.values()) {
+        w.cancelled = true;
+        w.watcher?.stop();
+      }
+      watchingRef.current.clear();
+    },
+    [],
+  );
+  // Reports only for saved gateways that are not in use: a forgotten gateway's, or the one just opened, go.
+  const openId = state.status === 'ready' && state.open.target !== 'demo' ? state.open.target.id : null;
+  const watched = useMemo(() => {
+    const out = new Map<string, WatchReport>();
+    for (const g of book.gateways) {
+      const w = watchedState.get(g.id);
+      if (!w || g.id === openId) continue;
+      // A stopped watch is shown while its entry is the one it stopped on; any other report only while watched.
+      if (planKey.split('\n').includes(g.id) || (w.report.stopped && w.entry === g)) out.set(g.id, w.report);
+    }
+    return out;
+  }, [book, watchedState, openId, planKey]);
 
   // Returning to the app reconnects any run stream the OS dropped while suspended (D9).
   const chats = state.status === 'ready' ? state.chats : null;
@@ -366,8 +507,9 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
         }
       },
       openProblem,
+      watched,
     };
-  }, [state, read, lockedOut, book, switcher, readBook, openProblem]);
+  }, [state, read, lockedOut, book, switcher, readBook, openProblem, watched]);
   return <GatewayContext.Provider value={value}>{children}</GatewayContext.Provider>;
 }
 
@@ -375,6 +517,17 @@ export function useGatewayContext(): GatewayContextValue {
   const ctx = useContext(GatewayContext);
   if (!ctx) throw new Error('useGatewayContext must be used inside GatewayProvider');
   return ctx;
+}
+
+/**
+ * The watched gateways' part of Needs you (1.3 watch, D122): their waiting chats, each marked with its gateway,
+ * and a quiet line for each one signed out or out of reach. Empty with one gateway saved. These rows carry no
+ * approval: one is answered only after a tap has switched to its gateway, from that gateway's own store (D111).
+ */
+export function useWatchedNeeds(): { rows: WaitingRow<WatchedWaiting>[]; lines: WatchLine[] } {
+  const { book, state, watched } = useGatewayContext();
+  const openId = state.status === 'ready' && state.open.target !== 'demo' ? state.open.target.id : null;
+  return useMemo(() => watchedNeeds(book.gateways, openId, watched), [book.gateways, openId, watched]);
 }
 
 /** The active gateway. Only call from screens reached after sign-in. */

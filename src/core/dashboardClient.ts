@@ -296,6 +296,8 @@ export class DashboardClient implements Gateway {
   private connecting: Promise<RpcSocket> | null = null;
   /** Set by dispose(); a disposed client opens no socket, even one already on its way. */
   private disposed = false;
+  /** Runs being watched (sent or attached), which use the socket until they end; `rest` leaves it open while any is. */
+  private turns = 0;
   /**
    * Approvals that arrived as `approval.request` events (Hermes 0.21), by request id, with the
    * runtime session they belong to. They are answered with `approval.respond`, not a JSON-RPC response.
@@ -916,6 +918,18 @@ export class DashboardClient implements Gateway {
     return this.connecting;
   }
 
+  /**
+   * Close the socket if nothing is using it (D122): a watched gateway checks once a minute and
+   * rests between checks. Unlike dispose, the next call opens a socket again. Left open while a
+   * run is watched on it, a call is out, or one is being opened.
+   */
+  rest(): void {
+    const socket = this.socket;
+    if (this.disposed || !socket || this.connecting || this.turns > 0 || socket.busy) return;
+    this.socket = null;
+    socket.close();
+  }
+
   /** Close the socket. Called when the person switches gateways or signs out. */
   dispose(): void {
     this.disposed = true;
@@ -1213,7 +1227,10 @@ export class DashboardClient implements Gateway {
     let stopped = false;
     const waker = new Waker();
     let detach: (() => void) | null = null;
-    const done = this.runTurn(sessionId, submit, onEvent, waker, () => stopped, (d) => (detach = d));
+    this.turns += 1;
+    const done = this.runTurn(sessionId, submit, onEvent, waker, () => stopped, (d) => (detach = d)).finally(() => {
+      this.turns -= 1;
+    });
     return {
       done,
       abort: () => {

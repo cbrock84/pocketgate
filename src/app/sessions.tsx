@@ -57,7 +57,9 @@ import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
 import { setListHidden, useListHidden } from '../platform/listHidden';
 import { onPendingQuick, takePendingQuick } from '../platform/quickActions';
-import { useApprovalHost, useApprovalOwner, useChats, useGateway, useGatewayContext, useGatewayScope } from '../platform/GatewayProvider';
+import { useApprovalHost, useApprovalOwner, useChats, useGateway, useGatewayContext, useGatewayScope, useWatchedNeeds } from '../platform/GatewayProvider';
+import { watchedOpen, type WatchLine, type WatchedWaiting } from '../core/gatewayWatch';
+import type { WaitingRow } from '../core/multiGateway';
 import { Button } from '../ui/Button';
 import { ChatPane, type BesideChoice, type ComposerHandle } from '../ui/ChatPane';
 import { GateGlyph } from '../ui/GateGlyph';
@@ -492,6 +494,21 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   for (const id of waiting) if (!needs.some((n) => n.sessionId === id)) needs.push({ key: `waiting-${id}`, sessionId: id, detail: 'Is waiting for you', code: false, action: 'Open' });
   const pending = needs;
   const searching = results !== null;
+  // Watched gateways (1.3, D122): their waiting chats under the open gateway's, each marked with its gateway, and a
+  // quiet line for one signed out or out of reach. Only with two or more gateways saved; never an approval in place.
+  const watchedNeeds = useWatchedNeeds();
+  const { book, switchTo } = useGatewayContext();
+  // A tap switches by the usual path, then the Chats list of that gateway opens the chat, where an approval
+  // appears as it does today. The chat is handed over under the scope it will have, so no other list opens it.
+  const openWatched = (row: WaitingRow<WatchedWaiting>) => {
+    const target = watchedOpen(book, row.gatewayId, row.sessionId);
+    if (!target) return;
+    router.setParams({ open: target.sessionId, title: row.item.title ?? '', scope: target.scope });
+    switchTo(target.gatewayId).catch(() => {
+      router.setParams({ open: undefined, title: undefined, scope: undefined });
+      Alert.alert('Not switched', 'Couldn’t open that gateway. Unlock this device and try again.');
+    });
+  };
 
   // Home Screen quick actions (D96), handed over in memory by src/app/quick.tsx once the gateway
   // is ready; never read from a route param, which any app could put in a link. New chat creates
@@ -732,11 +749,12 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           {error}
         </Text>
       ) : null}
-      {!searching && pending.length > 0 ? (
+      {!searching && (pending.length > 0 || watchedNeeds.rows.length > 0 || watchedNeeds.lines.length > 0) ? (
         <View style={styles.section}>
           <View accessible accessibilityRole="header" style={styles.sectionHead}>
             <Text style={[styles.sectionLabel, { color: t.amberText }]}>Needs you</Text>
-            {needsHost ? (
+            {/* The heading names the gateway in use, whose rows come first; watched rows carry their own mark. */}
+            {needsHost && pending.length > 0 ? (
               <Text numberOfLines={1} style={styles.sectionHost}>
                 {needsHost.text}
               </Text>
@@ -744,6 +762,12 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           </View>
           {pending.map((p) => (
             <NeedsYouRow key={p.key} need={p} title={titleOf(p.sessionId)} onOpen={openChat} />
+          ))}
+          {watchedNeeds.rows.map((row) => (
+            <WatchedNeedRow key={row.key} row={row} onOpen={openWatched} />
+          ))}
+          {watchedNeeds.lines.map((line) => (
+            <WatchLineRow key={line.gatewayId} line={line} />
           ))}
         </View>
       ) : null}
@@ -1251,6 +1275,53 @@ function NeedsYouRow({ need, title, onOpen }: { need: Need; title: string | null
   );
 }
 
+/**
+ * A chat waiting on a watched gateway (D122): its title, the gateway it is on, and Open, which switches to that
+ * gateway and opens the chat. What it waits for is not shown here: the watch never reads an approval.
+ */
+function WatchedNeedRow({ row, onOpen }: { row: WaitingRow<WatchedWaiting>; onOpen(row: WaitingRow<WatchedWaiting>): void }) {
+  const styles = useStyles();
+  const title = row.item.title || 'Chat';
+  return (
+    <View style={styles.needs}>
+      <View style={{ flex: 1, gap: 3 }}>
+        <Text numberOfLines={1} style={styles.needsTitle}>
+          {title}
+        </Text>
+        <Text numberOfLines={1} style={styles.needsCommand}>
+          {`Is waiting for you · ${row.host.text}`}
+        </Text>
+      </View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${title} on ${row.host.text}`}
+        accessibilityHint="Switches to that gateway"
+        onPress={() => onOpen(row)}
+        style={({ pressed }) => [styles.review, pressed && { opacity: 0.85, transform: [{ scale: 0.97 }] }]}
+      >
+        <Text style={styles.reviewText}>Open</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+/** A watched gateway that is signed out or out of reach (D122): one quiet line, to Settings, where it can be fixed. */
+function WatchLineRow({ line }: { line: WatchLine }) {
+  const styles = useStyles();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityHint="Opens Settings"
+      onPress={() => router.push('/settings')}
+      style={({ pressed }) => [styles.watchLine, pressed && { opacity: 0.6 }]}
+    >
+      <Text numberOfLines={1} style={styles.watchLineText}>
+        {line.text}
+      </Text>
+    </Pressable>
+  );
+}
+
 const useStyles = themed((t) =>
   StyleSheet.create({
   screen: { flex: 1, backgroundColor: t.bg },
@@ -1290,6 +1361,8 @@ const useStyles = themed((t) =>
     backgroundColor: t.amberBg,
   },
   needsTitle: { fontFamily: font.bold, fontSize: 16, color: t.text },
+  watchLine: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  watchLineText: { fontFamily: font.medium, fontSize: 13, color: t.muted },
   needsCommand: { fontSize: 13, color: t.needsCommand },
   review: { minHeight: 44, paddingHorizontal: 18, borderRadius: radius.button, backgroundColor: t.reviewBg, justifyContent: 'center' },
   reviewText: { fontFamily: font.bold, fontSize: 15, color: t.reviewText },
