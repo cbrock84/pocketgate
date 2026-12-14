@@ -1,6 +1,8 @@
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { StyleSheet, View } from 'react-native';
 
+import { isLocalFileUri } from '../core/localMedia';
+
 /**
  * A video or audio file the app has written to its media preview folder,
  * played by the system's player with its own controls (1.2.x). It plays that
@@ -10,7 +12,7 @@ import { StyleSheet, View } from 'react-native';
  */
 export function MediaPlayer({ uri, title, audio = false }: { uri: string; title: string; audio?: boolean }) {
   // Only a file the app wrote; anything else is never handed to the player.
-  const local = /^file:\/\/\//i.test(uri);
+  const local = isLocalFileUri(uri);
   const player = useVideoPlayer(local ? { uri } : null, (p) => {
     p.loop = false;
     p.allowsExternalPlayback = false;

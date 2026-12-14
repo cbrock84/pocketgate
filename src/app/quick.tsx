@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { quickActionTarget } from '../core/quickActions';
 import { useGatewayContext } from '../platform/GatewayProvider';
+import { setPendingQuick } from '../platform/quickActions';
 import { themed } from '../ui/theme';
 
 /**
@@ -11,6 +12,8 @@ import { themed } from '../ui/theme';
  * or `?a=needs-you`. Any app can open the link, so it only navigates: to the
  * Chats list once a gateway is ready, which then starts a chat or shows Needs
  * you. Signed out, or anything else in the link, and it goes to the start screen.
+ * Nothing here creates a chat: New chat opens the list with its New chat button
+ * focused, and the person taps it.
  */
 export default function QuickLink() {
   const styles = useStyles();
@@ -25,7 +28,9 @@ export default function QuickLink() {
       router.replace('/');
       return;
     }
-    router.replace({ pathname: '/sessions', params: { quick: action } });
+    // Handed over in memory, not as a route param: a param could be written into any link.
+    setPendingQuick(action);
+    router.replace('/sessions');
   }, [state.status, action]);
 
   return <View style={styles.screen} />;

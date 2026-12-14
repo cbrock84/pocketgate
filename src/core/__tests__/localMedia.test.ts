@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   decodedDataUrlBytes,
+  isLocalFileUri,
   isLocalImageUri,
   leadingBytes,
   MEDIA_PREVIEW_MAX_BYTES,
@@ -178,6 +179,22 @@ describe('leadingBytes', () => {
   });
 });
 
+describe('isLocalFileUri', () => {
+  it('takes a file on this phone', () => {
+    expect(isLocalFileUri('file:///data/user/0/app/cache/media-preview/a.mp4')).toBe(true);
+    expect(isLocalFileUri('FILE:///var/mobile/a.m4a')).toBe(true);
+  });
+  it('refuses anything the player would fetch or resolve', () => {
+    expect(isLocalFileUri('http://192.168.1.2/a.mp4')).toBe(false);
+    expect(isLocalFileUri('https://example.com/a.mp4')).toBe(false);
+    expect(isLocalFileUri('data:video/mp4;base64,AAAA')).toBe(false);
+    expect(isLocalFileUri('content://media/external/video/1')).toBe(false);
+    expect(isLocalFileUri('file://host/a.mp4')).toBe(false);
+    expect(isLocalFileUri(' file:///a.mp4')).toBe(false);
+    expect(isLocalFileUri('')).toBe(false);
+  });
+});
+
 describe('mediaContainer', () => {
   it('tells containers by their first bytes', () => {
     expect(mediaContainer(MP4)).toBe('iso');
@@ -193,6 +210,18 @@ describe('mediaContainer', () => {
     expect(mediaContainer(text('%PDF-1.7'))).toBeNull();
     expect(mediaContainer(text('<html><body>'))).toBeNull();
     expect(mediaContainer([0xff, 0xf8, 0, 0])).toBeNull();
+  });
+  it('takes MPEG Layer III frames only, not a UTF-16 text file or other layers', () => {
+    expect(mediaContainer([0xff, 0xf3, 0x64, 0xc4])).toBe('mp3'); // MPEG-2 Layer III
+    expect(mediaContainer([0xff, 0xe3, 0x18, 0xc4])).toBe('mp3'); // MPEG-2.5 Layer III
+    // FF FE is the UTF-16 little-endian byte order mark; followed by "h" it is a text file.
+    expect(mediaContainer([0xff, 0xfe, 0x68, 0x00, 0x69, 0x00])).toBeNull();
+    expect(mediaContainer([0xff, 0xfe, 0x3c, 0x00])).toBeNull(); // "<" in UTF-16
+    expect(mediaContainer([0xff, 0xfd, 0x90, 0x64])).toBeNull(); // MPEG-1 Layer II
+    expect(mediaContainer([0xff, 0xeb, 0x90, 0x64])).toBeNull(); // reserved version
+    expect(mediaContainer([0xff, 0xfb, 0xf0, 0x64])).toBeNull(); // invalid bitrate
+    expect(mediaContainer([0xff, 0xfb, 0x9c, 0x64])).toBeNull(); // reserved sample rate
+    expect(mediaContainer([0xff, 0xfb])).toBeNull(); // too short to tell
     expect(mediaContainer(text('ftypisom0000'))).toBeNull();
     expect(mediaContainer(text('RIFF0000AVI '))).toBeNull();
     expect(mediaContainer([])).toBeNull();

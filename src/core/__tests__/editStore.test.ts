@@ -120,4 +120,33 @@ describe('ChatStore branch from here and regenerate as a new chat (D96)', () => 
     demo.canFork = () => false;
     expect(store.replyChoices(id, replyItem(store, id, 'r3'))).toEqual({ branch: false, regenerate: false });
   });
+
+  it('offers neither while a send is busy on the chat', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const store = new ChatStore(demo);
+    const id = await chatWithTurns(demo);
+    await store.load(id);
+    store.dispatch(id, { type: 'run.started', runId: 'r' });
+    expect(store.get(id).busy).toBe(true);
+    // Branch and Regenerate both stay hidden; the gateway itself could still fork.
+    expect(store.replyChoices(id, replyItem(store, id, 'r3'))).toEqual({ branch: false, regenerate: false });
+    expect(store.replyChoices(id, replyItem(store, id, 'r1'))).toEqual({ branch: false, regenerate: false });
+  });
+
+  it('regenerating sends exactly one message to the gateway, and only to the new chat', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const sent: string[] = [];
+    const send = demo.sendMessage.bind(demo);
+    demo.sendMessage = ((sessionId: string, ...rest: unknown[]) => {
+      sent.push(sessionId);
+      return (send as (...a: unknown[]) => ReturnType<DemoGateway['sendMessage']>)(sessionId, ...rest);
+    }) as DemoGateway['sendMessage'];
+    const store = new ChatStore(demo);
+    const id = await chatWithTurns(demo);
+    await store.load(id);
+    const fork = await store.regenerateAsNewChat(id, replyItem(store, id, 'r3'));
+    await until(() => !store.get(fork.sessionId).busy && store.get(fork.sessionId).items.some((i) => i.kind === 'assistant' && i.text.includes('demo mode')));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(sent).toEqual([fork.sessionId]);
+  });
 });

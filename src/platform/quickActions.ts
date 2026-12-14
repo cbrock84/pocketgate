@@ -11,7 +11,22 @@ import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
 import { addQuickActionListener, takeQuickAction } from '../../modules/pocketgate-keys';
-import { shortcutAction } from '../core/quickActions';
+import { createQuickHandoff, type QuickAction, shortcutAction } from '../core/quickActions';
+
+// One hand-over slot for the whole app: quick.tsx gives, the Chats list takes (D96).
+const handoff = createQuickHandoff();
+/** Called only by src/app/quick.tsx, after its checks, just before it opens the Chats list. */
+export function setPendingQuick(action: QuickAction): void {
+  handoff.give(action);
+}
+/** The action quick.tsx left for the Chats list, once; null when there is none. */
+export function takePendingQuick(): QuickAction | null {
+  return handoff.take();
+}
+/** Tells a Chats list already on screen that an action is waiting. Returns the unsubscribe. */
+export function onPendingQuick(listener: () => void): () => void {
+  return handoff.subscribe(listener);
+}
 
 function handlePending(): void {
   const action = shortcutAction(takeQuickAction());

@@ -63,6 +63,15 @@ export function isLocalImageUri(uri: string): boolean {
   return /^data:image\/[a-z0-9.+-]+[;,]/i.test(uri) || /^file:\/\/\//i.test(uri);
 }
 
+/**
+ * Whether an address is a file on this phone (`file:///…`), the only kind the
+ * media player is handed (D96). Anything it would have to fetch or resolve, such
+ * as http:, https:, data: or an Android content: address, is not.
+ */
+export function isLocalFileUri(uri: string): boolean {
+  return /^file:\/\/\//i.test(uri);
+}
+
 /** "%PDF-" in base64: every PDF begins with these five bytes. */
 const PDF_MAGIC_BASE64 = 'JVBERi0';
 
@@ -120,6 +129,25 @@ export type MediaContainer = 'iso' | 'webm' | 'mp3' | 'wav' | 'ogg' | 'flac';
 const ascii = (bytes: readonly number[], at: number, text: string) => [...text].every((c, i) => bytes[at + i] === c.charCodeAt(0));
 
 /**
+ * An MPEG audio Layer III frame header (an MP3 with no ID3 tag): the frame
+ * sync, eleven set bits (FF, then the top three bits of the next byte); a
+ * version that isn't the reserved 01; layer III (01) only; and a bitrate index
+ * that isn't the invalid 1111 with a sample rate that isn't the reserved 11.
+ * Layer III only, because Layers I and II aren't MP3, and because FF FE, the
+ * UTF-16 byte order mark that opens many text files, reads as a Layer I header.
+ */
+function mpegLayer3Header(bytes: readonly number[]): boolean {
+  const [b0, b1, b2] = bytes;
+  if (b0 !== 0xff || b1 === undefined || b2 === undefined) return false;
+  if ((b1 & 0xe0) !== 0xe0) return false; // the rest of the sync
+  if ((b1 & 0x18) === 0x08) return false; // reserved version
+  if ((b1 & 0x06) !== 0x02) return false; // layer III
+  if ((b2 & 0xf0) === 0xf0) return false; // invalid bitrate
+  if ((b2 & 0x0c) === 0x0c) return false; // reserved sample rate
+  return true;
+}
+
+/**
  * MP4, MOV, M4V and M4A carry an 'ftyp' box at byte 4; WebM opens with the
  * EBML header 1A 45 DF A3; WAV is RIFF....WAVE; Ogg (and Opus in it) OggS;
  * FLAC fLaC; MP3 opens with an ID3 tag or an MPEG frame sync. Anything else is null and is not handed to the player.
@@ -131,8 +159,7 @@ export function mediaContainer(bytes: readonly number[]): MediaContainer | null 
   if (ascii(bytes, 0, 'OggS')) return 'ogg';
   if (ascii(bytes, 0, 'fLaC')) return 'flac';
   if (ascii(bytes, 0, 'ID3')) return 'mp3';
-  // MPEG audio frame sync: eleven set bits, then a layer that isn't the reserved 00.
-  if (bytes[0] === 0xff && bytes[1] !== undefined && (bytes[1] & 0xe0) === 0xe0 && (bytes[1] & 0x06) !== 0) return 'mp3';
+  if (mpegLayer3Header(bytes)) return 'mp3';
   return null;
 }
 

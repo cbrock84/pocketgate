@@ -34,3 +34,38 @@ export const SHORTCUT_TYPES: Readonly<Record<string, QuickAction>> = {
 export function shortcutAction(type: unknown): QuickAction | null {
   return typeof type === 'string' && Object.prototype.hasOwnProperty.call(SHORTCUT_TYPES, type) ? SHORTCUT_TYPES[type]! : null;
 }
+
+/**
+ * The hand-over from src/app/quick.tsx to the Chats list, held in memory rather
+ * than in a route param. A param would be part of a link, and any app can open
+ * `pocketgate://sessions?…`; a value only quick.tsx can put here is not. Taken
+ * once: a second take, or a take with nothing given, is null.
+ */
+export interface QuickHandoff {
+  give(action: QuickAction): void;
+  take(): QuickAction | null;
+  /** Called after each give, so a Chats list already on screen can take it. Returns the unsubscribe. */
+  subscribe(listener: () => void): () => void;
+}
+
+export function createQuickHandoff(): QuickHandoff {
+  let held: QuickAction | null = null;
+  const listeners = new Set<() => void>();
+  return {
+    give(action) {
+      held = action;
+      for (const l of [...listeners]) l();
+    },
+    take() {
+      const a = held;
+      held = null;
+      return a;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}

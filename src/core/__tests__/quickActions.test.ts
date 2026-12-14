@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { QUICK_ACTIONS, quickActionTarget, shortcutAction, SHORTCUT_TYPES } from '../quickActions';
+import { createQuickHandoff, QUICK_ACTIONS, quickActionTarget, shortcutAction, SHORTCUT_TYPES } from '../quickActions';
 
 describe('quickActionTarget', () => {
   it('reads the two actions', () => {
@@ -35,5 +35,26 @@ describe('quick action links and shortcut types', () => {
     expect(shortcutAction('com.example.other')).toBeNull();
     expect(shortcutAction(7)).toBeNull();
     expect(Object.values(SHORTCUT_TYPES).sort()).toEqual(['needs-you', 'new-chat']);
+  });
+});
+
+describe('createQuickHandoff', () => {
+  it('hands an action over exactly once', () => {
+    const h = createQuickHandoff();
+    expect(h.take()).toBeNull();
+    h.give('new-chat');
+    expect(h.take()).toBe('new-chat');
+    expect(h.take()).toBeNull();
+  });
+  it('tells a listener after each give, and stops once unsubscribed', () => {
+    const h = createQuickHandoff();
+    const seen: (string | null)[] = [];
+    const off = h.subscribe(() => seen.push(h.take()));
+    h.give('needs-you');
+    h.give('new-chat');
+    off();
+    h.give('needs-you');
+    expect(seen).toEqual(['needs-you', 'new-chat']);
+    expect(h.take()).toBe('needs-you');
   });
 });

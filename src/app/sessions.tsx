@@ -2,7 +2,7 @@ import { MenuView } from '@react-native-menu/menu';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, findNodeHandle, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { prefetchOrder } from '../core/transcriptCache';
@@ -18,6 +18,7 @@ import { UpdateNoticeLine, useUpdateNotices } from '../ui/UpdateNotices';
 import { sessionRowLabel } from '../core/uiRules';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
+import { onPendingQuick, takePendingQuick } from '../platform/quickActions';
 import { useChats, useGateway, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { ChatPane } from '../ui/ChatPane';
@@ -59,9 +60,10 @@ export default function Sessions() {
   const { mode } = useLayout();
   const twoPane = mode === 'twoPane';
   const appearance = useAppearance();
-  const params = useLocalSearchParams<{ open?: string; title?: string; quick?: string }>();
+  const params = useLocalSearchParams<{ open?: string; title?: string }>();
   const [selected, setSelected] = useState<Selection | null>(params.open ? { id: params.open, title: params.title ?? '' } : null);
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const composeRef = useRef<ComponentRef<typeof Pressable>>(null);
 
   // A full-screen chat handed over after the window widened.
   useEffect(() => {
@@ -238,21 +240,26 @@ export default function Sessions() {
   const pending = needs;
   const searching = results !== null;
 
-  // Home Screen quick actions (D96), handed over by src/app/quick.tsx once the gateway is ready.
-  // New chat does what the button does; Needs you clears a search and brings the section into view.
+  // Home Screen quick actions (D96), handed over in memory by src/app/quick.tsx once the gateway
+  // is ready; never read from a route param, which any app could put in a link. New chat creates
+  // nothing: it puts focus on the New chat button and says so, and the person taps it. Needs you
+  // clears a search and brings the section into view.
+  const [quickTick, setQuickTick] = useState(0);
+  useEffect(() => onPendingQuick(() => setQuickTick((n) => n + 1)), []);
   useEffect(() => {
-    const q = params.quick;
-    if (q !== 'new-chat' && q !== 'needs-you') return;
-    router.setParams({ quick: undefined });
+    const q = takePendingQuick();
+    if (!q) return;
+    setQuery('');
     if (q === 'new-chat') {
-      void newChat();
+      setQuickNote('Tap New chat to start one.');
+      // findNodeHandle throws on web.
+      const node = Platform.OS !== 'web' && composeRef.current ? findNodeHandle(composeRef.current) : null;
+      if (node) AccessibilityInfo.setAccessibilityFocus(node);
       return;
     }
-    setQuery('');
     listRef.current?.scrollToOffset({ offset: 0, animated: true });
     setLookForNeeds(true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [params.quick]);
+  }, [quickTick]);
   useEffect(() => {
     if (!lookForNeeds || sessions === null) return;
     setLookForNeeds(false);
@@ -481,6 +488,7 @@ export default function Sessions() {
           headerRight: () => (
             <View style={styles.headerActions}>
             <Pressable
+              ref={composeRef}
               accessibilityRole="button"
               accessibilityLabel="New chat"
               accessibilityState={{ busy: creatingChat, disabled: creatingChat }}
