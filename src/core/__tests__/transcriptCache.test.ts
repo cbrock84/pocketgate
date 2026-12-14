@@ -349,7 +349,9 @@ describe('the chat on screen', () => {
     turn.end();
     await new Promise((r) => setTimeout(r, 0));
     expect(store.get('c1').busy).toBe(false);
-    // The read started before the turn: its older transcript must not replace it.
+    // The read started before the turn answers with the older transcript: that must not replace the turn.
+    // It reads again instead, and by then the gateway has stored the turn.
+    gw.getMessages = async () => [user('1', 'hi'), user('2', 'more'), reply('3', 'answer')];
     release();
     await reopening;
     expect(texts(store, 'c1')).toEqual(['hi', 'more', 'answer']);

@@ -245,6 +245,95 @@ describe('a message held for the reconnect', () => {
     expect(store.draft('c')).toBe('next');
   });
 
+  it('takes the queue back with it: a message queued after the reconnect never sends on its own', async () => {
+    const { store, turns, turn } = await reconnecting();
+    store.holdUntilReconnected('c', 'A');
+    turn.emit({ type: 'connection', state: 'live' });
+    expect(store.queue('c', 'B')).toBe(true);
+    store.setDraft('c', 'typing');
+    turn.emit({ type: 'error', message: 'The model refused.' });
+    turn.emit({ type: 'done' });
+    turn.end();
+    await flush();
+    expect(sentTexts(turns)).toEqual(['first']);
+    expect(store.queued('c')).toEqual([]);
+    expect(store.draft('c')).toBe('A\n\nB\n\ntyping');
+  });
+
+  it('takes the queue back with it when the reconnected run is still going', async () => {
+    vi.useFakeTimers();
+    const { store, turns, turn } = await reconnecting();
+    store.holdUntilReconnected('c', 'A');
+    turn.emit({ type: 'connection', state: 'live' });
+    expect(store.queue('c', 'B')).toBe(true);
+    vi.advanceTimersByTime(HELD_SETTLE_MS);
+    expect(store.queued('c')).toEqual([]);
+    expect(store.draft('c')).toBe('A\n\nB');
+    turn.emit({ type: 'done' });
+    turn.end();
+    await vi.runAllTimersAsync();
+    expect(sentTexts(turns)).toEqual(['first']);
+  });
+
+  it('is refused while files are attached: it would send without them', async () => {
+    const { store } = await reconnecting();
+    store.addFile('c', { kind: 'image', name: 'shot.png', mime: 'image/png', base64: '', bytes: 0 });
+    expect(store.holdUntilReconnected('c', 'look at this')).toBe(false);
+    expect(store.heldMessage('c')).toBeUndefined();
+    store.removeFile('c', 0);
+    expect(store.holdUntilReconnected('c', 'look at this')).toBe(true);
+  });
+
+  it('goes back to the box when the connection drops again after coming back, even if the run then finishes', async () => {
+    const { store, turns, turn } = await reconnecting();
+    store.holdUntilReconnected('c', 'next');
+    turn.emit({ type: 'connection', state: 'live' });
+    turn.emit({ type: 'connection', state: 'reconnecting' });
+    turn.emit({ type: 'done' });
+    turn.end();
+    await flush();
+    expect(sentTexts(turns)).toEqual(['first']);
+    expect(store.draft('c')).toBe('next');
+  });
+
+  it('goes back to the box when the server says the chat waits on the person while the transcript reloads', async () => {
+    const turns: Turn[] = [];
+    let answer!: (m: never[]) => void;
+    const gateway = {
+      kind: 'hermes',
+      getMessages: () => new Promise<never[]>((r) => (answer = r)),
+      sendMessage(_id: string, text: string, on: (e: ChatEvent) => void): StreamHandle {
+        let end!: () => void;
+        const done = new Promise<void>((r) => (end = r));
+        turns.push({ text, files: [], emit: on, end });
+        return { done, abort: () => end() };
+      },
+      liveSessions: async () => [{ sessionId: 'c', waiting: true }],
+      attach: (): StreamHandle => ({ done: new Promise<void>(() => undefined), abort: () => undefined }),
+      stopRun: async () => undefined,
+      resolveApproval: async () => undefined,
+    } as unknown as Gateway;
+    const store = new ChatStore(gateway);
+    store.send('c', 'first');
+    const turn = turns[0]!;
+    turn.emit({ type: 'run.started', runId: 'r1' });
+    turn.emit({ type: 'connection', state: 'reconnecting' });
+    store.holdUntilReconnected('c', 'next');
+    turn.emit({ type: 'connection', state: 'live' });
+    // A reload after the terminal event marks the run 'other' (never sends); this order reaches the check after the reload.
+    turn.emit({ type: 'history.reload' });
+    turn.emit({ type: 'run.terminal', status: 'completed' });
+    turn.emit({ type: 'done' });
+    turn.end();
+    await flush();
+    // The reload is in flight; meanwhile the server reports an approval waiting in this chat.
+    await store.resync();
+    answer([]);
+    await flush();
+    expect(sentTexts(turns)).toEqual(['first']);
+    expect(store.draft('c')).toBe('next');
+  });
+
   it('keeps its chat in memory however many other chats are opened', async () => {
     const { gateway } = scripted();
     const store = new ChatStore(gateway);

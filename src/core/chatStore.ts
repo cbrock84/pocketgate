@@ -442,7 +442,7 @@ export class ChatStore {
   /**
    * Type while reconnecting (1.2.x, D90): keep one message to send once the
    * connection is back and the chat is idle. Refused unless the run's connection
-   * is down, nothing is held yet and nothing is queued. Memory only: an app restart drops it, and it
+   * is down, nothing is held yet, nothing is queued and no file is picked. Memory only: an app restart drops it, and it
    * goes back to the message box instead of sending if the run is still going or
    * waits on the person once reconnected.
    */
@@ -451,6 +451,8 @@ export class ChatStore {
     if (trimmed === '' || this.disposed || this.held.has(sessionId) || !this.get(sessionId).reconnecting) return false;
     // Messages queued earlier go first: a held one would jump them. Add it to the queue instead.
     if (this.queued(sessionId).length > 0) return false;
+    // It sends only its own text, so picked files would be left behind: the person sends them once the connection is back.
+    if (this.files(sessionId).length > 0) return false;
     this.held.set(sessionId, trimmed);
     this.heldReconnected.delete(sessionId);
     this.setDraft(sessionId, '');
@@ -475,12 +477,17 @@ export class ChatStore {
     this.heldTimers.delete(sessionId);
   }
 
-  /** The held message goes back in front of whatever is in the message box. Never lost, never sent. */
+  /**
+   * The held message goes back in front of whatever is in the message box. Never lost, never sent.
+   * Messages queued after it come back with it, in order: they were typed after it, so none sends on its own.
+   */
   private returnHeld(sessionId: string): void {
     const text = this.held.get(sessionId);
     if (text === undefined) return;
     this.clearHeld(sessionId);
-    this.setDraft(sessionId, [text, this.draft(sessionId)].filter((t) => t !== '').join('\n\n'));
+    const queued = this.queued(sessionId);
+    this.queues.delete(sessionId);
+    this.setDraft(sessionId, [text, ...queued, this.draft(sessionId)].filter((t) => t !== '').join('\n\n'));
     this.emit();
   }
 
@@ -699,10 +706,12 @@ export class ChatStore {
         this.emit();
         return;
       }
-      // A message sent while the history was loading wins over the older history,
-      // and so does a turn that started and finished during a slow read.
+      // A message sent while the history was loading wins over the older history.
+      // Checked first, so nothing reads again while a turn streams: its end reloads.
       if (this.streams.has(sessionId) || this.get(sessionId).busy) return;
-      if ((this.generations.get(sessionId) ?? 0) !== generation) return;
+      // A turn started and finished during this read, so what came back is older than the chat:
+      // read again rather than drop it, or a reload that joined this read keeps a partial reply.
+      if ((this.generations.get(sessionId) ?? 0) !== generation) return this.readHistory(sessionId, underLive, quiet);
       const wasLoaded = this.loaded.has(sessionId);
       this.loaded.add(sessionId);
       // Rows that did not change keep their objects: no flicker, no duplicates, the scroll position holds.

@@ -830,7 +830,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
         ) : null}
         {state.busy && canSend && state.reconnecting ? (
           // The connection is down: no steering over it. One message can wait for it instead.
-          held !== undefined ? null : queued.length > 0 ? (
+          // Picked files can't wait with it (D90): the plain reconnecting line shows, and they send once it's back.
+          held !== undefined || (files.length > 0 && queued.length === 0) ? null : queued.length > 0 ? (
             // Messages already queued go first, so this one joins them instead of jumping ahead.
             <View style={styles.busyActions}>
               <Text style={styles.busyHint}>Connection is down</Text>
