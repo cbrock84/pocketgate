@@ -284,6 +284,9 @@ interface Submit {
   truncateBeforeRowId?: number;
 }
 
+/** How long a folder change waits after Hermes schedules an interrupted reply to continue (it waits up to 120 s). */
+const CONTINUE_HOLD_MS = 150_000;
+
 export class DashboardClient implements Gateway {
   readonly kind = 'hermes' as const;
   private readonly baseUrl: string;
@@ -316,8 +319,12 @@ export class DashboardClient implements Gateway {
    * only while the stored row names no usable folder; forgotten when Hermes names the folder again.
    */
   private readonly movedFolders = new Map<string, { cwd: string; socket: RpcSocket }>();
-  /** Runtime ids whose resume answer said Hermes scheduled an interrupted reply to continue (auto_continue). */
-  private readonly continuing = new Set<string>();
+  /**
+   * Runtime ids whose resume answer said Hermes scheduled an interrupted reply to continue
+   * (auto_continue), with when and on which socket. Hermes waits up to 120 s before it marks that
+   * reply running (session_auto_continue.py), so a folder change is refused for CONTINUE_HOLD_MS.
+   */
+  private readonly continuing = new Map<string, { at: number; socket: RpcSocket }>();
   /**
    * Runtime ids whose resume answer this app read, so their session mode (gateway or legacy) is known,
    * with the socket that read it. Dropped when that socket closes: a restarted Hermes may no longer hold the runtime.
@@ -717,7 +724,7 @@ export class DashboardClient implements Gateway {
       if (this.generations.has(id)) throw new HermesError(FOLDER_CHANGE_UNAVAILABLE);
       // Hermes marks a continued reply as running only after its agent builds, so session.cwd.set
       // could slip in first and the continued reply would run in the new folder. Refuse instead.
-      if (this.continuing.delete(id)) throw new HermesError('This chat is picking up a reply that was interrupted. Try again once it finishes.');
+      if (this.stillContinuing(id)) throw new HermesError('This chat is picking up a reply that was interrupted. Try again once it finishes.');
       return obj(await socket.call('session.cwd.set', { session_id: id, cwd: plan.to }));
     };
     let body: Json;
@@ -1090,7 +1097,6 @@ export class DashboardClient implements Gateway {
     const id = str(resumed.session_id) ?? storedId;
     this.runtimeIds.set(storedId, id);
     this.noteSnapshot(socket, id, resumed);
-    if (resumed.auto_continue && typeof resumed.auto_continue === 'object') this.continuing.add(id);
     return id;
   }
 
@@ -1410,12 +1416,22 @@ export class DashboardClient implements Gateway {
   /** A resume snapshot: its generation, and whether the owner knows `hold_queue` (it reports `queue_held`). */
   private noteSnapshot(socket: RpcSocket, runtimeId: string, resumed: Json): void {
     this.snapshots.set(runtimeId, socket);
+    if (resumed.auto_continue && typeof resumed.auto_continue === 'object') this.continuing.set(runtimeId, { at: Date.now(), socket });
     this.noteGeneration(runtimeId, resumed.execution_generation);
     if (typeof resumed.queue_held === 'boolean') this.holdsQueue.add(runtimeId);
   }
 
   private forgetSnapshots(socket: RpcSocket): void {
     for (const [runtimeId, readOn] of this.snapshots) if (readOn === socket) this.snapshots.delete(runtimeId);
+    for (const [runtimeId, seen] of this.continuing) if (seen.socket === socket) this.continuing.delete(runtimeId);
+  }
+
+  private stillContinuing(runtimeId: string): boolean {
+    const seen = this.continuing.get(runtimeId);
+    if (!seen) return false;
+    if (Date.now() - seen.at < CONTINUE_HOLD_MS) return true;
+    this.continuing.delete(runtimeId);
+    return false;
   }
 
   private noteGeneration(runtimeId: string, value: unknown): void {
