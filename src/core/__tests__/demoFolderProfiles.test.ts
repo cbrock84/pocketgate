@@ -18,6 +18,19 @@ describe('demo: change folder and profiles (1.3)', () => {
     expect((await demo.readFile(a!.id, 'app.ts')).kind).toBe('text');
   });
 
+  it('lists each chat with its folder and its steps, so Project and the step count show in the demo (D117, D118)', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const [a, b] = await demo.listSessions();
+    expect(a!.folder).toBe('/home/demo/project');
+    await demo.setChatFolder(a!.id, '/home/demo/project/src');
+    const moved = (await demo.listSessions()).find((s) => s.id === a!.id);
+    expect(moved?.folder).toBe('/home/demo/project/src');
+    const all = await demo.listSessions();
+    expect(all.every((s) => typeof s.toolCalls === 'number')).toBe(true);
+    expect(all.some((s) => (s.toolCalls ?? 0) > 0)).toBe(true);
+    expect(b!.source).toBeUndefined();
+  });
+
   it('refuses a folder the demo does not have, and the root', async () => {
     const demo = new DemoGateway({ stepMs: 0 });
     const [a] = await demo.listSessions();

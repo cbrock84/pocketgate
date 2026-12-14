@@ -171,9 +171,14 @@ export class DemoGateway implements Gateway {
   }
 
   async listSessions(): Promise<SessionSummary[]> {
+    // Each row carries its folder and step count, as a Hermes 1.0 dashboard row does (D117, D118).
     return [...this.sessions]
       .sort((a, b) => (b.summary.lastActive ?? 0) - (a.summary.lastActive ?? 0))
-      .map((s) => ({ ...s.summary }));
+      .map((s) => ({
+        ...s.summary,
+        toolCalls: s.messages.filter((m) => m.role === 'tool').length,
+        folder: this.folders.get(s.summary.id) ?? DEMO_FOLDER,
+      }));
   }
 
   /** Titles and message text, matched on the phone. Nothing is sent anywhere. */

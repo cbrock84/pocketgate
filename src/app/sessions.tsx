@@ -8,7 +8,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { prefetchOrder } from '../core/transcriptCache';
 import { ListingQueue } from '../core/chatSeen';
 import { MUTE_CHOICES, muteSeconds, mutedLabel, type MuteChoice } from '../core/chatMarks';
-import { CHAT_FILTERS, chatGroups, filterCounts, type ChatFilter, type GroupInput } from '../core/chatFilters';
+import { CHAT_FILTERS, chatGroups, filterCounts, keepFilter, projectChoices, type ChatFilter, type GroupInput, type ProjectChoice } from '../core/chatFilters';
+import { rowFacts } from '../core/chatRowFacts';
+import { cutText } from '../core/textCut';
 import { shortWhen, withDayHeaders } from '../core/dayGroups';
 import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { ChatStatus } from '../core/chatStore';
@@ -303,8 +305,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     }, [load, chats, gateway]),
   );
   const [showDone, setShowDone] = useState(false);
-  // All, Unread or Working (1.3). Needs you shows above the list under every filter.
-  const [filter, setFilter] = useState<ChatFilter>('all');
+  // All, Unread, Working or one Project (1.3, D110, D118). Needs you shows above the list under every filter.
+  const [chosenFilter, setFilter] = useState<ChatFilter>('all');
 
   // In two-pane mode the list stays on screen: refresh it when an open chat's
   // run starts or ends, so its title and preview follow the conversation.
@@ -529,6 +531,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     done: (s) => chats.marks.isDone(s, chats.statusOf(s.id) === 'needs'),
     unread: (s) => chats.seen.isUnread(s),
   };
+  // Project is offered only when the list rows carry folders (Hermes 1.0 dashboard); a folder no longer listed falls back to All.
+  const projects = projectChoices(sessions ?? []);
+  const filter = keepFilter(chosenFilter, projects);
   const groups = chatGroups(groupInput, filter);
   const counts = filterCounts(groupInput);
   const pinnedChats = searching ? [] : groups.pinned;
@@ -688,6 +693,16 @@ function ChatsScreen({ scope }: { scope: string | null }) {
               </Pressable>
             );
           })}
+          {projects ? (
+            <ProjectMenu
+              choices={projects}
+              chosen={typeof filter === 'object' ? filter.project : undefined}
+              onChoose={(project) => {
+                haptic.tap();
+                setFilter({ project });
+              }}
+            />
+          ) : null}
         </View>
       ) : null}
       <UpdateNoticeLine notices={updates} onPress={() => router.push('/settings')} />
@@ -748,10 +763,13 @@ function ChatsScreen({ scope }: { scope: string | null }) {
             />
           }
           ListEmptyComponent={
-            !searching && filter !== 'all' && sessions !== null ? (
+            !searching && (filter === 'unread' || filter === 'working') && sessions !== null ? (
               <Text style={styles.empty}>{filter === 'unread' ? 'No unread chats.' : 'No chats are working.'}</Text>
             ) : doneChats.length > 0 ? (
               <Text style={styles.empty}>All caught up.</Text>
+            ) : !searching && typeof filter === 'object' && sessions !== null ? (
+              // Its chats are all under Needs you, or the listing moved on since it was chosen.
+              <Text style={styles.empty}>Nothing else in this project.</Text>
             ) : searching ? (
               <Text style={styles.empty}>No chats match.</Text>
             ) : sessions === null ? (
@@ -976,6 +994,7 @@ function SessionRow({
   const t = useTheme();
   const [hovered, hover] = useHover();
   const when = shortWhen(item.lastActive, new Date());
+  const facts = rowFacts(item);
   const muted = mutedUntil ? mutedLabel(mutedUntil) : null;
   const doneLabel = done ? 'Not done' : 'Mark done';
   const pick = (id: string) => {
@@ -1021,7 +1040,7 @@ function SessionRow({
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[sessionRowLabel({ title, status, draft, when, preview, unread }), pinned ? 'pinned' : null, muted].filter(Boolean).join(', ')}
+        accessibilityLabel={[sessionRowLabel({ title, status, draft, when, preview, unread, facts }), pinned ? 'pinned' : null, muted].filter(Boolean).join(', ')}
         accessibilityState={{ selected }}
         accessibilityActions={[
           ...(onOpenBeside ? [{ name: 'beside', label: 'Open beside' }] : []),
@@ -1066,9 +1085,65 @@ function SessionRow({
             {preview}
           </Text>
         ) : null}
+        {facts.length > 0 ? (
+          <Text numberOfLines={1} style={styles.facts}>
+            {facts.join(' · ')}
+          </Text>
+        ) : null}
       </Pressable>
     </MenuView>
     </SwipeRow>
+  );
+}
+
+/**
+ * Project (D118): a chip beside All, Unread and Working that opens a menu of the
+ * folders the listed chats work in, by last part, the whole path underneath.
+ * Choosing one is a filter like the others, one at a time. The paths come from
+ * the listing on screen and are never saved.
+ */
+function ProjectMenu({
+  choices,
+  chosen,
+  onChoose,
+}: {
+  choices: readonly ProjectChoice[];
+  /** The project on screen: a folder key, null for Folder not known, undefined when another filter is. */
+  chosen: string | null | undefined;
+  onChoose(project: string | null): void;
+}) {
+  const styles = useStyles();
+  const on = chosen !== undefined;
+  const current = on ? choices.find((c) => c.key === chosen) : undefined;
+  const chats = (n: number) => `${n} ${n === 1 ? 'chat' : 'chats'}`;
+  return (
+    <MenuView
+      title="Show one project"
+      actions={choices.map((c, i) => ({
+        id: `project.${i}`,
+        title: c.label,
+        subtitle: c.path === null ? chats(c.count) : `${revealHidden(c.path).text} · ${chats(c.count)}`,
+        state: on && c.key === chosen ? ('on' as const) : ('off' as const),
+      }))}
+      onPressAction={({ nativeEvent }) => {
+        const i = Number(nativeEvent.event.slice('project.'.length));
+        const c = choices[i];
+        if (c) onChoose(c.key);
+      }}
+    >
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityState={{ selected: on }}
+        accessibilityLabel={current ? `Project: ${current.path === null ? current.label : revealHidden(current.path).text}` : 'Project'}
+        accessibilityHint="Shows the chats in one folder"
+        style={styles.filterTarget}
+      >
+        <Text numberOfLines={1} style={[styles.filterChip, on && styles.filterChipOn]} maxFontSizeMultiplier={1.6}>
+          {current ? cutText(current.label, 24) : 'Project'} ▾
+        </Text>
+      </View>
+    </MenuView>
   );
 }
 
@@ -1234,6 +1309,7 @@ const useStyles = themed((t) =>
   doneToggle: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 20, paddingTop: 18 },
   dayHeader: { paddingHorizontal: 20, paddingTop: 18, paddingBottom: 4 },
   preview: { fontSize: 14, lineHeight: 20, color: t.muted },
+  facts: { fontSize: 13, color: t.muted },
   separator: { height: StyleSheet.hairlineWidth, backgroundColor: t.divider, marginLeft: 20 },
   empty: { textAlign: 'center', marginTop: 48, fontSize: 15, color: t.muted },
   emptyBox: { alignItems: 'center', gap: 8, marginTop: 56, paddingHorizontal: 32 },

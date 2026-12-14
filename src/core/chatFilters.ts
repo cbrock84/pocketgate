@@ -11,13 +11,25 @@
  *
  * "Working" is the glossary word for a chat whose agent is running now; the
  * roadmap called this filter "Active" (D110).
+ *
+ * Project (D118) is a fourth filter, still one at a time: the chats whose list
+ * row names one working folder, or none ("Folder not known"). It is offered only
+ * when some row carries a folder (Hermes 1.0 dashboard rows; not 0.23, not the
+ * API server), and shows that folder's chats as All would.
  */
 
 import type { SessionSummary } from './gateway';
+import { revealHidden } from './hiddenText';
 
-export type ChatFilter = 'all' | 'unread' | 'working';
+/** One folder's chats; `project: null` is the chats whose row carried no usable folder. */
+export interface ProjectFilter {
+  project: string | null;
+}
 
-export const CHAT_FILTERS: readonly { id: ChatFilter; label: string }[] = [
+export type TabFilter = 'all' | 'unread' | 'working';
+export type ChatFilter = TabFilter | ProjectFilter;
+
+export const CHAT_FILTERS: readonly { id: TabFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'unread', label: 'Unread' },
   { id: 'working', label: 'Working' },
@@ -46,7 +58,11 @@ export function chatGroups<T extends SessionSummary>(input: GroupInput<T>, filte
   const { sessions, pinnedIds, waiting, working, done, unread } = input;
   const pinnedSet = new Set(pinnedIds);
   const byId = new Map(sessions.map((s) => [s.id, s]));
-  const matches = (s: T): boolean => filter === 'all' || (filter === 'unread' ? unread(s) : working(s.id));
+  const project = typeof filter === 'object' ? filter.project : undefined;
+  const matches = (s: T): boolean =>
+    project !== undefined
+      ? (s.folder === undefined ? null : folderKey(s.folder)) === project
+      : filter === 'all' || (filter === 'unread' ? unread(s) : working(s.id));
 
   const pinned: T[] = [];
   for (const id of pinnedIds) {
@@ -54,19 +70,78 @@ export function chatGroups<T extends SessionSummary>(input: GroupInput<T>, filte
     if (s && !waiting(id) && matches(s)) pinned.push(s);
   }
   const listed = sessions.filter((s) => !waiting(s.id) && !pinnedSet.has(s.id));
-  if (filter === 'all') {
-    return { pinned, done: listed.filter(done), rest: listed.filter((s) => !done(s)) };
+  if (filter === 'all' || project !== undefined) {
+    const shown = listed.filter(matches);
+    return { pinned, done: shown.filter(done), rest: shown.filter((s) => !done(s)) };
   }
   // Unread leaves Done chats out; Working shows a running chat wherever it was.
   const rest = listed.filter((s) => matches(s) && (filter === 'working' || !done(s)));
   return { pinned, rest, done: [] };
 }
 
-/** How many chats each filter would show, Needs you left out. */
-export function filterCounts<T extends SessionSummary>(input: GroupInput<T>): Record<ChatFilter, number> {
+/** How many chats each tab would show, Needs you left out. */
+export function filterCounts<T extends SessionSummary>(input: GroupInput<T>): Record<TabFilter, number> {
   const count = (filter: ChatFilter) => {
     const g = chatGroups(input, filter);
     return g.pinned.length + g.rest.length + g.done.length;
   };
   return { all: count('all'), unread: count('unread'), working: count('working') };
+}
+
+/** A drive letter or a `\\` share: there a backslash separates folders; elsewhere it is part of a name. */
+const windowsStyle = (p: string) => /^[A-Za-z]:/.test(p) || p.startsWith('\\\\');
+
+/**
+ * One folder as Project groups it: a trailing separator never matters, and on a
+ * Windows-style path (a drive letter or a `\\` share) neither case nor the kind of
+ * slash does. Elsewhere case is part of the name (`sameFolder`, D115).
+ */
+export function folderKey(path: string): string {
+  const p = windowsStyle(path) ? path.replace(/\\/g, '/').toLowerCase() : path;
+  return p.replace(/\/+$/, '') || p;
+}
+
+/** A folder's name as Project shows it: its last part, hidden characters as markers. */
+export function projectLabel(path: string): string {
+  const parts = path.split(windowsStyle(path) ? /[\\/]+/ : /\/+/).filter(Boolean);
+  return revealHidden(parts[parts.length - 1] ?? path).text;
+}
+
+export interface ProjectChoice {
+  /** What `ProjectFilter.project` holds for it; null for Folder not known. */
+  key: string | null;
+  /** The whole path, as the newest chat in it named it; null for Folder not known. */
+  path: string | null;
+  label: string;
+  count: number;
+}
+
+/**
+ * The folders the listed chats work in, each once, newest chat first, with Folder
+ * not known last when some rows carry no folder. Null when no row carries one:
+ * the gateway does not report folders, and Project is not offered.
+ */
+export function projectChoices(sessions: readonly SessionSummary[]): ProjectChoice[] | null {
+  const byKey = new Map<string, ProjectChoice>();
+  let unknown = 0;
+  for (const s of sessions) {
+    if (s.folder === undefined) {
+      unknown += 1;
+      continue;
+    }
+    const key = folderKey(s.folder);
+    const seen = byKey.get(key);
+    if (seen) seen.count += 1;
+    else byKey.set(key, { key, path: s.folder, label: projectLabel(s.folder), count: 1 });
+  }
+  if (byKey.size === 0) return null;
+  const out = [...byKey.values()];
+  if (unknown > 0) out.push({ key: null, path: null, label: 'Folder not known', count: unknown });
+  return out;
+}
+
+/** The filter to show: a Project filter whose folder is no longer listed falls back to All. */
+export function keepFilter(filter: ChatFilter, choices: readonly ProjectChoice[] | null): ChatFilter {
+  if (typeof filter !== 'object') return filter;
+  return choices?.some((c) => c.key === filter.project) ? filter : 'all';
 }

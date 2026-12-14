@@ -53,6 +53,15 @@ describe('HermesClient', () => {
     expect(calls[0]?.init.headers.Authorization).toBe('Bearer k');
   });
 
+  it('reads the step count and source an API server row carries; it carries no folder (D117)', async () => {
+    const { client } = fake(() =>
+      jsonRes(200, { object: 'list', data: [{ id: 's1', title: 'T', last_active: 5, message_count: 2, tool_call_count: 3, source: 'api_server' }] }),
+    );
+    expect(await client.listSessions()).toEqual([
+      { id: 's1', title: 'T', preview: null, lastActive: 5, messageCount: 2, toolCalls: 3, source: 'api_server' },
+    ]);
+  });
+
   it('reads the created session from the {session: {...}} envelope', async () => {
     const { client } = fake(() => jsonRes(201, { object: 'hermes.session', session: { id: 'new' } }));
     expect((await client.createSession()).id).toBe('new');

@@ -16,6 +16,7 @@
 
 import { toChatEvent, type ApprovalChoice, type ApprovalRequest, type ChatEvent, type TerminalStatus } from './events';
 import { tailnetUnreachable } from './tailnet';
+import { usableFolder } from './chatFiles';
 import {
   REQUIRED_FEATURES,
   type ConnectionReport,
@@ -121,13 +122,22 @@ export function toSessionSummary(raw: unknown): SessionSummary | null {
   const o = asObject(raw);
   const id = str(o.id) ?? str(o.session_id);
   if (!id) return null;
-  return {
+  const summary: SessionSummary = {
     id,
     title: str(o.title),
     preview: str(o.preview),
     lastActive: num(o.last_active) ?? num(o.started_at),
     messageCount: num(o.message_count),
   };
+  // Hermes 1.0 rows carry every stored column but the system prompt and model config (D117); 0.23 rows do not.
+  // Each is kept only when it is what it should be, so an older or odd gateway leaves today's row.
+  const toolCalls = num(o.tool_call_count);
+  if (toolCalls !== null && Number.isInteger(toolCalls) && toolCalls >= 0) summary.toolCalls = toolCalls;
+  const folder = usableFolder(str(o.cwd));
+  if (folder) summary.folder = folder;
+  const source = str(o.source)?.trim().toLowerCase();
+  if (source && /^[a-z][a-z0-9_-]{0,31}$/.test(source)) summary.source = source;
+  return summary;
 }
 
 function contentText(content: unknown): string {

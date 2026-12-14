@@ -32,6 +32,8 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Change a chat's working folder from Chat options: pick a folder your gateway lists, starting from the chat's own folder (you can go up, but never to the top of the drive), then confirm a step that shows the folder the chat leaves and the one it goes to. The next messages run in the new folder; nothing on your gateway is moved or deleted. Not while the agent is working in the chat, and not yet on Hermes 1.0 gateway sessions; the sheet says so as soon as it opens.
 - Chat options shows the chat's working folder.
 - See the Hermes profiles on the gateway you're using in Settings, when it has more than one: which profile's chats the Chats list shows, the default profile, and each profile's chat count and model. Chats from other profiles aren't opened from Pocketgate yet.
+- Chat rows show how many steps the agent took, and the messaging app a chat came from, such as Telegram or Discord, when your gateway's chat list includes them (Hermes 1.0). Chats started in Pocketgate, the CLI or the terminal show no app. VoiceOver reads both.
+- Show one project at a time on the Chats list: the Project filter, beside All, Unread and Working, lists the folders your chats work in by name, with the full path underneath, and Folder not known for the rest. Shown when your gateway's chat list includes each chat's folder (the Hermes 1.0 dashboard). Folders are never saved on your phone.
 
 ### Changed
 - New chat is a compose button at the top of the Chats list, beside the ••• menu, instead of a wide button at the bottom.

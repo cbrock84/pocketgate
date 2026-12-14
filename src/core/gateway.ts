@@ -30,6 +30,15 @@ export interface SessionSummary {
   /** Unix seconds. */
   lastActive: number | null;
   messageCount: number | null;
+  /**
+   * Tool calls in the chat (Hermes's `tool_call_count`), when the list row carries it (Hermes 1.0;
+   * not 0.23). For a compressed chat Hermes lists its current part, as it does `message_count` (D117).
+   */
+  toolCalls?: number;
+  /** The chat's working folder (the row's `cwd`), only when it passes `usableFolder`. Held in memory only, never saved (D118). */
+  folder?: string;
+  /** Where the chat was started (the row's `source`), lower-cased, only when it is a plain platform word (D117). */
+  source?: string;
 }
 
 export interface HistoryMessage {
