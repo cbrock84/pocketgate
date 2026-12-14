@@ -12,7 +12,7 @@ import { themed, useTheme, font, largeTitle, radius } from '../ui/theme';
 export default function Welcome() {
   const styles = useStyles();
   const t = useTheme();
-  const { state, book, switchTo, enterDemo } = useGatewayContext();
+  const { state, book, switchTo, enterDemo, retryLoad } = useGatewayContext();
   const [error, setError] = useState<string | null>(null);
 
   // Once the gateway is ready this screen redirects to Chats (below), so a success needs no navigation here.
@@ -30,6 +30,21 @@ export default function Welcome() {
     );
   }
   if (state.status === 'ready') return <Redirect href="/sessions" />;
+  // The saved gateways could not be read: not an empty start screen, whose Connect or demo would replace them.
+  if (state.status === 'locked') {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <View style={[styles.screen, styles.lockedScreen]}>
+          <GateGlyph size={56} />
+          <Text accessibilityRole="header" style={styles.lockedTitle}>
+            Unlock this device to load your gateways.
+          </Text>
+          <Text style={styles.p}>Your saved gateways are kept in this device’s keychain, which opens once the device has been unlocked.</Text>
+          <Button label="Try again" variant="secondary" onPress={retryLoad} />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -91,6 +106,8 @@ const useStyles = themed((t) =>
   safe: { flex: 1, backgroundColor: t.bg },
   screen: { flexGrow: 1, padding: 24, gap: 32, justifyContent: 'space-between' },
   body: { marginTop: 56, gap: 10 },
+  lockedScreen: { justifyContent: 'center', gap: 16 },
+  lockedTitle: { fontFamily: font.bold, fontSize: 22, lineHeight: 28, color: t.text },
   error: { fontSize: 14, lineHeight: 20, color: t.error, textAlign: 'center' },
   title: { ...largeTitle, color: t.text, marginTop: 18 },
   subtitle: { fontFamily: font.semibold, fontSize: 16, color: t.muted },

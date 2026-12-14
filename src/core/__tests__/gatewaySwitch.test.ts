@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { emptyBook, forgetGateway, renameGateway, saveGateway, switchGateway, type GatewayBook, type SavedGateway } from '../gatewayBook';
-import { GatewaySwitch, type OpenGateway } from '../gatewaySwitch';
+import { emptyBook, enterDemo, forgetGateway, leave, renameGateway, saveGateway, switchGateway, type GatewayBook, type SavedGateway } from '../gatewayBook';
+import { BOOK_NOT_LOADED_MESSAGE, GatewaySwitch, type OpenGateway } from '../gatewaySwitch';
 
 /**
  * Changes to the book run one at a time, each on the book as it stands when
@@ -20,15 +20,20 @@ const lab = { name: 'Lab', baseUrl: 'https://lab.example.com', secret: 'k3', tra
 
 interface Opened extends OpenGateway {
   label: string;
+  /** The refresh token this client was opened with. */
+  refreshToken?: string;
+  held: Set<string>;
 }
 
-function rig(initial: GatewayBook) {
+function rig(initial: GatewayBook | null, opts: { throwOnDispose?: string } = {}) {
   const log: string[] = [];
   const written: GatewayBook[] = [];
   const published: { book: GatewayBook; open: Opened | null }[] = [];
   /** Saves wait here until released, so a second change can arrive while one is being written. */
   const held: { book: GatewayBook; release(): void; fail(e: Error): void }[] = [];
   let holdSaves = false;
+  /** Every call to `open`, including one that opens nothing because the book is signed out. */
+  const calls = { open: 0 };
   const sw = new GatewaySwitch<Opened>(
     {
       save: (book) => {
@@ -50,14 +55,31 @@ function rig(initial: GatewayBook) {
       clearCookies: () => log.push('cookies'),
       clearPendingQuick: () => log.push('quick'),
       open: (book) => {
-        if (book.demo) return null;
+        calls.open += 1;
+        if (book.demo) {
+          log.push('open Demo');
+          return {
+            target: 'demo',
+            label: 'Demo',
+            held: new Set(),
+            chats: { dispose: () => log.push('chats Demo') },
+            gateway: { dispose: () => log.push('socket Demo') },
+          };
+        }
         const g = book.gateways.find((x) => x.id === book.activeId);
         if (!g) return null;
         log.push(`open ${g.name}`);
         return {
           target: g,
           label: g.name,
-          chats: { dispose: () => log.push(`chats ${g.name}`) },
+          refreshToken: g.login?.refreshToken,
+          held: new Set(g.login ? [g.login.refreshToken] : []),
+          chats: {
+            dispose: () => {
+              log.push(`chats ${g.name}`);
+              if (opts.throwOnDispose === g.name) throw new Error('dispose failed');
+            },
+          },
           gateway: { dispose: () => log.push(`socket ${g.name}`) },
         };
       },
@@ -65,21 +87,27 @@ function rig(initial: GatewayBook) {
     },
     emptyBook,
   );
-  sw.load(initial);
+  if (initial) sw.load(initial);
   log.length = 0;
   const flush = async () => {
     for (let i = 0; i < 10; i++) await Promise.resolve();
   };
   return {
     sw,
+    calls,
     log,
     written,
     published,
     held,
     hold: (on: boolean) => (holdSaves = on),
     flush,
-    /** The keychain and memory agree. */
-    agree: () => expect(written[written.length - 1]).toEqual(sw.saved),
+    /** The keychain, memory and what the screens were last given agree. */
+    agree: () => {
+      expect(written[written.length - 1]).toEqual(sw.saved);
+      const last = published[published.length - 1];
+      expect(last?.book).toBe(sw.saved);
+      expect(last?.open).toBe(sw.open);
+    },
   };
 }
 
@@ -154,7 +182,7 @@ describe('switching gateways (D102)', () => {
   it('a rotation for the gateway in use keeps its streams open, and a rename after it still does', async () => {
     const r = rig(onVps);
     const before = r.sw.open;
-    await r.sw.renew(vpsId, { accessToken: 'at-1', refreshToken: 'rt-1', provider: 'basic' }, new Set(['rt-0', 'rt-1']));
+    await renewFrom(r, before, vpsId, 1);
     expect(r.log).toEqual([]);
     expect(r.sw.open?.chats).toBe(before?.chats);
     await r.sw.commit((b) => renameGateway(b, vpsId, 'Office'));
@@ -172,7 +200,9 @@ describe('switching gateways (D102)', () => {
 
   it('a rotation whose write failed does not stop the next one being written', async () => {
     const r = rig(onVps);
-    const held = new Set(['rt-0', 'rt-1']);
+    const held = r.sw.open!.held;
+    held.add('rt-1');
+    const open = r.sw.open;
     r.hold(true);
     const first = r.sw.renew(vpsId, { accessToken: 'at-1', refreshToken: 'rt-1', provider: 'basic' }, held);
     held.add('rt-2');
@@ -184,6 +214,8 @@ describe('switching gateways (D102)', () => {
     r.held[1]!.release();
     await second;
     expect(entry(r.sw.saved, vpsId)).toMatchObject({ secret: 'at-2', login: { refreshToken: 'rt-2' } });
+    // Both came from the open client, which already holds the new pair: it stays.
+    expect(r.sw.open?.chats).toBe(open?.chats);
     r.agree();
   });
 
@@ -227,5 +259,155 @@ describe('switching gateways (D102)', () => {
       }),
     ).rejects.toThrow('full');
     expect(r.written).toEqual([]);
+  });
+});
+
+/** What the open client for a gateway would pass to `renew`: its own held set, with the new token added. */
+function renewFrom(r: ReturnType<typeof rig>, client: Opened | null, id: string, n: number) {
+  const tokens = { accessToken: `at-${n}`, refreshToken: `rt-${n}`, provider: 'basic' };
+  client!.held.add(tokens.refreshToken);
+  return r.sw.renew(id, tokens, client!.held);
+}
+
+describe('a renewal from a client that has been closed', () => {
+  it('A, then B, then A again with A’s first refresh landing late: the reopened client is replaced by one on the saved tokens', async () => {
+    const r = rig(onVps);
+    const first = r.sw.open;
+    await r.sw.commit((b) => switchGateway(b, homeId));
+    await r.sw.commit((b) => switchGateway(b, vpsId));
+    const reopened = r.sw.open;
+    expect(reopened?.refreshToken).toBe('rt-0');
+    r.log.length = 0;
+    // The first client's refresh, in flight across both switches, completes now.
+    await renewFrom(r, first, vpsId, 1);
+    expect(entry(r.sw.saved, vpsId)).toMatchObject({ secret: 'at-1', login: { refreshToken: 'rt-1' } });
+    // The client on screen held rt-0, which the gateway has now retired: it is closed and opened again on rt-1.
+    expect(r.sw.open).not.toBe(reopened);
+    expect(r.sw.open?.refreshToken).toBe('rt-1');
+    expect(r.log).toEqual(['chats VPS', 'socket VPS', 'open VPS']);
+    r.agree();
+  });
+
+  it('the same through demo mode and back', async () => {
+    const r = rig(onVps);
+    const first = r.sw.open;
+    await r.sw.commit(enterDemo);
+    expect(r.sw.open?.label).toBe('Demo');
+    await r.sw.commit((b) => switchGateway(b, vpsId));
+    r.log.length = 0;
+    await renewFrom(r, first, vpsId, 1);
+    expect(r.sw.open?.refreshToken).toBe('rt-1');
+    expect(r.log).toEqual(['chats VPS', 'socket VPS', 'open VPS']);
+    r.agree();
+  });
+
+  it('a renewal from the client that is open keeps it, streams and all', async () => {
+    const r = rig(onVps);
+    const open = r.sw.open;
+    await renewFrom(r, open, vpsId, 1);
+    expect(r.sw.open?.chats).toBe(open?.chats);
+    expect(r.log).toEqual([]);
+    r.agree();
+  });
+});
+
+describe('a renewal for a gateway that is not open', () => {
+  it('while signed out only writes the tokens: nothing opens and no quick action is dropped', async () => {
+    const r = rig(onVps);
+    const first = r.sw.open;
+    await r.sw.commit(leave);
+    expect(r.sw.open).toBeNull();
+    r.log.length = 0;
+    const opens = r.calls.open;
+    await renewFrom(r, first, vpsId, 1);
+    expect(entry(r.sw.saved, vpsId)).toMatchObject({ login: { refreshToken: 'rt-1' } });
+    expect(r.log).toEqual([]);
+    expect(r.calls.open).toBe(opens);
+    expect(r.sw.open).toBeNull();
+    r.agree();
+  });
+
+  it('while another gateway is open keeps that one open', async () => {
+    const r = rig(onVps);
+    const first = r.sw.open;
+    await r.sw.commit((b) => switchGateway(b, homeId));
+    const home = r.sw.open;
+    r.log.length = 0;
+    await renewFrom(r, first, vpsId, 1);
+    expect(r.sw.open).toBe(home);
+    expect(r.log).toEqual([]);
+    r.agree();
+  });
+
+  it('while in demo mode keeps the demo open', async () => {
+    const r = rig(onVps);
+    const first = r.sw.open;
+    await r.sw.commit(enterDemo);
+    const demo = r.sw.open;
+    r.log.length = 0;
+    await renewFrom(r, first, vpsId, 1);
+    expect(r.sw.open).toBe(demo);
+    expect(r.log).toEqual([]);
+    r.agree();
+  });
+});
+
+describe('demo mode through the queue', () => {
+  it('entering the demo closes the gateway in use first, and leaving it signs out', async () => {
+    const r = rig(onHome);
+    await r.sw.commit(enterDemo);
+    expect(r.log).toEqual(['cookies', 'chats Home', 'socket Home', 'quick', 'open Demo']);
+    expect(r.sw.open?.target).toBe('demo');
+    r.agree();
+    r.log.length = 0;
+    await r.sw.commit(leave);
+    expect(r.log).toEqual(['cookies', 'chats Demo', 'socket Demo', 'quick']);
+    expect(r.sw.open).toBeNull();
+    r.agree();
+  });
+
+  it('a rename while in demo mode keeps the demo open', async () => {
+    const r = rig(enterDemo(onHome));
+    const demo = r.sw.open;
+    await r.sw.commit((b) => renameGateway(b, homeId, 'House'));
+    expect(r.sw.open).toBe(demo);
+    expect(r.log).toEqual(['cookies']);
+  });
+});
+
+describe('when closing the old gateway throws after the save', () => {
+  it('memory and the screens still follow the saved book, and the error is passed on', async () => {
+    const r = rig(onHome, { throwOnDispose: 'Home' });
+    await expect(r.sw.commit((b) => switchGateway(b, labId))).rejects.toThrow('dispose failed');
+    // Every step still ran: the socket closed and Lab opened.
+    expect(r.log).toEqual(['cookies', 'chats Home', 'socket Home', 'quick', 'open Lab']);
+    expect(r.sw.saved.activeId).toBe(labId);
+    expect(r.sw.open?.label).toBe('Lab');
+    r.agree();
+  });
+});
+
+describe('before the saved gateways have been read (keychain locked)', () => {
+  it('refuses every change and writes nothing, so the saved gateways cannot be replaced', async () => {
+    const r = rig(null);
+    expect(r.sw.isLoaded).toBe(false);
+    await expect(r.sw.commit((b) => saveGateway(b, home))).rejects.toThrow(BOOK_NOT_LOADED_MESSAGE);
+    await expect(r.sw.commit(enterDemo)).rejects.toThrow(BOOK_NOT_LOADED_MESSAGE);
+    await expect(r.sw.renew('gw-x', { accessToken: 'a', refreshToken: 'r', provider: 'basic' }, new Set(['r']))).rejects.toThrow(
+      BOOK_NOT_LOADED_MESSAGE,
+    );
+    expect(r.written).toEqual([]);
+    expect(r.log).toEqual([]);
+    expect(BOOK_NOT_LOADED_MESSAGE).toBe('Unlock this device to load your gateways.');
+  });
+
+  it('once a later read succeeds, changes are written again on the book that was read', async () => {
+    const r = rig(null);
+    await expect(r.sw.commit(enterDemo)).rejects.toThrow();
+    r.sw.load(onHome);
+    await r.sw.commit(enterDemo);
+    expect(r.written).toHaveLength(1);
+    expect(r.written[0]!.gateways).toHaveLength(3);
+    r.agree();
   });
 });

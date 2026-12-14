@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 
 import {
   activeGateway,
+  addressTakenBy,
+  addressTakenMessage,
   bookIsFull,
   canSaveGateway,
   emptyBook,
@@ -138,6 +140,29 @@ describe('the four-gateway cap (D102)', () => {
 
   it('says so in plain words, naming the gateway word, not the server word', () => {
     expect(GATEWAY_LIMIT_MESSAGE).toBe('Pocketgate keeps up to 4 gateways. Remove one in Settings to add another.');
+  });
+});
+
+describe('one address, one saved gateway', () => {
+  const both = saveGateway(saveGateway(emptyBook, home), vps);
+  const [homeId, vpsId] = both.gateways.map((g) => g.id) as [string, string];
+
+  it('refuses an edit that gives one gateway another one’s address, naming the one that has it', () => {
+    const input = { ...home, id: homeId, baseUrl: vps.baseUrl };
+    const taken = addressTakenBy(both, input);
+    expect(taken?.id).toBe(vpsId);
+    expect(addressTakenMessage(taken!)).toBe(
+      'vps.example.com already uses this address. Edit vps.example.com instead, or remove it in Settings first.',
+    );
+    expect(saveGateway(both, input)).toBe(both);
+  });
+
+  it('a new code for the same address, or an edit that keeps its own address, is not a clash', () => {
+    expect(addressTakenBy(both, { baseUrl: vps.baseUrl })).toBeUndefined();
+    expect(addressTakenBy(both, { id: vpsId, baseUrl: vps.baseUrl })).toBeUndefined();
+    expect(addressTakenBy(both, { id: homeId, baseUrl: 'https://moved.example' })).toBeUndefined();
+    const moved = saveGateway(both, { ...home, id: homeId, baseUrl: 'https://moved.example' });
+    expect(new Set(moved.gateways.map((g) => g.baseUrl)).size).toBe(2);
   });
 });
 

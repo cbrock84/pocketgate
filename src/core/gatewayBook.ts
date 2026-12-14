@@ -55,6 +55,22 @@ export function canSaveGateway(book: GatewayBook, input: { id?: string; baseUrl:
   return entryFor(book, input) !== undefined || book.gateways.length < MAX_GATEWAYS;
 }
 
+/**
+ * Another saved gateway already at this address, when a save would leave two
+ * entries with one address: an edit of X given Y's address, or Y's code
+ * scanned on X's edit screen. A save with no id, or with the id of the entry
+ * that has the address, replaces that entry and is never a clash.
+ */
+export function addressTakenBy(book: GatewayBook, input: { id?: string; baseUrl: string }): SavedGateway | undefined {
+  const target = entryFor(book, input);
+  return book.gateways.find((g) => g.baseUrl === input.baseUrl && g.id !== target?.id);
+}
+
+/** Shown when a save would give a second gateway an address already saved. */
+export function addressTakenMessage(existing: SavedGateway): string {
+  return `${existing.name} already uses this address. Edit ${existing.name} instead, or remove it in Settings first.`;
+}
+
 /** Whether "Add a gateway" can lead anywhere. */
 export function bookIsFull(book: GatewayBook): boolean {
   return book.gateways.length >= MAX_GATEWAYS;
@@ -75,11 +91,12 @@ export function activeGateway(book: GatewayBook): SavedGateway | null {
 
 /**
  * Save a gateway and switch to it. The same address replaces its old entry,
- * keeping its id. A new entry past the cap changes nothing (check
- * `canSaveGateway` first to say why).
+ * keeping its id. A new entry past the cap, or an edit that would give a
+ * second entry an address already saved, changes nothing (check
+ * `canSaveGateway` and `addressTakenBy` first to say why).
  */
 export function saveGateway(book: GatewayBook, input: Omit<SavedGateway, 'id'> & { id?: string }): GatewayBook {
-  if (!canSaveGateway(book, input)) return book;
+  if (!canSaveGateway(book, input) || addressTakenBy(book, input)) return book;
   const existing = entryFor(book, input);
   const name = input.name.trim() || existing?.name || hostOf(input.baseUrl);
   const alertId = input.alertId ?? existing?.alertId;

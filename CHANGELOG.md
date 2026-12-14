@@ -32,6 +32,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Removing the gateway you are using opens the next saved gateway instead of signing you out. Removing the last one returns to the start screen.
 
 ### Fixed
+- Opening Pocketgate before unlocking your device since it restarted no longer shows the start screen as if nothing were saved. It now asks you to unlock the device and loads your gateways when you come back, and nothing can be saved until it has, so connecting or trying the demo can no longer replace your saved gateways.
 - Answering a question with several parts sends every answer on dashboard gateways, including Hermes 1.0 gateway sessions. Before, only the first answer reached your agent.
 
 ## [1.2.0] - 2026-12-12

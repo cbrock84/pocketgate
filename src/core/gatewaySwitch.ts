@@ -18,6 +18,12 @@ export interface OpenGateway {
   readonly target: SavedGateway | 'demo';
   readonly gateway: { dispose?(): void };
   readonly chats: { dispose(): void };
+  /**
+   * The refresh tokens this client has held, as the very set it passes to
+   * `renew`. A renewal is from the open client only when it passes this set,
+   * so a closed client's late renewal is never mistaken for the open one's.
+   */
+  readonly held?: ReadonlySet<string>;
 }
 
 export interface SwitchHooks<O extends OpenGateway> {
@@ -36,10 +42,18 @@ export interface SwitchHooks<O extends OpenGateway> {
 /** A change to the book, applied to the book as it is when its turn comes. Throw to refuse it. */
 export type BookChange = (book: GatewayBook) => GatewayBook;
 
+/**
+ * Why a change is refused before the saved gateways have been read: the
+ * keychain would not open (an iPhone not yet unlocked since it restarted).
+ * Writing then would replace every saved gateway with what is in memory.
+ */
+export const BOOK_NOT_LOADED_MESSAGE = 'Unlock this device to load your gateways.';
+
 export class GatewaySwitch<O extends OpenGateway> {
   private book: GatewayBook;
   private current: O | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  private loaded = false;
 
   constructor(
     private readonly hooks: SwitchHooks<O>,
@@ -57,17 +71,27 @@ export class GatewaySwitch<O extends OpenGateway> {
     return this.current;
   }
 
-  /** The book read at launch: open its gateway without writing anything. */
+  /** Whether the saved book has been read. Until it has, every change is refused. */
+  get isLoaded(): boolean {
+    return this.loaded;
+  }
+
+  /**
+   * The book read at launch: open its gateway without writing anything. Call
+   * it only with a book that was read; a failed read calls nothing, so the
+   * switch keeps refusing changes until a later read succeeds.
+   */
   load(book: GatewayBook): void {
     this.book = book;
+    this.loaded = true;
     this.current = this.hooks.open(book);
     this.hooks.publish(this.book, this.current);
   }
 
   /**
    * Queue a change. Resolves to the book written, or rejects (the change threw,
-   * or the save failed) with nothing changed. A change that returns the book
-   * unchanged writes nothing.
+   * the save failed, or the book has not been read yet) with nothing written. A
+   * change that returns the book unchanged writes nothing.
    */
   commit(change: BookChange): Promise<GatewayBook> {
     return this.enqueue(change, null);
@@ -84,27 +108,45 @@ export class GatewaySwitch<O extends OpenGateway> {
    * has been replaced and is not written over the newer sign-in. A set rather
    * than the last token, so a rotation whose write failed does not make the
    * next one look foreign.
+   *
+   * A renewal from a client that has since been closed (A, then B, then A
+   * again, while A's first client was mid-refresh) is still written, but the
+   * client open now holds the old pair, so it is closed and opened again on
+   * the saved one rather than kept to fail its next refresh.
    */
   renew(id: string, tokens: DashboardTokens, heldBy: ReadonlySet<string>): Promise<GatewayBook> {
-    return this.enqueue((book) => {
-      const entry = book.gateways.find((g) => g.id === id);
-      if (!entry?.login || !heldBy.has(entry.login.refreshToken)) return book;
-      return updateTokens(book, id, tokens);
-    }, id);
+    return this.enqueue(
+      (book) => {
+        const entry = book.gateways.find((g) => g.id === id);
+        if (!entry?.login || !heldBy.has(entry.login.refreshToken)) return book;
+        return updateTokens(book, id, tokens);
+      },
+      { id, heldBy },
+    );
   }
 
-  private enqueue(change: BookChange, renewed: string | null): Promise<GatewayBook> {
+  private enqueue(change: BookChange, renewed: Renewal | null): Promise<GatewayBook> {
     const run = this.queue.then(async () => {
+      if (!this.loaded) throw new Error(BOOK_NOT_LOADED_MESSAGE);
       const prev = this.book;
       const next = change(prev);
       if (next === prev) return prev;
       await this.hooks.save(next);
+      // Saved: from here memory and what is published follow the saved book, even if closing the old
+      // gateway or opening the new one throws. The first error is passed on once every step has run.
       this.book = next;
-      if (renewed === null) {
-        // Whatever a sign-in or the last gateway left in the cookie jar goes with the change (D45).
-        this.hooks.clearCookies();
-      }
-      this.apply(next, renewed);
+      const failures: unknown[] = [];
+      const attempt = (step: () => void) => {
+        try {
+          step();
+        } catch (e) {
+          failures.push(e);
+        }
+      };
+      // Whatever a sign-in or the last gateway left in the cookie jar goes with the change (D45).
+      if (renewed === null) attempt(() => this.hooks.clearCookies());
+      this.apply(next, renewed, attempt);
+      if (failures.length > 0) throw failures[0];
       return next;
     });
     // A failed change must not stop the ones queued behind it.
@@ -112,25 +154,45 @@ export class GatewaySwitch<O extends OpenGateway> {
     return run;
   }
 
-  private apply(next: GatewayBook, renewed: string | null): void {
+  private apply(next: GatewayBook, renewed: Renewal | null, attempt: (step: () => void) => void): void {
     const prev = this.current;
-    // New tokens for the gateway in use: the open client already holds them.
-    const keptByRenewal = prev !== null && prev.target !== 'demo' && prev.target.id === renewed && activeGateway(next)?.id === renewed;
-    if (keptByRenewal || sameConnection(prev ? prev.target : null, next)) {
-      // Same gateway and connection: a rename, an alert id or new tokens only change the saved entry.
+    const prevId = prev && prev.target !== 'demo' ? prev.target.id : null;
+    let reopen: boolean;
+    if (renewed !== null) {
+      // New tokens for a gateway that is not open (signed out, demo, or another gateway): only the saved entry changes.
+      if (prevId !== renewed.id) {
+        this.hooks.publish(next, this.current);
+        return;
+      }
+      // From the open client: it already holds them. From a closed one: the open client holds the old pair.
+      reopen = prev?.held !== renewed.heldBy;
+    } else {
+      // Same gateway and connection: a rename or an alert id only changes the saved entry.
+      reopen = !sameConnection(prev ? prev.target : null, next);
+    }
+    if (!reopen) {
       const saved = activeGateway(next);
       if (prev && prev.target !== 'demo' && saved && saved !== prev.target) this.current = { ...prev, target: saved };
       this.hooks.publish(next, this.current);
       return;
     }
-    // Another gateway (D102): the old one's streams, socket and in-memory transcripts close
-    // before the new one opens, and a quick action meant for the old one is dropped.
+    // Another gateway (D102), or this one on new tokens: the old client's streams, socket and in-memory
+    // transcripts close before the new one opens. A quick action meant for the old one is dropped, unless
+    // this is the same gateway reopened on its saved tokens.
     if (prev) {
-      prev.chats.dispose();
-      prev.gateway.dispose?.();
+      attempt(() => prev.chats.dispose());
+      attempt(() => prev.gateway.dispose?.());
     }
-    this.hooks.clearPendingQuick();
-    this.current = this.hooks.open(next);
+    this.current = null;
+    if (renewed === null) attempt(() => this.hooks.clearPendingQuick());
+    attempt(() => {
+      this.current = this.hooks.open(next);
+    });
     this.hooks.publish(next, this.current);
   }
+}
+
+interface Renewal {
+  readonly id: string;
+  readonly heldBy: ReadonlySet<string>;
 }

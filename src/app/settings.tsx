@@ -107,7 +107,7 @@ export default function Settings() {
       title: 'Rename gateway',
       message: 'Only the name on this device changes.',
       value: g.name,
-      onSave: (name) => void rename(g.id, name),
+      onSave: (name) => void rename(g.id, name).catch(() => Alert.alert('Not renamed', `${g.name} keeps its name. Unlock this device and try again.`)),
     });
 
   return (
@@ -171,7 +171,15 @@ export default function Settings() {
           onPress={() => (bookIsFull(book) ? Alert.alert('Gateway limit reached', GATEWAY_LIMIT_MESSAGE) : router.push('/connect'))}
         />
         {profile?.mode === 'demo' ? (
-          <Button label="Leave demo mode" variant="quiet" onPress={() => signOut().then(() => router.replace('/'))} />
+          <Button
+            label="Leave demo mode"
+            variant="quiet"
+            onPress={() =>
+              signOut()
+                .then(() => router.replace('/'))
+                .catch(() => Alert.alert('Still in demo mode', 'Couldn’t save that. Unlock this device and try again.'))
+            }
+          />
         ) : null}
       </Section>
 

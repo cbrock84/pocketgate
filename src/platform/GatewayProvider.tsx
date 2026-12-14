@@ -12,6 +12,8 @@ import { DemoGateway } from '../core/demoGateway';
 import type { Gateway } from '../core/gateway';
 import {
   activeGateway,
+  addressTakenBy,
+  addressTakenMessage,
   canSaveGateway,
   emptyBook,
   enterDemo,
@@ -69,6 +71,8 @@ export type Profile = { mode: 'hermes'; gateway: SavedGateway } | { mode: 'demo'
 type GatewayState =
   | { status: 'loading' }
   | { status: 'signedOut' }
+  /** The saved gateways could not be read (the keychain is locked until the device is unlocked). Nothing can be saved. */
+  | { status: 'locked' }
   | { status: 'ready'; profile: Profile; gateway: Gateway; chats: ChatStore };
 
 interface GatewayContextValue {
@@ -91,6 +95,8 @@ interface GatewayContextValue {
   enterDemo(): Promise<void>;
   /** Leave the gateway in use (or demo mode); saved gateways stay saved. */
   signOut(): Promise<void>;
+  /** Read the saved gateways again after a failed read. */
+  retryLoad(): void;
 }
 
 const GatewayContext = createContext<GatewayContextValue | null>(null);
@@ -107,12 +113,13 @@ function openFor(book: GatewayBook, renew: (id: string, tokens: DashboardTokens,
   if (!saved) return null;
   // Each renewal carries the refresh tokens this client has held, so a client that has since been replaced
   // cannot write over a newer sign-in.
+  // The same set identifies this client to the switch, so a closed client's late renewal is not taken for it.
   const held = new Set(saved.login ? [saved.login.refreshToken] : []);
   const gateway = gatewayFor(saved, (tokens) => {
     held.add(tokens.refreshToken);
     renew(saved.id, tokens, held);
   });
-  return { target: saved, gateway, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id)) };
+  return { target: saved, gateway, held, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id)) };
 }
 
 function stateOf(open: OpenOne | null): GatewayState {
@@ -150,14 +157,34 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   }
   const switcher = switcherRef.current;
 
+  // A failed read is not an empty book: until a read succeeds the switch refuses every change, so the next
+  // Connect or Try the demo cannot write over the saved gateways, and the start screen asks for an unlock.
+  const loadingRef = useRef(false);
+  const readBook = useMemo(
+    () => () => {
+      if (loadingRef.current || switcher.isLoaded) return;
+      loadingRef.current = true;
+      // The Allow check (D53) is read before any gateway, so no approval can be shown without it.
+      loadAllowLock()
+        .then(loadBook)
+        .then((loaded) => switcher.load(loaded))
+        .catch(() => setState({ status: 'locked' }))
+        .finally(() => {
+          loadingRef.current = false;
+        });
+    },
+    [switcher],
+  );
+
   useEffect(() => {
     clearCookies();
-    // The Allow check (D53) is read before any gateway, so no approval can be shown without it.
-    loadAllowLock()
-      .then(loadBook)
-      .then((loaded) => switcher.load(loaded))
-      .catch(() => setState({ status: 'signedOut' }));
-  }, [switcher]);
+    readBook();
+    // Unlocking the device and coming back to the app reads the book again.
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') readBook();
+    });
+    return () => sub.remove();
+  }, [readBook]);
 
   // Returning to the app reconnects any run stream the OS dropped while suspended (D9).
   const chats = state.status === 'ready' ? state.chats : null;
@@ -206,6 +233,8 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
         commit((b) => {
           // Checked when this change's turn comes, against the book as it is then.
           if (!canSaveGateway(b, input)) throw new Error(GATEWAY_LIMIT_MESSAGE);
+          const taken = addressTakenBy(b, input);
+          if (taken) throw new Error(addressTakenMessage(taken));
           return saveGateway(b, input);
         }),
       switchTo: (id) => commit((b) => switchGateway(b, id)),
@@ -228,8 +257,9 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       },
       enterDemo: () => commit(enterDemo),
       signOut: () => commit(leave),
+      retryLoad: readBook,
     };
-  }, [state, book, switcher]);
+  }, [state, book, switcher, readBook]);
   return <GatewayContext.Provider value={value}>{children}</GatewayContext.Provider>;
 }
 
