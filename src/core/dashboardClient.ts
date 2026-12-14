@@ -55,6 +55,8 @@ import type {
 import { SignInExpired, type DashboardLogin } from './dashboardAuth';
 import { waitLineFor } from './waitLine';
 import type { GatewayVersions } from './updates';
+import { FOLDER_CHANGE_UNAVAILABLE, folderChangeRefusal, gatewayFolders, planFolderChange, type GatewayFolder } from './folderChange';
+import { parseProfileRoster, type ProfileRoster } from './hermesProfiles';
 import { HermesError, Waker, toHistoryMessage, toSessionSummary, type FetchLike } from './hermesClient';
 import {
   parseCronJobs,
@@ -282,6 +284,9 @@ interface Submit {
   truncateBeforeRowId?: number;
 }
 
+/** How long a folder change waits after Hermes schedules an interrupted reply to continue (it waits up to 120 s). */
+const CONTINUE_HOLD_MS = 150_000;
+
 export class DashboardClient implements Gateway {
   readonly kind = 'hermes' as const;
   private readonly baseUrl: string;
@@ -309,6 +314,23 @@ export class DashboardClient implements Gateway {
   private readonly generations = new Map<string, number>();
   /** Each chat's working folder, as Hermes reported it when this socket resumed the chat. "@" lists only there. */
   private readonly sessionCwds = new Map<string, { cwd: string; socket: RpcSocket }>();
+  /**
+   * Folders this app moved a chat to with `session.cwd.set`, on the socket that did it (D115). Used
+   * only while the stored row names no usable folder; forgotten when Hermes names the folder again.
+   */
+  private readonly movedFolders = new Map<string, { cwd: string; socket: RpcSocket }>();
+  /**
+   * Runtime ids whose resume answer said Hermes scheduled an interrupted reply to continue
+   * (auto_continue), with when and on which socket. Hermes waits up to 120 s before it marks that
+   * reply running (session_auto_continue.py), so a folder change is refused for CONTINUE_HOLD_MS.
+   * Kept across a socket drop: Hermes's answer when re-attaching a live session has no auto_continue.
+   */
+  private readonly continuing = new Map<string, number>();
+  /**
+   * Runtime ids whose resume answer this app read, so their session mode (gateway or legacy) is known,
+   * with the socket that read it. Dropped when that socket closes: a restarted Hermes may no longer hold the runtime.
+   */
+  private readonly snapshots = new Map<string, RpcSocket>();
   /** Where catalog names lead (aliases), read with the catalog. */
   private routes: CommandRoutes | null = null;
   /** Gateway sessions whose owner accepts `hold_queue` (owners that predate it refuse the key). */
@@ -558,17 +580,25 @@ export class DashboardClient implements Gateway {
   }
 
   /**
-   * The chat's folder: the stored session's own cwd (GET /api/sessions/{id}), else the
-   * folder Hermes named when this app resumed it on the socket that is still open. Every file route below goes
-   * through joinFolder, so nothing outside this folder is asked for.
+   * The chat's folder: the stored session's own cwd (GET /api/sessions/{id}); else a move this app
+   * made on the socket that is still open; else the folder Hermes named when this app resumed it on
+   * that socket. Every file route below goes through joinFolder, so nothing outside this folder is asked for.
    */
   async chatFolder(sessionId: string): Promise<string | null> {
+    let rowCwd: string | null = null;
     try {
-      const cwd = str(obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}`)).cwd);
-      if (cwd?.trim()) return usableFolder(cwd);
+      rowCwd = str(obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}`)).cwd)?.trim() || null;
     } catch (e) {
       if (!(e instanceof HermesError) || e.status !== 404) throw e;
     }
+    // session.cwd.set writes the stored chat before it answers (D115), so the row is current, and it
+    // also follows a move another client made since; what this app remembers would go stale.
+    const fromRow = usableFolder(rowCwd);
+    if (fromRow) return fromRow;
+    // No saved row (a chat Hermes has not written yet), or none with a folder: a move made on this open socket.
+    const moved = this.movedFolders.get(sessionId);
+    if (moved && moved.socket === this.socket && !moved.socket.closed) return usableFolder(moved.cwd);
+    if (rowCwd) return null; // The row names a folder Pocketgate won't use: never swap in another.
     // The same guard as completePath: only a folder Hermes named on the socket that is open now.
     // After a restart Hermes no longer holds this chat's runtime, and the old folder may not be where it works.
     const where = this.sessionCwds.get(sessionId);
@@ -625,6 +655,123 @@ export class DashboardClient implements Gateway {
     const cwd = str(obj(resumed.info).cwd);
     if (cwd) this.sessionCwds.set(storedId, { cwd, socket });
     else this.sessionCwds.delete(storedId);
+    // Hermes has just named the chat's folder itself: that is newer than a move remembered here.
+    this.movedFolders.delete(storedId);
+  }
+
+  /**
+   * Hermes announces a chat's folder with `session.info` after any move (`session.cwd.set`,
+   * `session.workspace.move`, tui_gateway/methods_session.py), from this app or another client.
+   * That is newer than a move remembered here, so it replaces it.
+   */
+  private noteSessionInfo(socket: RpcSocket, e: RpcEvent): void {
+    if (e.type !== 'session.info') return;
+    const cwd = str(e.payload.cwd);
+    if (!cwd) return;
+    for (const [storedId, runtimeId] of this.runtimeIds) {
+      if (runtimeId !== e.sessionId) continue;
+      this.sessionCwds.set(storedId, { cwd, socket });
+      this.movedFolders.delete(storedId);
+    }
+  }
+
+  /** Folders directly inside `path`, for the Change folder picker. Never the root, never a relative path. */
+  async gatewayFolders(path: string): Promise<GatewayFolder[]> {
+    const folder = usableFolder(path);
+    if (!folder) throw new HermesError('Pocketgate doesn’t list that folder.');
+    const raw = obj(await this.fsRequest(`/api/fs/list?path=${encodeURIComponent(folder)}`));
+    if (str(raw.error)) throw new HermesError(raw.error === 'ENOENT' ? 'This folder is gone.' : `Hermes could not read this folder (${str(raw.error)}).`);
+    return gatewayFolders(raw, folder);
+  }
+
+  canSetFolder(sessionId: string): boolean {
+    // Gateway sessions have no session.cwd.set; their move is session.mutate `workspace`, not built yet (D115).
+    const known = this.runtimeIds.get(sessionId);
+    return !(known && this.generations.has(known));
+  }
+
+  /**
+   * Whether this chat's session mode can be moved, asked when the Change folder sheet opens. Answers
+   * only from what this app already holds and sends nothing: a cold `session.resume` runs Hermes's
+   * auto-continue (tui_gateway/session_auto_continue.py), which can re-submit a crash-interrupted
+   * prompt, and opening a sheet must never start a turn. A held gateway-mode answer is false; a held
+   * legacy answer, or none (mode unknown), is true, and setChatFolder refuses a gateway session at confirm (D115).
+   */
+  async folderChangeAvailable(sessionId: string): Promise<boolean> {
+    const known = this.runtimeIds.get(sessionId);
+    if (!known) return true; // Never resumed here: unknown.
+    // A generation marks a gateway session, from a held resume answer or the session's own events.
+    return !this.generations.has(known);
+  }
+
+  /** The chat's runtime id, resumed first when this app never saw its resume answer (an id from the live list says nothing about its session mode). */
+  private async modeKnownRuntime(socket: RpcSocket, storedId: string): Promise<string> {
+    const known = this.runtimeIds.get(storedId);
+    if (known && this.snapshots.has(known)) return known;
+    return this.runtime(socket, storedId, known !== undefined);
+  }
+
+  /**
+   * Move the chat with Hermes's `session.cwd.set` (tui_gateway/methods_session.py): Hermes refuses
+   * while a turn runs (4009) and when the folder does not exist (4017), persists the new folder on the
+   * stored chat and pins it so the agent's own `cd` does not drag it elsewhere.
+   */
+  async setChatFolder(sessionId: string, path: string): Promise<string> {
+    const plan = planFolderChange(null, path);
+    if (!plan.ok) throw new HermesError('Pocketgate won’t move a chat to that folder. Pick a folder inside one the gateway listed.');
+    const socket = await this.connection();
+    const move = async (fresh: boolean) => {
+      const id = fresh ? await this.runtime(socket, sessionId, true) : await this.modeKnownRuntime(socket, sessionId);
+      if (this.generations.has(id)) throw new HermesError(FOLDER_CHANGE_UNAVAILABLE);
+      // Hermes marks a continued reply as running only after its agent builds, so session.cwd.set
+      // could slip in first and the continued reply would run in the new folder. Refuse instead.
+      if (this.stillContinuing(id)) throw new HermesError('This chat is picking up a reply that was interrupted. Try again once it finishes.');
+      return obj(await socket.call('session.cwd.set', { session_id: id, cwd: plan.to }));
+    };
+    let body: Json;
+    try {
+      body = await move(false);
+    } catch (e) {
+      if (!(e instanceof RpcError)) throw e;
+      // 4001: Hermes no longer holds that runtime id (restarted or reaped); resume and try once more.
+      if (e.code !== 4001 || !this.runtimeIds.has(sessionId)) throw new HermesError(folderChangeRefusal(e.code));
+      try {
+        body = await move(true);
+      } catch (again) {
+        if (again instanceof RpcError) throw new HermesError(folderChangeRefusal(again.code));
+        throw again;
+      }
+    }
+    const cwd = usableFolder(str(body.cwd));
+    if (!cwd) throw new HermesError('Your gateway didn’t say which folder the chat is in now. Open Files to check before sending.');
+    this.movedFolders.set(sessionId, { cwd, socket });
+    this.sessionCwds.set(sessionId, { cwd, socket });
+    return cwd;
+  }
+
+  /**
+   * The gateway's Hermes profiles (D116): three GET routes, the last two optional. A gateway older
+   * than the profile routes (404) has none to show.
+   */
+  async profiles(): Promise<ProfileRoster> {
+    let list: unknown;
+    try {
+      list = await this.request('GET', '/api/profiles');
+    } catch (e) {
+      if (e instanceof HermesError && e.status === 404) return { profiles: [], shown: null };
+      throw e;
+    }
+    const [active, totals] = await Promise.all([
+      this.request('GET', '/api/profiles/active').catch(() => null),
+      // limit=0 still returns rows: _pinned_window (hermes_cli/web_routers/profiles.py) appends every
+      // profile's pinned chats. exclude_pinned is not sent: it makes Hermes read every row and count
+      // only the unpinned ones, so the counts would be wrong. The rows are dropped here, unread (D116).
+      this.request('GET', '/api/profiles/sessions?profile=all&limit=0&min_messages=1').then(
+        (body) => ({ profile_totals: obj(body).profile_totals }),
+        () => null,
+      ),
+    ]);
+    return parseProfileRoster(list, active, totals);
   }
 
   async locateTurn(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null> {
@@ -750,6 +897,8 @@ export class DashboardClient implements Gateway {
               throw new HermesError(DISPOSED_MESSAGE);
             }
             this.socket = socket;
+            socket.onEvent((e) => this.noteSessionInfo(socket, e));
+            socket.onClose(() => this.forgetSnapshots(socket));
             return socket;
           },
           (e: Error) => {
@@ -948,7 +1097,7 @@ export class DashboardClient implements Gateway {
     this.noteCwd(storedId, socket, resumed);
     const id = str(resumed.session_id) ?? storedId;
     this.runtimeIds.set(storedId, id);
-    this.noteSnapshot(id, resumed);
+    this.noteSnapshot(socket, id, resumed);
     return id;
   }
 
@@ -1135,7 +1284,7 @@ export class DashboardClient implements Gateway {
         onEvent({ type: 'todo.updated', todos: parseTodos(todoState.todos), revision, snapshot: true });
       }
       this.runtimeIds.set(storedId, runtimeId);
-      this.noteSnapshot(runtimeId, resumed);
+      this.noteSnapshot(socket, runtimeId, resumed);
       if (!submit) {
         // Attaching: anything to watch? An idle session with nothing open ends here.
         const status = str(resumed.status);
@@ -1266,9 +1415,23 @@ export class DashboardClient implements Gateway {
 
   /** Gateway sessions report the run's execution generation; legacy dashboards never do. */
   /** A resume snapshot: its generation, and whether the owner knows `hold_queue` (it reports `queue_held`). */
-  private noteSnapshot(runtimeId: string, resumed: Json): void {
+  private noteSnapshot(socket: RpcSocket, runtimeId: string, resumed: Json): void {
+    this.snapshots.set(runtimeId, socket);
+    if (resumed.auto_continue && typeof resumed.auto_continue === 'object') this.continuing.set(runtimeId, Date.now());
     this.noteGeneration(runtimeId, resumed.execution_generation);
     if (typeof resumed.queue_held === 'boolean') this.holdsQueue.add(runtimeId);
+  }
+
+  private forgetSnapshots(socket: RpcSocket): void {
+    for (const [runtimeId, readOn] of this.snapshots) if (readOn === socket) this.snapshots.delete(runtimeId);
+  }
+
+  private stillContinuing(runtimeId: string): boolean {
+    const seen = this.continuing.get(runtimeId);
+    if (seen === undefined) return false;
+    if (Date.now() - seen < CONTINUE_HOLD_MS) return true;
+    this.continuing.delete(runtimeId);
+    return false;
   }
 
   private noteGeneration(runtimeId: string, value: unknown): void {
@@ -1406,7 +1569,7 @@ export class DashboardClient implements Gateway {
     const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true }));
     this.noteCwd(storedId, socket, resumed);
     const nextId = str(resumed.session_id) ?? storedId;
-    this.noteSnapshot(nextId, resumed);
+    this.noteSnapshot(socket, nextId, resumed);
     reopen(resumed.open_requests, nextId);
     this.reopenGatewayPrompts(resumed.prompts, nextId, onEvent, surfaced);
     const running =

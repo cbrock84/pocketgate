@@ -438,6 +438,21 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
       { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) },
     );
   }, [gateway, id, approvalId]);
+  // Back on screen (after Change folder, D115, or anything else), file links follow the folder the gateway names now.
+  // Approvals keep their own reading above, made for each approval.
+  useFocusEffect(
+    useCallback(() => {
+      if (!gateway.chatFolder) return;
+      let live = true;
+      gateway.chatFolder(id).then(
+        (got) => live && setChatFolder(got),
+        () => undefined,
+      );
+      return () => {
+        live = false;
+      };
+    }, [gateway, id]),
+  );
   const sheetFolder = useMemo<ApprovalFolder | null>(
     () => (sheetItem ? folderForApproval(folderReading, { gatewayKey: gateway, sessionId: id, approvalId: sheetItem.id }) : null),
     [sheetItem, folderReading, gateway, id],

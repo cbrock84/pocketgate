@@ -5,6 +5,7 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { POLICY_COPY, POLICY_NOTE, type ApprovalPolicy } from '../core/approvalPolicy';
+import { folderLabel } from '../core/chatFiles';
 import type { ModelList } from '../core/gateway';
 import { modelNotice } from '../core/modelPicker';
 import { useChats, useGateway } from '../platform/GatewayProvider';
@@ -58,6 +59,27 @@ export default function ChatOptions() {
     }, [gateway]),
   );
 
+  // The chat's working folder (1.3): shown here, and changed after a confirm (D115). Read again on coming back.
+  const canChangeFolder =
+    typeof gateway.setChatFolder === 'function' && typeof gateway.gatewayFolders === 'function' && gateway.canSetFolder?.(id) !== false;
+  const [folder, setFolder] = useState<{ text: string; full: string } | null | undefined>(undefined);
+  useFocusEffect(
+    useCallback(() => {
+      if (!gateway.chatFolder) return;
+      let live = true;
+      void Promise.all([gateway.chatFolder(id), gateway.homeFolder?.() ?? Promise.resolve(null)]).then(
+        ([got, h]) => {
+          if (!live) return;
+          setFolder(folderLabel(got, { home: h, max: 4096 }));
+        },
+        () => live && setFolder(null),
+      );
+      return () => {
+        live = false;
+      };
+    }, [gateway, id]),
+  );
+
   const notice = models ? modelNotice(models) : null;
   const act = (run: () => void) => () => {
     haptic.tap();
@@ -107,6 +129,33 @@ export default function ChatOptions() {
           />
         </View>
       </View>
+
+      {gateway.chatFolder ? (
+        <View style={styles.block}>
+          <Text style={styles.label}>Working folder</Text>
+          <View style={styles.card}>
+            <View style={styles.row}>
+              <Text
+                selectable
+                numberOfLines={2}
+                ellipsizeMode="middle"
+                accessibilityLabel={folder ? `Working folder ${folder.full}` : undefined}
+                style={[styles.idText, mono]}
+              >
+                {folder === undefined ? 'Loading…' : folder ? folder.text : 'Not reported'}
+              </Text>
+            </View>
+            {canChangeFolder ? (
+              <Row
+                label="Change folder…"
+                hint="Pick another folder on your gateway; you confirm before it changes"
+                divider
+                onPress={act(() => router.push({ pathname: '/change-folder', params: { id } }))}
+              />
+            ) : null}
+          </View>
+        </View>
+      ) : null}
 
       <ChatIdRow id={id} />
 

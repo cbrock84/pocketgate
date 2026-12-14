@@ -106,7 +106,7 @@
         { "title": "Keep up to four gateways connected at once", "status": "in-progress" },
         { "title": "One Needs you list and one Chats list across hosts, each row marked with its host", "status": "planned" },
         { "title": "Every approval names the host it will run on (for the gateway in use; once several gateways are connected at once, each approval will name its own)", "status": "done" },
-        { "title": "Profiles on each host, and all profiles' chats together", "status": "planned" },
+        { "title": "See each gateway's Hermes profiles in Settings: which one Chats shows, the default, and each profile's chat count and model", "status": "done" },
         { "title": "Unread and Active filters; chat rows show tool and file counts", "status": "in-progress" },
         { "title": "Two chats side by side on iPad", "status": "in-progress" },
         { "title": "Hide the chat list on iPad", "status": "done" },
@@ -115,7 +115,7 @@
         { "title": "Sign-in links that open Pocketgate ready to connect", "status": "done" },
         { "title": "Pocketgate on Mac, from the iPad app", "status": "planned" },
         { "title": "Every approval shows the chat's folder", "status": "done" },
-        { "title": "Change a chat's working folder after a confirm", "status": "planned" }
+        { "title": "Change a chat's working folder after a confirm, from Chat options (not yet on Hermes 1.0 gateway sessions)", "status": "done" }
       ]
     },
     {
@@ -136,7 +136,8 @@
         { "title": "Inbox: scheduled-job results as a filter in Chats; reply to one to keep going", "status": "planned" },
         { "title": "See where each chat came from (Pocketgate, CLI, Telegram, Discord), filter by it, or hide a source, once your gateway's chat list is shown to carry it", "status": "planned" },
         { "title": "Chat rows show tool and file counts, once your gateway's chat list is shown to carry them", "status": "planned" },
-        { "title": "Projects: chats grouped by folder, once your gateway's chat list is shown to carry each chat's folder", "status": "planned" }
+        { "title": "Projects: chats grouped by folder, once your gateway's chat list is shown to carry each chat's folder", "status": "planned" },
+        { "title": "All profiles' chats together in Chats, once Pocketgate names the profile on every request for another profile's chat and that has been tried on a live gateway with two profiles", "status": "planned" }
       ]
     },
     {
