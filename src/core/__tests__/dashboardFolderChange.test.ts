@@ -33,6 +33,15 @@ describe('change a chat’s folder on a dashboard gateway (1.3, D115)', () => {
     expect(call?.params).toEqual({ session_id: 'rt-1', cwd: '/srv/web' });
   });
 
+  it('does not move a chat whose resume just scheduled an interrupted reply to continue (auto_continue)', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', info: { cwd: '/srv/app' }, auto_continue: { attempt: 1, interrupted_at: 1 } });
+    server.handlers['session.cwd.set'] = (params) => ({ cwd: params.cwd });
+    const c = client(server, okFetch({ '/api/sessions/s1': { cwd: '/srv/app' } }));
+    await expect(c.setChatFolder('s1', '/srv/web')).rejects.toThrow(/picking up/);
+    expect(server.last.sent.some((f) => f.method === 'session.cwd.set')).toBe(false);
+  });
+
   it('names the folder the stored chat says once Hermes saved the move, so a later move by another client shows up', async () => {
     const server = new FakeServer();
     server.handlers['session.resume'] = () => ({ session_id: 'rt-1', info: { cwd: '/srv/app' } });
@@ -129,29 +138,56 @@ describe('change a chat’s folder on a dashboard gateway (1.3, D115)', () => {
     expect(resumes).toBe(1);
   });
 
-  it('says whether the chat can be moved when the sheet opens, resuming it once to learn its session mode', async () => {
-    const legacy = new FakeServer();
-    legacy.handlers['session.resume'] = () => ({ session_id: 'rt-1', info: { cwd: '/srv/app' } });
-    const a = client(legacy);
+  it('says whether the chat can be moved when the sheet opens without sending anything: a resume could auto-continue an interrupted turn', async () => {
+    // An idle chat this app never resumed: no snapshot held, so its mode is unknown and the move is offered.
+    const idle = new FakeServer();
+    idle.handlers['session.resume'] = () => ({ session_id: 'rt-1', execution_generation: 2 });
+    const a = client(idle);
     expect(await a.folderChangeAvailable('s1')).toBe(true);
-    expect(await a.folderChangeAvailable('s1')).toBe(true);
-    expect(legacy.last.sent.filter((f) => f.method === 'session.resume')).toHaveLength(1);
+    expect(idle.sockets.flatMap((s) => s.sent)).toEqual([]);
 
-    // A runtime id from the live list (session.active_list) says nothing about the session mode: resumed to learn it.
+    // A runtime id from the live list says nothing about the mode either: still nothing sent.
     const listed = new FakeServer();
     listed.handlers['session.active_list'] = () => ({ sessions: [{ id: 'rt-9', session_key: 's1', status: 'working' }] });
-    listed.handlers['session.resume'] = () => ({ session_id: 'rt-9', execution_generation: 4 });
     const l = client(listed);
     await l.liveSessions();
-    expect(await l.folderChangeAvailable('s1')).toBe(false);
-    expect(listed.last.sent.filter((f) => f.method === 'session.resume')).toHaveLength(1);
+    const before = listed.last.sent.length;
+    expect(await l.folderChangeAvailable('s1')).toBe(true);
+    expect(listed.last.sent.length).toBe(before);
+    expect(listed.last.sent.some((f) => f.method === 'session.resume')).toBe(false);
 
+    // A gateway-mode resume answer this app already holds (from Effort here): refused at once, nothing more sent.
     const gateway = new FakeServer();
     gateway.handlers['session.resume'] = () => ({ session_id: 'rt-1', execution_generation: 2, info: { cwd: '/srv/app' } });
+    gateway.handlers['config.set'] = () => ({});
     const b = client(gateway);
+    await b.setEffort('s1', 'low').catch(() => undefined);
+    const sent = gateway.last.sent.length;
     expect(await b.folderChangeAvailable('s1')).toBe(false);
-    expect(b.canSetFolder('s1')).toBe(false);
-    expect(gateway.last.sent.some((f) => f.method === 'session.cwd.set')).toBe(false);
+    expect(gateway.last.sent.length).toBe(sent);
+
+    // A legacy resume answer already held: offered.
+    const legacy = new FakeServer();
+    legacy.handlers['session.resume'] = () => ({ session_id: 'rt-1', info: { cwd: '/srv/app' } });
+    legacy.handlers['config.set'] = () => ({});
+    const c = client(legacy);
+    await c.setEffort('s1', 'low');
+    expect(await c.folderChangeAvailable('s1')).toBe(true);
+    expect(legacy.last.sent.filter((f) => f.method === 'session.resume')).toHaveLength(1);
+  });
+
+  it('forgets which resume answers it read when the socket closes, so a move after a reconnect resumes first', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', info: { cwd: '/srv/app' } });
+    server.handlers['config.set'] = () => ({});
+    server.handlers['session.cwd.set'] = (params) => ({ cwd: params.cwd });
+    const c = client(server, storedRow({ cwd: '/srv/app' }).fetch);
+    await c.setEffort('s1', 'low');
+    server.last.serverClose();
+    await tick();
+    expect(await c.setChatFolder('s1', '/srv/web')).toBe('/srv/web');
+    // The restarted Hermes may hold no runtime for rt-1, and its mode may differ: resumed before the move.
+    expect(server.last.sent.map((f) => f.method).filter((m) => m !== 'client.capabilities')).toEqual(['session.resume', 'session.cwd.set']);
   });
 
   it('never sends a root, relative or hidden-character folder', async () => {

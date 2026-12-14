@@ -57,6 +57,10 @@ describe('change a chat’s folder (1.3)', () => {
     expect(sameFolder('\\\\server\\Share\\App', '\\\\SERVER\\share\\app')).toBe(true);
     // A Linux or macOS-style path: case is part of the name.
     expect(sameFolder('/srv/App', '/srv/app')).toBe(false);
+    // A POSIX name may hold a backslash; that alone does not make it a Windows path.
+    expect(sameFolder('/srv/A\\pp', '/srv/a\\pp')).toBe(false);
+    expect(sameFolder('/srv/a\\b', '/srv/a/b')).toBe(false);
+    expect(sameFolder('\\\\Server\\Share', '\\\\server\\share')).toBe(true);
     expect(planFolderChange('C:\\Work\\App', 'c:\\work\\app')).toEqual({ ok: false, reason: 'same' });
     expect(planFolderChange('/srv/App', '/srv/app')).toEqual({ ok: true, from: '/srv/App', to: '/srv/app' });
   });

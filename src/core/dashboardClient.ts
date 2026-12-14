@@ -316,8 +316,13 @@ export class DashboardClient implements Gateway {
    * only while the stored row names no usable folder; forgotten when Hermes names the folder again.
    */
   private readonly movedFolders = new Map<string, { cwd: string; socket: RpcSocket }>();
-  /** Runtime ids whose resume answer this app read, so their session mode (gateway or legacy) is known. */
-  private readonly snapshots = new Set<string>();
+  /** Runtime ids whose resume answer said Hermes scheduled an interrupted reply to continue (auto_continue). */
+  private readonly continuing = new Set<string>();
+  /**
+   * Runtime ids whose resume answer this app read, so their session mode (gateway or legacy) is known,
+   * with the socket that read it. Dropped when that socket closes: a restarted Hermes may no longer hold the runtime.
+   */
+  private readonly snapshots = new Map<string, RpcSocket>();
   /** Where catalog names lead (aliases), read with the catalog. */
   private routes: CommandRoutes | null = null;
   /** Gateway sessions whose owner accepts `hold_queue` (owners that predate it refuse the key). */
@@ -678,15 +683,17 @@ export class DashboardClient implements Gateway {
   }
 
   /**
-   * Whether this chat's session mode can be moved, asked when the Change folder sheet opens so a
-   * gateway session says so before anything is picked. Resumes the chat once if this app has not
-   * resumed it yet (the person has opened a sheet to act on it, as Branch does).
+   * Whether this chat's session mode can be moved, asked when the Change folder sheet opens. Answers
+   * only from what this app already holds and sends nothing: a cold `session.resume` runs Hermes's
+   * auto-continue (tui_gateway/session_auto_continue.py), which can re-submit a crash-interrupted
+   * prompt, and opening a sheet must never start a turn. A held gateway-mode answer is false; a held
+   * legacy answer, or none (mode unknown), is true, and setChatFolder refuses a gateway session at confirm (D115).
    */
   async folderChangeAvailable(sessionId: string): Promise<boolean> {
-    if (!this.canSetFolder(sessionId)) return false;
-    const socket = await this.connection();
-    const id = await this.modeKnownRuntime(socket, sessionId);
-    return !this.generations.has(id);
+    const known = this.runtimeIds.get(sessionId);
+    if (!known) return true; // Never resumed here: unknown.
+    // A generation marks a gateway session, from a held resume answer or the session's own events.
+    return !this.generations.has(known);
   }
 
   /** The chat's runtime id, resumed first when this app never saw its resume answer (an id from the live list says nothing about its session mode). */
@@ -708,6 +715,9 @@ export class DashboardClient implements Gateway {
     const move = async (fresh: boolean) => {
       const id = fresh ? await this.runtime(socket, sessionId, true) : await this.modeKnownRuntime(socket, sessionId);
       if (this.generations.has(id)) throw new HermesError(FOLDER_CHANGE_UNAVAILABLE);
+      // Hermes marks a continued reply as running only after its agent builds, so session.cwd.set
+      // could slip in first and the continued reply would run in the new folder. Refuse instead.
+      if (this.continuing.delete(id)) throw new HermesError('This chat is picking up a reply that was interrupted. Try again once it finishes.');
       return obj(await socket.call('session.cwd.set', { session_id: id, cwd: plan.to }));
     };
     let body: Json;
@@ -880,6 +890,7 @@ export class DashboardClient implements Gateway {
             }
             this.socket = socket;
             socket.onEvent((e) => this.noteSessionInfo(socket, e));
+            socket.onClose(() => this.forgetSnapshots(socket));
             return socket;
           },
           (e: Error) => {
@@ -1078,7 +1089,8 @@ export class DashboardClient implements Gateway {
     this.noteCwd(storedId, socket, resumed);
     const id = str(resumed.session_id) ?? storedId;
     this.runtimeIds.set(storedId, id);
-    this.noteSnapshot(id, resumed);
+    this.noteSnapshot(socket, id, resumed);
+    if (resumed.auto_continue && typeof resumed.auto_continue === 'object') this.continuing.add(id);
     return id;
   }
 
@@ -1265,7 +1277,7 @@ export class DashboardClient implements Gateway {
         onEvent({ type: 'todo.updated', todos: parseTodos(todoState.todos), revision, snapshot: true });
       }
       this.runtimeIds.set(storedId, runtimeId);
-      this.noteSnapshot(runtimeId, resumed);
+      this.noteSnapshot(socket, runtimeId, resumed);
       if (!submit) {
         // Attaching: anything to watch? An idle session with nothing open ends here.
         const status = str(resumed.status);
@@ -1396,10 +1408,14 @@ export class DashboardClient implements Gateway {
 
   /** Gateway sessions report the run's execution generation; legacy dashboards never do. */
   /** A resume snapshot: its generation, and whether the owner knows `hold_queue` (it reports `queue_held`). */
-  private noteSnapshot(runtimeId: string, resumed: Json): void {
-    this.snapshots.add(runtimeId);
+  private noteSnapshot(socket: RpcSocket, runtimeId: string, resumed: Json): void {
+    this.snapshots.set(runtimeId, socket);
     this.noteGeneration(runtimeId, resumed.execution_generation);
     if (typeof resumed.queue_held === 'boolean') this.holdsQueue.add(runtimeId);
+  }
+
+  private forgetSnapshots(socket: RpcSocket): void {
+    for (const [runtimeId, readOn] of this.snapshots) if (readOn === socket) this.snapshots.delete(runtimeId);
   }
 
   private noteGeneration(runtimeId: string, value: unknown): void {
@@ -1537,7 +1553,7 @@ export class DashboardClient implements Gateway {
     const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true }));
     this.noteCwd(storedId, socket, resumed);
     const nextId = str(resumed.session_id) ?? storedId;
-    this.noteSnapshot(nextId, resumed);
+    this.noteSnapshot(socket, nextId, resumed);
     reopen(resumed.open_requests, nextId);
     this.reopenGatewayPrompts(resumed.prompts, nextId, onEvent, surfaced);
     const running =

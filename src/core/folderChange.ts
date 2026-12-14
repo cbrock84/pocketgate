@@ -65,8 +65,8 @@ export function folderRowLabel(folder: GatewayFolder): string {
   return revealHidden(folder.name).text;
 }
 
-/** A Windows path (a drive letter, or any backslash): its file system ignores case. */
-const windowsStyle = (p: string) => /^[A-Za-z]:/.test(p) || p.includes('\\');
+/** A Windows path (a drive letter, or a UNC `\\server` share): its file system ignores case. A backslash elsewhere is part of a POSIX name. */
+const windowsStyle = (p: string) => /^[A-Za-z]:/.test(p) || p.startsWith('\\\\');
 
 /**
  * Whether two paths name one folder: a trailing separator never matters, and case matters
@@ -74,9 +74,12 @@ const windowsStyle = (p: string) => /^[A-Za-z]:/.test(p) || p.includes('\\');
  * guessed at: there two spellings read as different folders, and Hermes answers with the one it uses.
  */
 export function sameFolder(a: string, b: string): boolean {
-  const norm = (p: string) => trimEnd(p.replace(/\\/g, '/'));
-  if (windowsStyle(a) || windowsStyle(b)) return norm(a).toLowerCase() === norm(b).toLowerCase();
-  return norm(a) === norm(b);
+  if (windowsStyle(a) || windowsStyle(b)) {
+    const norm = (p: string) => trimEnd(p.replace(/\\/g, '/')).toLowerCase();
+    return norm(a) === norm(b);
+  }
+  const posix = (p: string) => p.replace(/\/+$/, ''); // A trailing backslash is part of a POSIX name.
+  return posix(a) === posix(b);
 }
 
 /** Said when the chat's session mode has no folder change yet (gateway sessions, D115). */

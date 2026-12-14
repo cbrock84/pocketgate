@@ -41,7 +41,8 @@ export default function ChangeFolder() {
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  // Whether this chat's session mode can be moved at all, learned as the sheet opens (D115).
+  // Whether this chat's session mode can be moved, from what the app already holds (D115). Nothing is sent
+  // to find out: true also means "not known yet", and the confirm step refuses a gateway-mode chat then.
   const [available, setAvailable] = useState<boolean | undefined>(undefined);
 
   useEffect(() => {
@@ -53,7 +54,7 @@ export default function ChangeFolder() {
     }
     gateway.folderChangeAvailable(id).then(
       (got) => live && setAvailable(got),
-      // Not known (the gateway didn't answer): the move itself still refuses on a gateway session.
+      // Not known: offered, and the move itself still refuses on a gateway session.
       () => live && setAvailable(true),
     );
     return () => {

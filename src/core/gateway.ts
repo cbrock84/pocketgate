@@ -182,8 +182,9 @@ export interface Gateway {
   /** Whether setChatFolder can work for this chat, as far as the app knows without asking (false once known to be a gateway-mode session). */
   canSetFolder?(sessionId: string): boolean;
   /**
-   * Whether setChatFolder can work for this chat, asked when the Change folder sheet opens: may
-   * resume the chat once to learn its session mode, so a gateway-mode session says so before a folder is picked.
+   * Whether setChatFolder can work for this chat, asked when the Change folder sheet opens. Never
+   * resumes or sends anything (a resume can auto-continue an interrupted turn): false only when a
+   * resume answer already held says gateway mode; true when legacy or unknown, and setChatFolder refuses then.
    */
   folderChangeAvailable?(sessionId: string): Promise<boolean>;
   /** The Hermes profiles on this gateway and which one the Chats list shows (1.3, D116). Read-only. */
