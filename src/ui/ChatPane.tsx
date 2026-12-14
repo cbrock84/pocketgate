@@ -24,6 +24,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { folderLabel } from '../core/chatFiles';
 import { MAX_QUEUED } from '../core/chatStore';
 import { suggestions } from '../core/slashCommands';
 import { statusSlot } from '../core/contextUsage';
@@ -48,7 +49,7 @@ import { Button } from './Button';
 import { ChatItemView } from './ChatItemView';
 import { ActiveChatsSheet, ContextSheet, StatusSlotBar } from './ChatStatus';
 import { haptic } from './haptics';
-import { MicIcon, PlusIcon, StopIcon } from './Icons';
+import { MicIcon, PlusIcon, SidebarIcon, StopIcon } from './Icons';
 import { useScreenReader } from './motion';
 import { usePathSuggestions } from './usePathSuggestions';
 import { applyPathItem, type PathItem } from '../core/atPaths';
@@ -70,6 +71,8 @@ interface Props {
   showTitleBar?: boolean;
   /** Open another chat from the active-chats sheet. */
   onOpenChat?(id: string, title: string | null): void;
+  /** Two-pane mode: show or hide the Chats list beside this chat (1.3). Leaving it out draws no button. */
+  listToggle?: { hidden: boolean; onToggle(): void };
 }
 
 /** SF Symbols exist on iOS only; Android menus go without icons. */
@@ -82,17 +85,18 @@ const STARTERS = ['What can you do on this computer?', 'How much disk space is f
  * on phones and as the right-hand pane on wide windows (D15), so everything it
  * keeps across a fold or resize lives in the ChatStore, not here.
  */
-export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
+export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const headerHeight = useHeaderHeight();
   const gateway = useGateway();
-  // Tap a file path in a reply to open it (1.2): needs the chat's folder on the gateway.
+  // The chat's folder on the gateway: file paths in replies open from it (1.2), and every approval names it (1.3).
   const [chatFolder, setChatFolder] = useState<string | null>(null);
+  const [folderTick, setFolderTick] = useState(0);
+  useEffect(() => setChatFolder(null), [gateway, id]);
   useEffect(() => {
-    setChatFolder(null);
-    if (!gateway.chatFolder || !gateway.readFile) return;
+    if (!gateway.chatFolder) return;
     let live = true;
     gateway.chatFolder(id).then(
       (got) => live && setChatFolder(got),
@@ -101,10 +105,26 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     return () => {
       live = false;
     };
-  }, [gateway, id]);
+  }, [gateway, id, folderTick]);
+  // "~" only when the gateway itself reports its home; otherwise the path stays in full.
+  const [home, setHome] = useState<string | null>(null);
+  useEffect(() => {
+    setHome(null);
+    if (!gateway.homeFolder) return;
+    let live = true;
+    gateway.homeFolder().then(
+      (got) => live && setHome(got),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [gateway]);
+  const folder = useMemo(() => folderLabel(chatFolder, { home }), [chatFolder, home]);
   const fileLinks = useMemo<FileLinks | null>(
-    () => (chatFolder ? { folder: chatFolder, open: (rel) => router.push({ pathname: '/file', params: { id, rel } }) } : null),
-    [chatFolder, id],
+    () =>
+      chatFolder && gateway.readFile ? { folder: chatFolder, open: (rel) => router.push({ pathname: '/file', params: { id, rel } }) } : null,
+    [chatFolder, gateway, id],
   );
   const chats = useChats();
   const where = useGatewayLabel();
@@ -289,6 +309,11 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   );
   const pendingApproval = pending?.kind === 'approval' ? pending : null;
   const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) ? pendingApproval : null;
+  // A resumed run can name a different folder than the stored chat did: read it again for each approval.
+  const approvalId = pendingApproval?.id ?? null;
+  useEffect(() => {
+    if (approvalId) setFolderTick((n) => n + 1);
+  }, [approvalId]);
   const othersNeeding = [...chats.waitingChats()].filter((other) => other !== id).length;
   // Say so when the gateway no longer offers this chat's model (1.2). Checked on open and when a run ends; never resumes the chat.
   // Only a chat's own model counts (forChat): the gateway default says nothing about this chat.
@@ -528,8 +553,21 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
       onLayout={(e: LayoutChangeEvent) => setPaneWidth(e.nativeEvent.layout.width)}
     >
       {showTitleBar ? (
-        <View style={styles.titleBar}>
-          <Text accessibilityRole="header" numberOfLines={1} style={styles.titleBarText}>
+        <View style={[styles.titleBar, listToggle && styles.titleBarWithToggle]}>
+          {listToggle ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={listToggle.hidden ? 'Show chat list' : 'Hide chat list'}
+              onPress={() => {
+                haptic.tap();
+                listToggle.onToggle();
+              }}
+              style={({ pressed }) => [styles.listToggle, pressed && { opacity: 0.6 }]}
+            >
+              <SidebarIcon color={t.link} size={22} />
+            </Pressable>
+          ) : null}
+          <Text accessibilityRole="header" numberOfLines={1} style={[styles.titleBarText, listToggle && { flex: 1 }]}>
             {title || 'Chat'}
           </Text>
         </View>
@@ -933,6 +971,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
         approval={sheetItem?.approval ?? null}
         sending={sheetItem?.status === 'sending'}
         where={where}
+        folder={folder}
         onChoose={(choice) => {
           if (!sheetItem) return;
           // Allow already confirmed with its own haptic in the hold button.
@@ -972,6 +1011,8 @@ const useStyles = themed((t) =>
       borderBottomColor: t.divider,
     },
     titleBarText: { fontFamily: font.bold, fontSize: 17, color: t.text },
+    titleBarWithToggle: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingLeft: 8 },
+    listToggle: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 22 },
     list: { paddingTop: 8, paddingBottom: 24 },
     banner: { textAlign: 'center', fontFamily: font.medium, fontSize: 13, color: t.muted, paddingVertical: 6, paddingHorizontal: 16 },
     reconnecting: {

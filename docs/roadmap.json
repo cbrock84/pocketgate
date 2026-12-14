@@ -100,7 +100,7 @@
     {
       "version": "1.3",
       "title": "All your Hermes hosts as one",
-      "status": "planned",
+      "status": "in-progress",
       "summary": "Stop switching. Chats and everything waiting on you, from every host, in one place. Each still runs on its own host.",
       "items": [
         { "title": "Keep up to four gateways connected at once", "status": "planned" },
@@ -111,12 +111,13 @@
         { "title": "See where each chat came from (Pocketgate, CLI, Telegram, Discord), filter by it, or hide a source", "status": "planned" },
         { "title": "Unread and Active filters; chat rows show tool and file counts", "status": "planned" },
         { "title": "Two chats side by side on iPad", "status": "planned" },
-        { "title": "Hide the chat list on iPad", "status": "planned" },
-        { "title": "Settings grouped into sections", "status": "planned" },
+        { "title": "Hide the chat list on iPad", "status": "done" },
+        { "title": "Settings grouped into sections", "status": "done" },
         { "title": "More ways to sign in: single sign-on, Cloudflare Access tokens and proxy headers", "status": "planned" },
         { "title": "Sign-in links that open Pocketgate ready to connect", "status": "planned" },
         { "title": "Pocketgate on Mac, from the iPad app", "status": "planned" },
-        { "title": "Change a chat's working folder after a confirm; every approval shows the folder", "status": "planned" }
+        { "title": "Every approval shows the chat's folder", "status": "done" },
+        { "title": "Change a chat's working folder after a confirm", "status": "planned" }
       ]
     },
     {

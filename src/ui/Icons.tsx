@@ -57,3 +57,13 @@ export function CloseIcon({ color, size = 22 }: Props) {
     </Svg>
   );
 }
+
+/** Show or hide the Chats list: a window with its left column marked, after the system's sidebar symbol. */
+export function SidebarIcon({ color, size = 22 }: Props) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24">
+      <Rect x={3} y={4.5} width={18} height={15} rx={3} stroke={color} {...stroke} />
+      <Path d="M9.5 4.5v15M5.75 8.5h1.5M5.75 11.5h1.5" stroke={color} {...stroke} />
+    </Svg>
+  );
+}

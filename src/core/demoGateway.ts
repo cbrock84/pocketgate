@@ -22,7 +22,8 @@ import { demoHostAlerts } from './demoHostAlerts';
 import type { HostAlertsSource } from './hostAlerts';
 
 /** A small project folder for "@" lookups in the demo. */
-const DEMO_FOLDER = '/home/demo/project';
+const DEMO_HOME = '/home/demo';
+const DEMO_FOLDER = `${DEMO_HOME}/project`;
 /** What the demo's files say. A 1x1 PNG stands in for an image. */
 const DEMO_FILES: Record<string, string> = {
   'README.md': '# Demo project\n\nA small web app the demo agent looks after.\n\n- `src/app.ts` starts the app\n- `docs/setup.md` says how to run it\n\n| Script | Does |\n|:--|:--|\n| `npm start` | Runs the app |\n| `npm test` | Runs the tests |',
@@ -242,6 +243,10 @@ export class DemoGateway implements Gateway {
   async chatFolder(sessionId: string): Promise<string | null> {
     this.find(sessionId);
     return DEMO_FOLDER;
+  }
+
+  async homeFolder(): Promise<string | null> {
+    return DEMO_HOME;
   }
 
   async listFolder(sessionId: string, rel: string): Promise<FolderEntry[]> {

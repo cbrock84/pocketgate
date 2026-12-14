@@ -40,6 +40,54 @@ export function usableFolder(cwd: string | null | undefined): string | null {
   return c;
 }
 
+/** Longest folder line on an approval before its middle is cut: fits an iPhone SE beside its label. */
+export const FOLDER_LABEL_MAX = 40;
+
+/**
+ * The chat's folder as an approval shows it (1.3): the start and the end of the
+ * path, with the middle cut when it is long, and home as "~" only when the
+ * gateway reported its home. `full` is the whole path, for VoiceOver. Null when
+ * the folder is unknown or not a usable folder: the line is left out rather
+ * than showing a guess.
+ */
+export function folderLabel(
+  path: string | null | undefined,
+  opts: { home?: string | null; max?: number } = {},
+): { text: string; full: string } | null {
+  const full = usableFolder(path);
+  if (!full) return null;
+  let text = full;
+  const home = opts.home ? usableFolder(opts.home)?.replace(/[\\/]+$/, '') : null;
+  if (home) {
+    if (text.replace(/[\\/]+$/, '') === home) text = '~';
+    else if (text.startsWith(home) && /[\\/]/.test(text.charAt(home.length))) text = `~${text.slice(home.length)}`;
+  }
+  return { text: cutMiddle(text, opts.max ?? FOLDER_LABEL_MAX), full };
+}
+
+/** "/home/…/payments/src": keeps the first segment and as many final ones as fit. */
+function cutMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const sep = text.includes('\\') && !text.includes('/') ? '\\' : '/';
+  const parts = text.split(sep);
+  const posix = parts[0] === '';
+  const head = posix ? `${sep}${parts[1] ?? ''}` : (parts[0] ?? '');
+  const first = posix ? 2 : 1;
+  const lead = `${head}${sep}…${sep}`;
+  const tail: string[] = [];
+  for (let i = parts.length - 1; i >= first; i--) {
+    if (lead.length + [parts[i], ...tail].join(sep).length > max) break;
+    tail.unshift(parts[i]!);
+  }
+  if (tail.length > 0) return lead + tail.join(sep);
+  // The folder's own name is longer than the space: keep its end, which is what tells folders apart.
+  const last = parts[parts.length - 1] ?? '';
+  const room = max - head.length - 2;
+  if (room > 0) return `${head}${sep}…${last.slice(-room)}`;
+  const keep = max - 1;
+  return `${text.slice(0, Math.ceil(keep / 2))}…${text.slice(text.length - Math.floor(keep / 2))}`;
+}
+
 /** The chat folder with a relative path appended, or null when the path would leave the folder. */
 export function joinFolder(folder: string, rel: string): string | null {
   const clean = rel.replace(/^\.\/+/, '').replace(/\/+$/, '');

@@ -21,9 +21,12 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Play small videos in Files, and listen to audio there: MP4 and MOV on iPhone, iPad and Android, WebM on Android; M4A, MP3 and WAV on both, Ogg and FLAC on Android. Nothing plays until you tap play. Files over 25 MB, and files that aren't what their name says, offer Save a copy instead.
 - Touch and hold the Pocketgate icon on your Home Screen for New chat and Needs you. New chat starts a chat once your gateway is connected; Needs you opens the Chats list at Needs you. Neither names any of your chats.
 - Branch from here: touch and hold an agent reply to start a new chat with everything up to that reply. On the newest reply, Regenerate as new chat asks your message again in a new chat, so you can compare answers. The original chat stays as it is. Not yet on Hermes 1.0 gateway sessions, or on replies to messages with files.
+- Hide the chat list on iPad and other wide windows, so the open chat fills the window: tap the sidebar button at the top of the chat, or press Command-Shift-L. Tap it again to bring the list back. Pocketgate remembers your choice on this device, and the list comes back on its own whenever no chat is open.
+- Every approval shows the chat's working folder, when your gateway reports it. Long paths are shortened in the middle; VoiceOver reads the full path. In demo mode, the home folder shows as ~.
 
 ### Changed
 - New chat is a compose button at the top of the Chats list, beside the ••• menu, instead of a wide button at the bottom.
+- Settings is grouped into sections: Gateways, Connection, Alerts, Appearance & Reading, Privacy & Security, Help & Feedback, and About. Every setting works as before.
 
 ### Fixed
 - Answering a question with several parts sends every answer on dashboard gateways, including Hermes 1.0 gateway sessions. Before, only the first answer reached your agent.

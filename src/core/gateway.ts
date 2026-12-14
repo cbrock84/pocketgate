@@ -161,6 +161,12 @@ export interface Gateway {
   canReplace?(sessionId: string): Promise<boolean>;
   /** The chat's working folder on the gateway (1.2 Files), or null when Hermes does not say. */
   chatFolder?(sessionId: string): Promise<string | null>;
+  /**
+   * The home folder of the account Hermes runs as, only when the gateway itself
+   * reports it. Used for nothing but showing "~" in a folder path (1.3); a
+   * gateway that does not say leaves this out, and paths stay in full.
+   */
+  homeFolder?(): Promise<string | null>;
   /** One folder inside the chat's folder; `rel` "" is the folder itself. Read-only. */
   listFolder?(sessionId: string, rel: string): Promise<FolderEntry[]>;
   /** A file inside the chat's folder, as text, or a note that it is binary. */

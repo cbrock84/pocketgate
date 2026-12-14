@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { fileKind, formatSize, joinFolder, parseFileText, parseDataUrl, parseListing, pathInReply, relativeTo, splitRel } from '../chatFiles';
+import { fileKind, folderLabel, formatSize, joinFolder, parseFileText, parseDataUrl, parseListing, pathInReply, relativeTo, splitRel } from '../chatFiles';
 
 describe('joinFolder and relativeTo', () => {
   it('keeps every path inside the chat folder', () => {
@@ -93,5 +93,64 @@ describe('parseDataUrl', () => {
   });
   it('refuses anything else', () => {
     expect(parseDataUrl('https://example.com/a.png')).toBeNull();
+  });
+});
+
+describe('folderLabel (every approval shows the folder, 1.3)', () => {
+  it('shows nothing when the folder is unknown or not a real folder, never a guess', () => {
+    expect(folderLabel(null)).toBeNull();
+    expect(folderLabel(undefined)).toBeNull();
+    expect(folderLabel('')).toBeNull();
+    expect(folderLabel('project')).toBeNull();
+    expect(folderLabel('~/project')).toBeNull();
+    expect(folderLabel('/srv/../etc')).toBeNull();
+  });
+
+  it('shows a short folder as it is, with the full path for VoiceOver', () => {
+    expect(folderLabel('/srv/app')).toEqual({ text: '/srv/app', full: '/srv/app' });
+  });
+
+  it('shortens home to ~ only when the gateway reported its home', () => {
+    expect(folderLabel('/home/demo/project')?.text).toBe('/home/demo/project');
+    expect(folderLabel('/home/demo/project', { home: '/home/demo' })).toEqual({ text: '~/project', full: '/home/demo/project' });
+    expect(folderLabel('/home/demo/project', { home: '/home/demo/' })?.text).toBe('~/project');
+    expect(folderLabel('/home/demo', { home: '/home/demo' })?.text).toBe('~');
+    // A sibling that only starts with the same letters is not inside home.
+    expect(folderLabel('/home/demo2/project', { home: '/home/demo' })?.text).toBe('/home/demo2/project');
+    // A home that is not a usable folder is ignored rather than trusted.
+    expect(folderLabel('/home/demo/project', { home: 'demo' })?.text).toBe('/home/demo/project');
+    expect(folderLabel('/srv/app', { home: '/' })?.text).toBe('/srv/app');
+    expect(folderLabel('C:\\work', { home: 'C:' })?.text).toBe('C:\\work');
+  });
+
+  it('shortens Windows homes the same way', () => {
+    expect(folderLabel('C:\\Users\\me\\work', { home: 'C:\\Users\\me' })?.text).toBe('~\\work');
+  });
+
+  it('keeps the start and the end of a long path, cutting the middle', () => {
+    const path = '/home/someone/projects/client-work/backend-services/payments/src';
+    const got = folderLabel(path, { max: 32 })!;
+    expect(got.full).toBe(path);
+    expect(got.text.length).toBeLessThanOrEqual(32);
+    expect(got.text.startsWith('/home/')).toBe(true);
+    expect(got.text.endsWith('/payments/src')).toBe(true);
+    expect(got.text).toContain('…');
+  });
+
+  it('keeps the folder’s own name even when one segment is longer than the space', () => {
+    const path = '/srv/' + 'a'.repeat(30) + '/' + 'b'.repeat(60);
+    const got = folderLabel(path, { max: 32 })!;
+    expect(got.text.length).toBeLessThanOrEqual(32);
+    // The parent is cut, not the name: "/srv/…bbbb…" rather than half of each.
+    expect(got.text).toBe('/srv/…' + 'b'.repeat(26));
+  });
+
+  it('cuts the middle after home is shortened, and still speaks the full path', () => {
+    const path = '/home/demo/one/two/three/four/five/six/seven';
+    const got = folderLabel(path, { home: '/home/demo', max: 24 })!;
+    expect(got.text.startsWith('~/')).toBe(true);
+    expect(got.text.endsWith('/seven')).toBe(true);
+    expect(got.text.length).toBeLessThanOrEqual(24);
+    expect(got.full).toBe(path);
   });
 });

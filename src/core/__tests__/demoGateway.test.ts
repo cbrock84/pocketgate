@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { folderLabel } from '../chatFiles';
 import { DemoGateway } from '../demoGateway';
 import type { ChatEvent } from '../events';
 import { chatReducer, initialChatState } from '../transcript';
@@ -124,5 +125,12 @@ describe('DemoGateway', () => {
     const later: ChatEvent[] = [];
     await demo.sendMessage(session.id, 'more', (e) => later.push(e)).done;
     expect(later.some((e) => e.type === 'tool.started')).toBe(false);
+  });
+
+  it('reports its home, so an approval shows the chat folder as ~/project', async () => {
+    const g = new DemoGateway();
+    const [first] = await g.listSessions();
+    const label = folderLabel(await g.chatFolder(first!.id), { home: await g.homeFolder() });
+    expect(label).toEqual({ text: '~/project', full: '/home/demo/project' });
   });
 });

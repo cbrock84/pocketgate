@@ -1,7 +1,7 @@
 import { MenuView } from '@react-native-menu/menu';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { APPEARANCE_CHOICES } from '../core/appearance';
@@ -23,17 +23,17 @@ import { UpdateNoticeCards, useUpdateNotices } from '../ui/UpdateNotices';
 import { themed, useTheme, font, radius } from '../ui/theme';
 
 // The privacy policy has to be reachable inside the app, not only on the store page (App Review 5.1.1).
-const LINKS = [
-  { label: 'Privacy policy', url: 'https://chrisbrockllc.com/privacy/pocketgate' },
-  { label: 'Help and support', url: 'https://chrisbrockllc.com/support/pocketgate' },
-  { label: 'Report a problem', url: 'https://github.com/cbrock84/pocketgate/issues' },
-  { label: 'Source code', url: 'https://github.com/cbrock84/pocketgate' },
-]
+const PRIVACY_LINK = { label: 'Privacy policy', url: 'https://chrisbrockllc.com/privacy/pocketgate' };
 
 // D56: always offered, with neutral wording and no question before it (App Review 5.6.1).
 // Android gets the row once Pocketgate is listed on Google Play.
 const RATE_URL = writeReviewUrl(Platform.OS, { onPlay: false });
-const ABOUT_LINKS = RATE_URL ? [{ label: 'Rate Pocketgate', url: RATE_URL }, ...LINKS] : LINKS;
+const HELP_LINKS = [
+  ...(RATE_URL ? [{ label: 'Rate Pocketgate', url: RATE_URL }] : []),
+  { label: 'Help and support', url: 'https://chrisbrockllc.com/support/pocketgate' },
+  { label: 'Report a problem', url: 'https://github.com/cbrock84/pocketgate/issues' },
+];
+const ABOUT_LINKS = [{ label: 'Source code', url: 'https://github.com/cbrock84/pocketgate' }];
 
 export default function Settings() {
   const styles = useStyles();
@@ -106,185 +106,69 @@ export default function Settings() {
   return (
     <ScrollView style={styles.flex} contentContainerStyle={styles.screen}>
       {renamePrompt}
-      <Text accessibilityRole="header" style={styles.label}>
-        Gateways
-      </Text>
-      <View style={styles.card}>
-        {book.gateways.length === 0 ? <Text style={styles.small}>None saved yet.</Text> : null}
-        {book.gateways.map((g, i) => {
-          const active = g.id === activeId;
-          return (
-            <View key={g.id} style={[styles.row, i > 0 && styles.rowDivider]}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: active }}
-                accessibilityLabel={`${g.name}, ${g.transport === 'dashboard' ? 'dashboard' : 'basic mode'}${active ? ', in use' : ''}`}
-                accessibilityHint={active ? undefined : 'Switches to this gateway'}
-                onPress={() => {
-                  if (active) return;
-                  haptic.tap();
-                  void switchTo(g.id).then(() => router.replace('/sessions'));
-                }}
-                style={styles.rowMain}
-              >
-                <View style={[styles.dot, { backgroundColor: active ? t.accent : 'transparent', borderColor: active ? t.accent : t.border }]} />
-                <View style={styles.rowText}>
-                  <Text style={styles.value} numberOfLines={1}>
-                    {g.name}
-                  </Text>
-                  <Text selectable style={styles.small} numberOfLines={1}>
-                    {hostOf(g.baseUrl)} · {g.transport === 'dashboard' ? 'Dashboard' : 'Basic'}
-                  </Text>
-                </View>
-              </Pressable>
-              <MenuView
-                actions={[
-                  { id: 'rename', title: 'Rename', image: 'pencil' },
-                  { id: 'edit', title: g.login ? 'Sign in again' : 'Change address or key', image: 'slider.horizontal.3' },
-                  { id: 'forget', title: g.login ? 'Sign out' : 'Forget', image: 'trash', attributes: { destructive: true } },
-                ]}
-                onPressAction={({ nativeEvent }) => {
-                  if (nativeEvent.event === 'rename') promptRename(g);
-                  else if (nativeEvent.event === 'edit') router.push({ pathname: '/connect', params: { edit: g.id } });
-                  else if (nativeEvent.event === 'forget') confirmForget(g);
-                }}
-              >
-                <View accessible accessibilityRole="button" accessibilityLabel={`Options for ${g.name}`} hitSlop={8} style={styles.more}>
-                  <Text style={styles.moreDots}>•••</Text>
-                </View>
-              </MenuView>
-            </View>
-          );
-        })}
-      </View>
-      <Button label="Add a gateway" variant="secondary" onPress={() => router.push('/connect')} />
-      {profile?.mode === 'demo' ? (
-        <Button label="Leave demo mode" variant="quiet" onPress={() => signOut().then(() => router.replace('/'))} />
-      ) : null}
-
-      <Text accessibilityRole="header" style={styles.label}>
-        Appearance
-      </Text>
-      <View accessibilityRole="radiogroup" style={styles.segments}>
-        {APPEARANCE_CHOICES.map((c) => {
-          const on = c.id === appearance;
-          return (
-            <Pressable
-              key={c.id}
-              accessibilityRole="radio"
-              accessibilityState={{ checked: on }}
-              onPress={() => {
-                if (on) return;
-                haptic.tap();
-                setAppearance(c.id);
-              }}
-              style={[styles.segment, on && styles.segmentOn]}
-            >
-              <Text style={[styles.segmentText, on && styles.segmentTextOn]}>{c.label}</Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      <Text accessibilityRole="header" style={styles.label}>
-        Reading
-      </Text>
-      <View style={[styles.card, styles.preview]}>
-        <Markdown text={'Replies look like this. The backup finished at **3:00 AM** and is 1.2 GiB.'} />
-      </View>
-      <Segments
-        label="Text size"
-        choices={SIZE_CHOICES}
-        value={reading.size}
-        onChange={(size) => setReading({ size })}
-      />
-      <Segments
-        label="Line spacing"
-        choices={SPACING_CHOICES}
-        value={reading.spacing}
-        onChange={(spacing) => setReading({ spacing })}
-      />
-      <View style={styles.card}>
-        <View style={styles.row}>
-          <View style={styles.rowText}>
-            <Text style={styles.value}>True dark</Text>
-            <Text style={styles.small}>A black background in dark mode, easier on OLED screens at night.</Text>
-          </View>
-          <Switch
-            accessibilityLabel="True dark"
-            accessibilityHint="Uses a black background in dark mode"
-            value={reading.trueDark}
-            onValueChange={(trueDark) => {
-              haptic.tap();
-              setReading({ trueDark });
-            }}
-            trackColor={{ true: t.accent, false: t.border }}
-          />
+      <Section title="Gateways" footer="Basic mode uses the gateway API server. The dashboard adds search and survives dropped connections; Basic mode will be reviewed for removal in mid-2027.">
+        <View style={styles.card}>
+          {book.gateways.length === 0 ? <Text style={[styles.small, styles.cardNote]}>None saved yet.</Text> : null}
+          {book.gateways.map((g, i) => {
+            const active = g.id === activeId;
+            return (
+              <View key={g.id} style={[styles.row, i > 0 && styles.rowDivider]}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: active }}
+                  accessibilityLabel={`${g.name}, ${g.transport === 'dashboard' ? 'dashboard' : 'basic mode'}${active ? ', in use' : ''}`}
+                  accessibilityHint={active ? undefined : 'Switches to this gateway'}
+                  onPress={() => {
+                    if (active) return;
+                    haptic.tap();
+                    void switchTo(g.id).then(() => router.replace('/sessions'));
+                  }}
+                  style={styles.rowMain}
+                >
+                  <View style={[styles.dot, { backgroundColor: active ? t.accent : 'transparent', borderColor: active ? t.accent : t.border }]} />
+                  <View style={styles.rowText}>
+                    <Text style={styles.value} numberOfLines={1}>
+                      {g.name}
+                    </Text>
+                    <Text selectable style={styles.small} numberOfLines={1}>
+                      {hostOf(g.baseUrl)} · {g.transport === 'dashboard' ? 'Dashboard' : 'Basic'}
+                    </Text>
+                  </View>
+                </Pressable>
+                <MenuView
+                  actions={[
+                    { id: 'rename', title: 'Rename', image: 'pencil' },
+                    { id: 'edit', title: g.login ? 'Sign in again' : 'Change address or key', image: 'slider.horizontal.3' },
+                    { id: 'forget', title: g.login ? 'Sign out' : 'Forget', image: 'trash', attributes: { destructive: true } },
+                  ]}
+                  onPressAction={({ nativeEvent }) => {
+                    if (nativeEvent.event === 'rename') promptRename(g);
+                    else if (nativeEvent.event === 'edit') router.push({ pathname: '/connect', params: { edit: g.id } });
+                    else if (nativeEvent.event === 'forget') confirmForget(g);
+                  }}
+                >
+                  <View accessible accessibilityRole="button" accessibilityLabel={`Options for ${g.name}`} hitSlop={8} style={styles.more}>
+                    <Text style={styles.moreDots}>•••</Text>
+                  </View>
+                </MenuView>
+              </View>
+            );
+          })}
         </View>
-      </View>
-
-      {gateway && state.status === 'ready' ? (
-        <>
-          <Text accessibilityRole="header" style={styles.label}>
-            Alerts
-          </Text>
-          <View style={styles.card}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityHint="Opens alert setup for this gateway"
-              onPress={() => router.push('/alerts')}
-              style={[styles.row, styles.linkRow]}
-            >
-              <View style={styles.rowText}>
-                <Text style={styles.value}>When Pocketgate is closed</Text>
-                <Text style={styles.small}>
-                  {gateway.hostAlerts ? 'Through your own ntfy or Pushover, sent by your gateway.' : 'Needs a dashboard gateway.'}
-                </Text>
-              </View>
-              <Text style={styles.moreDots}>›</Text>
-            </Pressable>
-          </View>
-        </>
-      ) : null}
-
-      {Platform.OS === 'web' ? null : (
-        <>
-          <Text accessibilityRole="header" style={styles.label}>
-            Approvals
-          </Text>
-          <View style={styles.card}>
-            <View style={styles.row}>
-              <View style={styles.rowText}>
-                <Text style={styles.value}>Confirm it’s you before allowing</Text>
-                <Text style={styles.small}>{ALLOW_LOCK_HINT}</Text>
-              </View>
-              <Switch
-                accessibilityLabel="Confirm it’s you before allowing"
-                accessibilityHint={ALLOW_LOCK_HINT}
-                value={allowLock}
-                disabled={lockBusy}
-                onValueChange={toggleAllowLock}
-                trackColor={{ true: t.accent, false: t.border }}
-              />
-            </View>
-          </View>
-        </>
-      )}
+        <Button label="Add a gateway" variant="secondary" onPress={() => router.push('/connect')} />
+        {profile?.mode === 'demo' ? (
+          <Button label="Leave demo mode" variant="quiet" onPress={() => signOut().then(() => router.replace('/'))} />
+        ) : null}
+      </Section>
 
       {updates.length > 0 ? (
-        <>
-          <Text accessibilityRole="header" style={styles.label}>
-            Updates
-          </Text>
+        <Section title="Updates">
           <UpdateNoticeCards notices={updates} />
-        </>
+        </Section>
       ) : null}
 
       {gateway?.diagnose ? (
-        <>
-          <Text accessibilityRole="header" style={styles.label}>
-            Connection
-          </Text>
+        <Section title="Connection">
           <View style={styles.card}>
             {steps === null ? (
               <Text style={[styles.small, styles.cardNote]}>
@@ -319,52 +203,172 @@ export default function Settings() {
             busy={checking}
             onPress={() => void runCheck()}
           />
-        </>
+        </Section>
       ) : null}
 
-      <Text accessibilityRole="header" style={styles.label}>
-        About
-      </Text>
-      <View style={styles.card}>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityHint="Shows what changed in this version"
-          onPress={() => router.push('/whats-new')}
-          style={({ pressed }) => [styles.row, styles.linkRow, pressed && { opacity: 0.6 }]}
-        >
-          <Text style={styles.value}>What’s new</Text>
-          <Text style={styles.small}>›</Text>
-        </Pressable>
-        {ABOUT_LINKS.map((link, i) => (
-          <Pressable
-            key={link.url}
-            accessibilityRole="link"
-            // No browser, or a managed device that blocks the link: say so instead of doing nothing.
-            onPress={() => {
-              void Linking.openURL(link.url).then(
-                () => {
-                  if (link.url === RATE_URL) noteRateOpened();
-                },
-                () => Alert.alert('Couldn’t open the link', link.url),
-              );
-            }}
-            style={({ pressed }) => [styles.row, styles.rowDivider, styles.linkRow, pressed && { opacity: 0.6 }]}
-          >
-            <Text style={styles.value}>{link.label}</Text>
-            <Text style={styles.small}>↗</Text>
-          </Pressable>
-        ))}
-      </View>
+      {gateway && state.status === 'ready' ? (
+        <Section title="Alerts" footer="The app icon’s badge counts what needs you. A muted chat still counts there and under Needs you; it just raises no alert.">
+          <View style={styles.card}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityHint="Opens alert setup for this gateway"
+              onPress={() => router.push('/alerts')}
+              style={({ pressed }) => [styles.row, styles.linkRow, pressed && { opacity: 0.6 }]}
+            >
+              <View style={styles.rowText}>
+                <Text style={styles.value}>When Pocketgate is closed</Text>
+                <Text style={styles.small}>
+                  {gateway.hostAlerts ? 'Through your own ntfy or Pushover, sent by your gateway.' : 'Needs a dashboard gateway.'}
+                </Text>
+              </View>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
+          </View>
+        </Section>
+      ) : null}
 
-      <Text style={styles.small}>
-        Basic mode uses the gateway API server. The dashboard adds search and survives dropped connections; Basic mode
-        will be reviewed for removal in mid-2027.
-      </Text>
-      <Text style={styles.small}>
-        Pocketgate {Constants.expoConfig?.version ?? ''} is free, open-source (MIT), and not affiliated with Nous
-        Research. It talks only to your gateways and collects no data.
-      </Text>
+      <Section title="Appearance & Reading">
+        <View accessibilityRole="radiogroup" accessibilityLabel="Appearance" style={styles.segments}>
+          {APPEARANCE_CHOICES.map((c) => {
+            const on = c.id === appearance;
+            return (
+              <Pressable
+                key={c.id}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: on }}
+                onPress={() => {
+                  if (on) return;
+                  haptic.tap();
+                  setAppearance(c.id);
+                }}
+                style={[styles.segment, on && styles.segmentOn]}
+              >
+                <Text style={[styles.segmentText, on && styles.segmentTextOn]}>{c.label}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <View style={[styles.card, styles.preview]}>
+          <Markdown text={'Replies look like this. The backup finished at **3:00 AM** and is 1.2 GiB.'} />
+        </View>
+        <Segments
+          label="Text size"
+          choices={SIZE_CHOICES}
+          value={reading.size}
+          onChange={(size) => setReading({ size })}
+        />
+        <Segments
+          label="Line spacing"
+          choices={SPACING_CHOICES}
+          value={reading.spacing}
+          onChange={(spacing) => setReading({ spacing })}
+        />
+        <View style={styles.card}>
+          <View style={styles.row}>
+            <View style={styles.rowText}>
+              <Text style={styles.value}>True dark</Text>
+              <Text style={styles.small}>A black background in dark mode, easier on OLED screens at night.</Text>
+            </View>
+            <Switch
+              accessibilityLabel="True dark"
+              accessibilityHint="Uses a black background in dark mode"
+              value={reading.trueDark}
+              onValueChange={(trueDark) => {
+                haptic.tap();
+                setReading({ trueDark });
+              }}
+              trackColor={{ true: t.accent, false: t.border }}
+            />
+          </View>
+        </View>
+      </Section>
+
+      <Section title="Privacy & Security" footer="Pocketgate talks only to your gateways and collects no data.">
+        <View style={styles.card}>
+          {Platform.OS === 'web' ? null : (
+            <View style={styles.row}>
+              <View style={styles.rowText}>
+                <Text style={styles.value}>Confirm it’s you before allowing</Text>
+                <Text style={styles.small}>{ALLOW_LOCK_HINT}</Text>
+              </View>
+              <Switch
+                accessibilityLabel="Confirm it’s you before allowing"
+                accessibilityHint={ALLOW_LOCK_HINT}
+                value={allowLock}
+                disabled={lockBusy}
+                onValueChange={toggleAllowLock}
+                trackColor={{ true: t.accent, false: t.border }}
+              />
+            </View>
+          )}
+          <LinkRow link={PRIVACY_LINK} first={Platform.OS === 'web'} />
+        </View>
+      </Section>
+
+      <Section title="Help & Feedback">
+        <View style={styles.card}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityHint="Shows what changed in this version"
+            onPress={() => router.push('/whats-new')}
+            style={({ pressed }) => [styles.row, styles.linkRow, pressed && { opacity: 0.6 }]}
+          >
+            <Text style={styles.value}>What’s new</Text>
+            <Text style={styles.chevron}>›</Text>
+          </Pressable>
+          {HELP_LINKS.map((link) => (
+            <LinkRow key={link.url} link={link} />
+          ))}
+        </View>
+      </Section>
+
+      <Section
+        title="About"
+        footer={`Pocketgate ${Constants.expoConfig?.version ?? ''} is free, open-source (MIT), and not affiliated with Nous Research.`}
+      >
+        <View style={styles.card}>
+          {ABOUT_LINKS.map((link, i) => (
+            <LinkRow key={link.url} link={link} first={i === 0} />
+          ))}
+        </View>
+      </Section>
     </ScrollView>
+  );
+}
+
+/** One group of settings, iOS Settings style: a short header, its rows, and an optional note under them. */
+function Section({ title, footer, children }: { title: string; footer?: string; children: ReactNode }) {
+  const styles = useStyles();
+  return (
+    <View style={styles.section}>
+      <Text accessibilityRole="header" style={styles.label}>
+        {title}
+      </Text>
+      {children}
+      {footer ? <Text style={[styles.small, styles.footer]}>{footer}</Text> : null}
+    </View>
+  );
+}
+
+/** A row that opens a web page. No browser, or a managed device that blocks the link: say so instead of doing nothing. */
+function LinkRow({ link, first }: { link: { label: string; url: string }; first?: boolean }) {
+  const styles = useStyles();
+  return (
+    <Pressable
+      accessibilityRole="link"
+      onPress={() => {
+        void Linking.openURL(link.url).then(
+          () => {
+            if (link.url === RATE_URL) noteRateOpened();
+          },
+          () => Alert.alert('Couldn’t open the link', link.url),
+        );
+      }}
+      style={({ pressed }) => [styles.row, !first && styles.rowDivider, styles.linkRow, pressed && { opacity: 0.6 }]}
+    >
+      <Text style={styles.value}>{link.label}</Text>
+      <Text style={styles.chevron}>↗</Text>
+    </Pressable>
   );
 }
 
@@ -414,7 +418,10 @@ function Segments<T extends string>({
 const useStyles = themed((t) =>
   StyleSheet.create({
     flex: { flex: 1, backgroundColor: t.bg },
-    screen: { padding: 20, gap: 16, width: '100%', maxWidth: READABLE_WIDTH, alignSelf: 'center' },
+    screen: { padding: 20, paddingBottom: 40, gap: 32, width: '100%', maxWidth: READABLE_WIDTH, alignSelf: 'center' },
+    section: { gap: 10 },
+    footer: { paddingHorizontal: 4 },
+    chevron: { fontFamily: font.semibold, fontSize: 16, color: t.muted },
     card: { backgroundColor: t.surface, borderRadius: radius.card, paddingHorizontal: 16, paddingVertical: 4 },
     row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
     rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: t.divider },

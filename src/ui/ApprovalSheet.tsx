@@ -21,6 +21,8 @@ interface Props {
   sending: boolean;
   /** The gateway host, for the "Where" row. */
   where: string;
+  /** The chat's working folder, shortened for the row; null leaves the row out rather than guessing (1.3). */
+  folder?: { text: string; full: string } | null;
   onChoose(choice: ApprovalChoice): void;
   /** Hide the sheet; the run keeps waiting and the transcript offers Review. */
   onDismiss(): void;
@@ -35,7 +37,7 @@ interface Props {
  * nothing but Allow ever approves. The sheet follows the finger, can be caught
  * while it moves, and keeps the finger's speed when let go (D29).
  */
-export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }: Props) {
+export function ApprovalSheet({ approval, sending, where, folder, onChoose, onDismiss }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -209,6 +211,7 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
           <View style={styles.facts}>
             <Fact label="What" value={shown.description ? revealHidden(shown.description).text : 'Run a shell command on your gateway'} />
             <Fact label="Where" value={where} />
+            {folder ? <Fact label="Folder" value={folder.text} spoken={folder.full} mono /> : null}
             <Fact label="Scope" value="This once. Asked again next time." last />
           </View>
 
@@ -228,12 +231,15 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
   );
 }
 
-function Fact({ label, value, last }: { label: string; value: string; last?: boolean }) {
+function Fact({ label, value, spoken, mono: code, last }: { label: string; value: string; spoken?: string; mono?: boolean; last?: boolean }) {
   const styles = useStyles();
   return (
-    <View style={[styles.fact, !last && styles.factDivider]}>
+    // One stop for VoiceOver; `spoken` carries what a shortened value leaves out, such as a folder's full path.
+    <View accessible accessibilityLabel={`${label}: ${spoken ?? value}`} style={[styles.fact, !last && styles.factDivider]}>
       <Text style={styles.factLabel}>{label}</Text>
-      <Text style={styles.factValue}>{value}</Text>
+      <Text numberOfLines={code ? 1 : undefined} ellipsizeMode="middle" style={[styles.factValue, code && styles.factCode]}>
+        {value}
+      </Text>
     </View>
   );
 }
@@ -275,6 +281,7 @@ const useStyles = themed((t) =>
   factDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border },
   factLabel: { minWidth: 56, fontFamily: font.semibold, fontSize: 14, color: t.muted },
   factValue: { flex: 1, minWidth: 160, fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: t.text },
+  factCode: { ...mono, fontSize: 13 },
   actions: { gap: 10, marginTop: 2 },
   sending: { textAlign: 'center', fontFamily: font.medium, fontSize: 14, color: t.muted },
   }),
