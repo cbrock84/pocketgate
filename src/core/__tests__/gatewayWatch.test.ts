@@ -19,6 +19,7 @@ import {
   WATCH_MAX_FAILURES,
   watchedNeeds,
   watchedOpen,
+  watchedViews,
   watchPlan,
   watchedRecord,
   watchResume,
@@ -247,6 +248,41 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     expect(last()).toEqual({ state: 'signedOut', waiting: null, stopped: true });
     expect(t.pending).toHaveLength(0);
     expect(calls).toEqual(['live', 'list', 'rest']);
+  });
+
+  it('a live list that fails to open its socket still lets the listing decide: a refused key there is signed out', async () => {
+    // A token-mode dashboard with a revoked key: the socket open fails with a plain Error, the listing answers 401.
+    const { client, calls } = fakeClient({
+      live: () => Promise.reject(new Error('The socket closed before it opened.')),
+      list: () => Promise.reject(new HermesError('The gateway rejected the API key.', 401)),
+    });
+    const { w, t, last } = watch(client);
+    w.start();
+    await settle();
+    expect(calls).toEqual(['live', 'list', 'rest']);
+    expect(last()).toEqual({ state: 'signedOut', waiting: null, stopped: true });
+    expect(t.pending).toHaveLength(0);
+  });
+
+  it('a live list refused as signed out stops there: no listing after it', async () => {
+    const { client, calls } = fakeClient({ live: () => Promise.reject(new HermesError('Forbidden.', 403)) });
+    const { w, last } = watch(client);
+    w.start();
+    await settle();
+    expect(calls).toEqual(['live', 'rest']);
+    expect(last()).toEqual({ state: 'signedOut', waiting: null, stopped: true });
+  });
+
+  it('a live list that fails is still a failed check when the listing answers (not "nothing waiting")', async () => {
+    // Unlike an older dashboard without the call (its RpcError is a known answer, []), a failure here says nothing
+    // about who is waiting, so the check is not ready with an empty Needs you.
+    const { client, calls } = fakeClient({ live: () => Promise.reject(new Error('The socket closed before it opened.')) });
+    const { w, t, last } = watch(client);
+    w.start();
+    await settle();
+    expect(calls).toEqual(['live', 'list', 'rest']);
+    expect(last()).toEqual({ state: 'unreachable', waiting: null, stopped: false });
+    expect(t.pending.map((p) => p.ms)).toEqual([2 * WATCH_EVERY_MS]);
   });
 
   it('a refused API key reads as signed out too', async () => {
@@ -857,6 +893,42 @@ describe('a stopped watch, and the saved entry it stopped on', () => {
 
 const ready = (waiting: WatchReport['waiting']): WatchReport => ({ state: 'ready', waiting, stopped: false });
 const waits = (sessionId: string, lastActive: number | null, title: string | null = sessionId) => ({ sessionId, itemId: 'waiting', kind: 'waiting' as const, title, lastActive });
+
+/**
+ * What the provider shows of the watched gateways: a report for each gateway
+ * watched, or stopped on its connection; a held store only for one in the
+ * current watch plan (a stopped one's rows are none, and its held store is
+ * not its marks' to read).
+ */
+describe('watchedViews: the watched gateways’ reports and held stores', () => {
+  const [, , , nasId] = ids as [string, string, string, string];
+  const at = (id: string) => four.gateways.find((g) => g.id === id)!;
+  const records = new Map<string, WatchedRecord>([
+    [vpsId, { report: ready([]), entry: at(vpsId), at: 1 }],
+    [labId, { report: { state: 'unreachable', waiting: null, stopped: true }, entry: at(labId), at: 1 }],
+    [nasId, { report: ready([]), entry: at(nasId), at: 1 }],
+    [homeId, { report: ready([]), entry: at(homeId), at: 1 }],
+  ]);
+  const held = new Map([
+    [vpsId, { target: at(vpsId), chats: 'vps store' }],
+    [labId, { target: at(labId), chats: 'lab store' }],
+    [nasId, { target: 'demo' as const, chats: 'demo store' }],
+    [homeId, { target: at(homeId), chats: 'home store' }],
+  ]);
+
+  it('a stopped gateway out of the plan keeps its report but never its held store', () => {
+    const { reports, stores } = watchedViews({ gateways: four.gateways, openId: homeId, plan: [vpsId, nasId], records, held });
+    expect([...reports.keys()]).toEqual([vpsId, labId, nasId]);
+    expect(reports.get(labId)).toEqual({ state: 'unreachable', waiting: null, stopped: true });
+    expect([...stores.entries()]).toEqual([[vpsId, 'vps store']]);
+  });
+
+  it('the gateway in use, and one neither planned nor stopped, give nothing', () => {
+    const { reports, stores } = watchedViews({ gateways: four.gateways, openId: homeId, plan: [homeId], records: new Map([[nasId, records.get(nasId)!], [homeId, records.get(homeId)!]]), held });
+    expect(reports.size).toBe(0);
+    expect(stores.size).toBe(0);
+  });
+});
 
 describe('watchedNeeds: the watched gateways’ part of Needs you', () => {
   const g = four.gateways;

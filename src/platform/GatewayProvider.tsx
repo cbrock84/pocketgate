@@ -36,7 +36,7 @@ import {
   type SavedGateway,
 } from '../core/gatewayBook';
 import { GatewaySwitch, type CommitResult, type OpenGateway } from '../core/gatewaySwitch';
-import { GatewayWatcher, pruneWatched, releasesWatch, retryGivenUp, stoppedOn, watchedNeeds, watchedRecord, watchPlan, watchResume, type WatchedRecord, type WatchLine, type WatchReport, type WatchedWaiting } from '../core/gatewayWatch';
+import { GatewayWatcher, pruneWatched, releasesWatch, retryGivenUp, stoppedOn, watchedNeeds, watchedRecord, watchedViews, watchPlan, watchResume, type WatchedRecord, type WatchLine, type WatchReport, type WatchedWaiting } from '../core/gatewayWatch';
 import type { HostFilter, WaitingRow } from '../core/multiGateway';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
 import { refuseRedirects } from '../core/noRedirects';
@@ -429,19 +429,11 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     [],
   );
   // Reports only for saved gateways that are not in use: a forgotten gateway's, or the one just opened, go.
+  // A stopped watch's report is shown while its connection is the one it stopped on; a held store only while the
+  // gateway is in the plan (`watchedViews`). A report comes only after its hold, so this is read again with it.
   const [watched, watchedChats] = useMemo(() => {
-    const out = new Map<string, WatchReport>();
-    const stores = new Map<string, ChatStore>();
-    for (const g of book.gateways) {
-      const w = watchedState.get(g.id);
-      if (!w || g.id === openId) continue;
-      // A stopped watch is shown while its connection is the one it stopped on; any other report only while watched.
-      if (planKey.split('\n').includes(g.id) || stoppedOn(w, g)) out.set(g.id, w.report);
-      // Its held store, if it is still held: a report comes only after its hold, so this is read again with it.
-      const held = switcher.held.get(g.id);
-      if (out.has(g.id) && held && held.target !== 'demo') stores.set(g.id, held.chats);
-    }
-    return [out, stores] as const;
+    const { reports, stores } = watchedViews({ gateways: book.gateways, openId, plan: planKey ? planKey.split('\n') : [], records: watchedState, held: switcher.held });
+    return [reports, stores] as const;
   }, [book, watchedState, openId, planKey, switcher]);
 
   // Returning to the app reconnects any run stream the OS dropped while suspended (D9).

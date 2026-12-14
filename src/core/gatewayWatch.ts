@@ -268,13 +268,24 @@ export class GatewayWatcher {
       // The live list first: on a dashboard it opens the socket, and the listing asks that socket for each chat's
       // newest reply only when it is already open (`DashboardClient.lastReplies`). Listed first, after the last
       // check's rest, the rows would never carry one (D123). The same two requests, then the rest.
+      // A live list that fails (a socket that would not open: on a token-mode dashboard, a revoked key) still lets
+      // the listing answer, so a refused key there reads as signed out. If the listing answers, the check still fails
+      // with the live list's error: unlike an older dashboard without the call (its RpcError is a known answer, []),
+      // the failure says nothing about who is waiting, and an empty Needs you would claim nobody is.
       let live: LiveSession[] | null = null;
+      let liveFailed: { e: unknown } | null = null;
       if (client.liveSessions) {
-        live = await client.liveSessions();
+        try {
+          live = await client.liveSessions();
+        } catch (e) {
+          if (signedOutBy(e)) throw e;
+          liveFailed = { e };
+        }
         if (!current()) return;
       }
       const sessions = await client.listSessions();
       if (!current()) return;
+      if (liveFailed) throw liveFailed.e;
       let waiting: WatchedWaiting[] | null = null;
       let working: string[] | null = null;
       if (live) {
@@ -373,6 +384,34 @@ export function sameWatchedGateway(a: SavedGateway, b: SavedGateway | undefined)
 /** Whether a watch stopped (signed out, or out of reach too often) on the connection `current` still has: it is left alone. */
 export function stoppedOn(prior: WatchedRecord | undefined, current: SavedGateway | undefined): boolean {
   return !!prior && prior.report.stopped && sameWatchedGateway(prior.entry, current);
+}
+
+/**
+ * What is shown of the saved gateways not in use, in saved order: the report
+ * of each one in the watch plan, and of one whose watch stopped on the
+ * connection it still has (`stoppedOn`, so its quiet line stays); and the
+ * store held for it, only while it is in the plan. A stopped gateway is out of
+ * the plan, so its report gives no rows, and a store still held for it is not
+ * read for marks (a demo one never is).
+ */
+export function watchedViews<S>(o: {
+  gateways: readonly SavedGateway[];
+  openId: string | null;
+  plan: readonly string[];
+  records: ReadonlyMap<string, WatchedRecord>;
+  held: ReadonlyMap<string, { target: SavedGateway | 'demo'; chats: S }>;
+}): { reports: Map<string, WatchReport>; stores: Map<string, S> } {
+  const reports = new Map<string, WatchReport>();
+  const stores = new Map<string, S>();
+  for (const g of o.gateways) {
+    const w = o.records.get(g.id);
+    if (!w || g.id === o.openId) continue;
+    const planned = o.plan.includes(g.id);
+    if (planned || stoppedOn(w, g)) reports.set(g.id, w.report);
+    const held = o.held.get(g.id);
+    if (planned && held && held.target !== 'demo') stores.set(g.id, held.chats);
+  }
+  return { reports, stores };
 }
 
 /**
