@@ -45,11 +45,33 @@ describe('a long paste (1.2.x)', () => {
     expect(removePasted('hi PAST bye', span)).toBeNull();
   });
 
-  it('puts it back where it was taken out, or at the end if the draft got shorter', () => {
+  it('puts it back where it was taken out when the draft is as the paste left it', () => {
     const out = removePasted('hi PASTE bye', { start: 3, text: 'PASTE' })!;
-    expect(putBack(out.draft, 'PASTE', out.at)).toBe('hi PASTE bye');
-    expect(putBack('hi  bye', 'PASTE', 3)).toBe('hi PASTE bye');
-    expect(putBack('hi', 'PASTE', 10)).toBe('hiPASTE');
+    expect(putBack(out.draft, 'PASTE', out.at, out.draft)).toBe('hi PASTE bye');
+  });
+
+  it('adds it at the end when the draft changed since, so it never lands mid-word or inside a quote', () => {
+    const out = removePasted('hi PASTE bye', { start: 3, text: 'PASTE' })!;
+    // A Quote went in ahead of the draft after the paste was attached: the saved index now points inside the quote.
+    const quoted = `> quoted line\n\n${out.draft}`;
+    expect(putBack(quoted, 'PASTE', out.at, out.draft)).toBe(`${quoted}\nPASTE`);
+    // A draft that already ends in whitespace needs no newline; an empty one takes the text alone.
+    expect(putBack('hello ', 'PASTE', 3, 'hi  bye')).toBe('hello PASTE');
+    expect(putBack('', 'PASTE', 3, 'hi  bye')).toBe('PASTE');
+  });
+
+  it('keeps an emoji next to the paste whole', () => {
+    const smile = '\u{1F600}';
+    const grin = '\u{1F601}';
+    // The paste starts with an emoji that shares its high surrogate with the one before it.
+    const span = insertedSpan(`${smile}${smile}`, `${smile}${grin}pasted${smile}`)!;
+    expect(span).toEqual({ start: 2, text: `${grin}pasted` });
+    // Pasting over a selected emoji with text that ends in one sharing its low surrogate.
+    const square = '\u{1F200}';
+    const over = insertedSpan(`A${smile}`, `Apasted${square}`)!;
+    expect(over).toEqual({ start: 1, text: `pasted${square}` });
+    // No lone surrogate, which would become U+FFFD in the file.
+    expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(span.text + over.text)).toBe(false);
   });
 
   it('names the file Pasted text.txt, then Pasted text 2.txt beside it', () => {

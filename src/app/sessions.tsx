@@ -243,8 +243,7 @@ export default function Sessions() {
 
   function togglePin(s: SessionSummary) {
     haptic.light();
-    if (chats.marks.isPinned(s.id)) chats.marks.unpin(s.id);
-    else chats.marks.pin(s.id);
+    chats.togglePin(s.id);
   }
 
   // The stored chat id, the one the app opens the chat by (not a run's id).

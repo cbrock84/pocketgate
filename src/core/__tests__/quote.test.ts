@@ -53,4 +53,14 @@ describe('quote a message (1.2.x)', () => {
   it('leaves a short message whole', () => {
     expect(clipOnWord('short', 600)).toBe('short');
   });
+
+  it('never ends a cut on half an emoji', () => {
+    const cut = clipOnWord(`${'a'.repeat(9)}\u{1F600}bbb`, 10);
+    expect(cut).toBe(`${'a'.repeat(9)}…`);
+    expect(/[\uD800-\uDBFF]$/.test(cut.slice(0, -1))).toBe(false);
+  });
+
+  it('keeps a fenced block open past an inner line such as "```js"; only a bare fence closes it', () => {
+    expect(quoteBlock('```\ncode\n```js\nmore code\n```\nafter')).toBe('> [code]\n> after');
+  });
 });

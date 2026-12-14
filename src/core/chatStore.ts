@@ -88,6 +88,20 @@ export class ChatStore {
     );
   }
 
+  /**
+   * Pin or unpin a chat from the Chats list (1.2.x); returns whether it is now
+   * pinned. A pin is only a mark on the phone: this never calls the gateway,
+   * so unpinning can never delete the chat.
+   */
+  togglePin = (sessionId: string): boolean => {
+    if (this.marks.isPinned(sessionId)) {
+      this.marks.unpin(sessionId);
+      return false;
+    }
+    this.marks.pin(sessionId);
+    return true;
+  };
+
   /** A muted chat still counts in the badge and Needs you; it just raises no alert (D87). */
   isMuted = (sessionId: string): boolean => this.marks.isMuted(sessionId);
 

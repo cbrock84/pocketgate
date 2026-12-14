@@ -52,6 +52,15 @@ import { usePathSuggestions } from './usePathSuggestions';
 import { applyPathItem, type PathItem } from '../core/atPaths';
 import { themed, useTheme, font, radius } from './theme';
 
+/** A paste sent to a file: enough to match its chip and put the text back. `after` is the draft right after the paste was taken out. */
+interface PasteRecord {
+  name: string;
+  base64: string;
+  text: string;
+  at: number;
+  after: string;
+}
+
 interface Props {
   id: string;
   title: string;
@@ -117,8 +126,19 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
   const canAttach = gateway.attachments === true;
   const files = chats.files(id);
   // A long paste waiting for the person to choose file or text (1.2.x), and pastes they sent to a file, which can come back as text until sent.
+  // Kept per chat, so a chat's attached paste keeps "Put back as text" while two-pane mode switches chats here. On a phone, leaving
+  // the chat closes this pane and the records go with it: the file stays attached, but it can no longer be put back as text.
   const [pasteOffer, setPasteOffer] = useState<PastedSpan | null>(null);
-  const [pastes, setPastes] = useState<{ name: string; base64: string; text: string; at: number }[]>([]);
+  const [pastesByChat, setPastesByChat] = useState<ReadonlyMap<string, PasteRecord[]>>(new Map());
+  const pastes = pastesByChat.get(id) ?? [];
+  const setPastes = (chatId: string, update: (p: PasteRecord[]) => PasteRecord[]) =>
+    setPastesByChat((m) => {
+      const next = new Map(m);
+      const list = update(m.get(chatId) ?? []);
+      if (list.length > 0) next.set(chatId, list);
+      else next.delete(chatId);
+      return next;
+    });
 
   // Switching chats in two-pane mode reuses this component.
   const cancelDictation = dictation.cancel;
@@ -130,7 +150,6 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     setDismissed(new Set());
     setFileError(null);
     setPasteOffer(null);
-    setPastes([]);
     followingRef.current = true;
     setFollowing(true);
     // Dictation started in one chat must not keep writing into the next one's message box.
@@ -162,6 +181,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     if (span) {
       haptic.tap();
       setPasteOffer(span);
+      // Android reads the offer out through its live region; iOS has none, so say it.
+      if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility('Long paste. Attach it as a file, or keep it as text?');
     }
   };
 
@@ -179,7 +200,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     haptic.light();
     setFileError(null);
     chats.addFile(id, got.file);
-    setPastes((p) => [...p, { name: got.file.name, base64: got.file.base64, text: offer.text, at: cut.at }]);
+    setPastes(id, (p) => [...p, { name: got.file.name, base64: got.file.base64, text: offer.text, at: cut.at, after: cut.draft }]);
     setDraft(cut.draft);
   };
 
@@ -197,8 +218,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
     if (!f || !paste) return;
     haptic.light();
     chats.removeFile(id, index);
-    setPastes((p) => p.filter((x) => x !== paste));
-    setDraft(putBack(draft, paste.text, paste.at));
+    setPastes(id, (p) => p.filter((x) => x !== paste));
+    setDraft(putBack(draft, paste.text, paste.at, paste.after));
     input.current?.focus();
   };
 
@@ -284,7 +305,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat }: Props) {
       if (chats.send(id, text)) {
         setFileError(null);
         setPasteOffer(null);
-        setPastes([]);
+        setPastes(id, () => []);
         haptic.light();
         setDraftState('');
         followingRef.current = true;

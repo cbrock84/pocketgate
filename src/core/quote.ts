@@ -42,7 +42,10 @@ export function clipOnWord(text: string, limit = QUOTE_LIMIT): string {
   const cut = text.slice(0, limit);
   const space = cut.search(/\s\S*$/);
   // No break in the last stretch (one very long word or URL): cut it mid-word instead of losing most of the quote.
-  const end = space > limit * 0.6 ? space : limit;
+  let end = space > limit * 0.6 ? space : limit;
+  // Never end on the first half of an emoji (a lone high surrogate).
+  const c = cut.charCodeAt(end - 1);
+  if (c >= 0xd800 && c <= 0xdbff) end--;
   return `${cut.slice(0, end).trimEnd()}…`;
 }
 

@@ -3,7 +3,7 @@
  * says so. The message box notices a single change that adds a lot of text at
  * once by comparing it with the value before; the clipboard is never read.
  * The person then picks "Attach as file" or "Keep as text", and an attached
- * paste can be put back as text until the message is sent.
+ * paste can be put back as text until the message is sent or the chat is left.
  */
 
 import type { PickedFile } from './attachmentRules';
@@ -19,6 +19,9 @@ export interface PastedSpan {
   text: string;
 }
 
+const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
 /**
  * The text one change put into the box: what lies between the part both
  * values start with and the part both end with. Typing over a selection still
@@ -29,8 +32,11 @@ export function insertedSpan(prev: string, next: string): PastedSpan | null {
   let start = 0;
   const max = Math.min(prev.length, next.length);
   while (start < max && prev.charCodeAt(start) === next.charCodeAt(start)) start++;
+  // Keep whole code points: an emoji's two halves never end up on different sides of the span.
+  if (start > 0 && isHigh(next.charCodeAt(start - 1))) start--;
   let tail = 0;
   while (tail < max - start && prev.charCodeAt(prev.length - 1 - tail) === next.charCodeAt(next.length - 1 - tail)) tail++;
+  if (tail > 0 && isLow(next.charCodeAt(next.length - tail))) tail--;
   const text = next.slice(start, next.length - tail);
   return text === '' ? null : { start, text };
 }
@@ -53,10 +59,18 @@ export function removePasted(draft: string, span: PastedSpan): { draft: string; 
   return { draft: draft.slice(0, at) + draft.slice(at + span.text.length), at };
 }
 
-/** Put the text back into the draft where it was taken out, or at the end when the draft has since got shorter. */
-export function putBack(draft: string, text: string, at: number): string {
-  // slice() stops at the end of the string, so an `at` past it appends.
-  return draft.slice(0, at) + text + draft.slice(at);
+/**
+ * Put the text back into the draft. `after` is the draft as it was right after
+ * the paste was taken out: while the draft still reads exactly that, the text
+ * goes back where it came from. Once the person has changed it (typed, quoted
+ * a message), the old position may fall mid-word or inside a quote, so the
+ * text goes at the end instead, on a new line when the draft does not already
+ * end in a space or line break.
+ */
+export function putBack(draft: string, text: string, at: number, after: string): string {
+  if (draft === after) return draft.slice(0, at) + text + draft.slice(at);
+  if (draft === '' || /\s$/.test(draft)) return draft + text;
+  return `${draft}\n${text}`;
 }
 
 /** "Pasted text.txt", then "Pasted text 2.txt", "Pasted text 3.txt" beside files already attached. */

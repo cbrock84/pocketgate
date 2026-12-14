@@ -11,7 +11,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 ### Added
 - Pin a chat to keep it at the top of the Chats list, from its long-press menu. Pins stay in the order you made them, newest first, whatever happens in the chat; a pinned chat that waits on you shows under Needs you until you answer. Swipe a pinned chat to unpin it. Unpinning only takes the pin off: the chat stays on your gateway.
 - Quote a message in your reply: long-press it and choose Quote. The message goes into the message box as a quote, ahead of anything you have typed, with long messages and code shortened.
-- Paste a long text (4,000 characters or more) and choose whether to send it as a file or keep it as text. A paste sent as a file can be put back as text until you send. Needs a gateway that takes files.
+- Paste a long text (4,000 characters or more) and choose whether to send it as a file or keep it as text. A paste sent as a file can be put back as text until you send or leave the chat. Needs a gateway that takes files.
 - Copy a chat's ID from Chat options, or from the chat's long-press menu on the Chats list.
 
 ### Changed

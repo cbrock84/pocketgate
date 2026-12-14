@@ -73,6 +73,7 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer,
         <View style={styles.userWrap}>
           <MessageMenu
             style={styles.userPress}
+            grouped
             text={row.text}
             onQuote={quotable ? () => onQuote!(row.text) : undefined}
             onEdit={editable ? () => onEdit!(row.id) : undefined}
@@ -157,17 +158,23 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer,
  * A message's long-press menu: Quote, Copy, and Edit and resend on your own
  * messages. The same choices are screen reader actions. Web has no native
  * menu, so there a long press keeps opening Edit, as before.
+ *
+ * `grouped` makes the message one screen reader element, which is what lets a
+ * screen reader reach its actions. Only for a plain bubble (your own
+ * messages): grouping an agent reply would hide the links and buttons inside it.
  */
 function MessageMenu({
   text,
   onQuote,
   onEdit,
+  grouped = false,
   style,
   children,
 }: {
   text: string;
   onQuote?: () => void;
   onEdit?: () => void;
+  grouped?: boolean;
   style?: StyleProp<ViewStyle>;
   children: ReactNode;
 }) {
@@ -187,7 +194,7 @@ function MessageMenu({
     }
   };
   const a11y = [
-    ...(onQuote ? [{ name: 'quote', label: 'Quote in your message' }] : []),
+    ...(onQuote ? [{ name: 'quote', label: 'Quote in your message' }, { name: 'copy', label: 'Copy' }] : []),
     ...(onEdit ? [{ name: 'edit', label: 'Edit and resend' }] : []),
   ];
   if (Platform.OS === 'web') {
@@ -208,7 +215,7 @@ function MessageMenu({
       ]}
       onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}
     >
-      <View accessibilityActions={a11y} onAccessibilityAction={(e) => pick(e.nativeEvent.actionName)}>
+      <View accessible={grouped} accessibilityActions={a11y} onAccessibilityAction={(e) => pick(e.nativeEvent.actionName)}>
         {children}
       </View>
     </MenuView>

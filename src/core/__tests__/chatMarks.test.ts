@@ -109,19 +109,18 @@ describe('pins (1.2.x)', () => {
     expect(marks.isPinned('a')).toBe(true);
   });
 
-  it('unpinning only removes the pin: it never deletes the chat', async () => {
+  it('unpinning from the Chats list only removes the pin: the store never deletes the chat', async () => {
     const demo = new DemoGateway({ stepMs: 0 });
+    const s = await demo.createSession();
     const deleted: string[] = [];
-    const realDelete = demo.deleteSession.bind(demo);
-    demo.deleteSession = async (id: string) => {
+    // Any delete reaching the gateway is recorded and fails loudly, sync or not.
+    demo.deleteSession = (id: string) => {
       deleted.push(id);
-      return realDelete(id);
+      throw new Error('unpin must not delete');
     };
     const store = new ChatStore(demo);
-    const s = await demo.createSession();
-    store.marks.pin(s.id);
-    store.marks.unpin(s.id);
-    store.marks.unpin(s.id);
+    expect(store.togglePin(s.id)).toBe(true);
+    expect(store.togglePin(s.id)).toBe(false);
     expect(store.marks.isPinned(s.id)).toBe(false);
     expect(deleted).toEqual([]);
     expect((await demo.listSessions()).some((x) => x.id === s.id)).toBe(true);
