@@ -178,8 +178,12 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const listings = useMemo(
     () =>
       new ListingQueue(async () => {
+        // A listing queued behind one in flight can start after Forget or a switch: never call the old
+        // gateway again or write its marks back.
+        if (!chats.alive) return false;
         try {
           const list = await gateway.listSessions();
+          if (!chats.alive) return false;
           setSessions(list);
           chats.marks.prune(list);
           chats.seen.noteList(list);
