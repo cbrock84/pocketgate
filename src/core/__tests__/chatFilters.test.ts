@@ -153,6 +153,18 @@ describe('Project: chats by working folder (D118)', () => {
     expect(only).toMatchObject({ count: 0, countText: 'Only under Needs you' });
   });
 
+  it('lists the folderless bucket when its only chat is under Needs you', () => {
+    const choices = projectChoices([at('a', '/x/y'), at('n')], (id) => id === 'n')!;
+    expect(choices.at(-1)).toMatchObject({ key: null, count: 0, countText: 'Only under Needs you' });
+  });
+
+  it('keeps two folders apart when their cut paths would read the same', () => {
+    const long = (who: string) => `/home/${who}/projects/clients/very-long-client-name/work/app`;
+    const choices = projectChoices([at('a', long('a')), at('b', long('b'))])!;
+    expect(new Set(choices.map((c) => c.detail)).size).toBe(2);
+    expect(new Set(choices.map((c) => c.chip)).size).toBe(2);
+  });
+
   it('menu items: iOS has the path and count as a subtitle; Android, which drops subtitles, has them in the title', () => {
     const [app] = projectChoices(listed)!;
     expect(projectMenuItem(app!, 'ios')).toEqual({ title: 'app', subtitle: '/home/chris/app · 2 recent chats' });

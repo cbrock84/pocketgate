@@ -540,7 +540,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   );
   const filter = keepFilter(chosenFilter, projects);
   // A chosen folder that leaves the listing falls back to All, and stays there when it comes back.
-  const projectGone = sessions !== null && typeof chosenFilter === 'object' && filter === 'all';
+  // An empty listing (an odd reply reads as none, D109) changes nothing.
+  const projectGone = sessions !== null && sessions.length > 0 && typeof chosenFilter === 'object' && filter === 'all';
   useEffect(() => {
     if (projectGone) setFilter('all');
   }, [projectGone]);

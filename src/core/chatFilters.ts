@@ -176,6 +176,18 @@ export function projectChoices(sessions: readonly SessionSummary[], waiting: (se
     const shared = out.some((o) => o !== c && o.title === c.title);
     c.chip = shared && c.fullPath ? cutMiddle(c.fullPath, PROJECT_CHIP_MAX) : cutText(c.title, PROJECT_CHIP_MAX);
   }
+  // Two folders whose cut paths still read the same: show the start of the path on the chip, and
+  // the whole path in the menu, so they never look alike.
+  for (const c of out) {
+    if (c.key === null || !c.fullPath) continue;
+    const twins = out.filter((o) => o.key !== null && o.fullPath);
+    if (twins.some((o) => o !== c && o.detail === c.detail)) c.detail = c.fullPath;
+    if (twins.some((o) => o !== c && o.chip === c.chip)) c.chip = cutText(c.fullPath, PROJECT_CHIP_MAX);
+  }
+  for (const c of out) {
+    if (c.key === null || !c.fullPath) continue;
+    if (out.some((o) => o !== c && o.key !== null && o.chip === c.chip)) c.chip = c.fullPath;
+  }
   return out;
 }
 
