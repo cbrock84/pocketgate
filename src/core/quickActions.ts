@@ -44,6 +44,11 @@ export function shortcutAction(type: unknown): QuickAction | null {
 export interface QuickHandoff {
   give(action: QuickAction): void;
   take(): QuickAction | null;
+  /**
+   * Drop an action not yet taken. Called when the gateway changes (D102): an
+   * action chosen while one gateway was open is not carried to another.
+   */
+  clear(): void;
   /** Called after each give, so a Chats list already on screen can take it. Returns the unsubscribe. */
   subscribe(listener: () => void): () => void;
 }
@@ -60,6 +65,9 @@ export function createQuickHandoff(): QuickHandoff {
       const a = held;
       held = null;
       return a;
+    },
+    clear() {
+      held = null;
     },
     subscribe(listener) {
       listeners.add(listener);

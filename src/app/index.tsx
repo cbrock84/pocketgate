@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { hostOf } from '../core/gatewayBook';
+import { bookIsFull, GATEWAY_LIMIT_MESSAGE, hostOf } from '../core/gatewayBook';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { GateGlyph } from '../ui/GateGlyph';
@@ -66,7 +66,7 @@ export default function Welcome() {
         <Button
           label={book.gateways.length > 0 ? 'Add another gateway' : 'Connect my gateway'}
           variant={book.gateways.length > 0 ? 'secondary' : undefined}
-          onPress={() => router.push('/connect')}
+          onPress={() => (bookIsFull(book) ? setError(GATEWAY_LIMIT_MESSAGE) : router.push('/connect'))}
         />
         <Button
           label="Try the demo"

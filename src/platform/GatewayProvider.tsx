@@ -12,12 +12,16 @@ import { DemoGateway } from '../core/demoGateway';
 import type { Gateway } from '../core/gateway';
 import {
   activeGateway,
+  canSaveGateway,
   emptyBook,
   enterDemo,
   forgetGateway,
+  GATEWAY_LIMIT_MESSAGE,
+  gatewayScope,
   hostOf,
   leave,
   renameGateway,
+  sameConnection,
   setAlertId,
   saveGateway,
   switchGateway,
@@ -31,9 +35,10 @@ import type { OpenSocket } from '../core/rpcSocket';
 import { loadAllowLock } from './allowLock';
 import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
 import { clearCookies } from './cookies';
-import { clearDrafts, draftStoreFor } from './draftStore';
-import { clearMarks, marksStoreFor } from './marksStore';
-import { loadBook, saveBook } from './profileStore';
+import { draftStoreFor } from './draftStore';
+import { marksStoreFor } from './marksStore';
+import { forgetGatewayData, loadBook, saveBook } from './profileStore';
+import { clearPendingQuick } from './quickActions';
 
 // expo/fetch streams response bodies on iOS and Android; the global fetch does not.
 // Every gateway request refuses redirects (D31); the sign-in step that needs one asks for 'manual'.
@@ -71,14 +76,19 @@ interface GatewayContextValue {
   state: GatewayState;
   /** Every saved gateway, for the switcher (D10). */
   book: GatewayBook;
-  /** Save a tested gateway and switch to it. */
-  /** With an `id`, the saved gateway with that id is replaced. */
+  /**
+   * Save a tested gateway and switch to it. With an `id`, the saved gateway
+   * with that id is replaced. Rejects with GATEWAY_LIMIT_MESSAGE when it would
+   * be a fifth gateway (D102).
+   */
   connect(input: Omit<SavedGateway, 'id'> & { id?: string }): Promise<void>;
+  /** Close the gateway in use and open another (D102). */
   switchTo(id: string): Promise<void>;
   rename(id: string, name: string): Promise<void>;
-  /** Remember the alert id a host's Pocketgate plugin uses (D59). */
+  /** Remember the alert id a gateway's Pocketgate plugin uses (D59). */
   rememberAlertId(id: string, alertId: string): Promise<void>;
-  forget(id: string): Promise<void>;
+  /** Forget a gateway; forgetting the one in use opens the first one left. Resolves to the new book. */
+  forget(id: string): Promise<GatewayBook>;
   enterDemo(): Promise<void>;
   /** Leave the gateway in use (or demo mode); saved gateways stay saved. */
   signOut(): Promise<void>;
@@ -102,10 +112,7 @@ function stateFor(book: GatewayBook, onRenew: OnRenew): GatewayState {
 /** Same gateway in use: keep its open streams. */
 function sameTarget(a: GatewayState, book: GatewayBook): boolean {
   if (a.status !== 'ready') return false;
-  if (a.profile.mode === 'demo') return book.demo;
-  const next = activeGateway(book);
-  const cur = a.profile.gateway;
-  return !!next && next.id === cur.id && next.secret === cur.secret && next.baseUrl === cur.baseUrl && next.transport === cur.transport;
+  return sameConnection(a.profile.mode === 'demo' ? 'demo' : a.profile.gateway, book);
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
@@ -195,10 +202,13 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
           ? { ...prev, profile: { mode: 'hermes', gateway: activeGateway(next)! } }
           : prev;
       }
+      // Another gateway (D102): the old one's streams, socket and in-memory transcripts close
+      // before the new one opens, and a quick action meant for the old one is dropped.
       if (prev.status === 'ready') {
         prev.chats.dispose();
         prev.gateway.dispose?.();
       }
+      clearPendingQuick();
       return stateFor(next, onRenew);
     });
   }, [onRenew]);
@@ -207,7 +217,10 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     () => ({
       state,
       book,
-      connect: (input) => commit(saveGateway(bookRef.current, input)),
+      connect: (input) =>
+        canSaveGateway(bookRef.current, input)
+          ? commit(saveGateway(bookRef.current, input))
+          : Promise.reject(new Error(GATEWAY_LIMIT_MESSAGE)),
       switchTo: (id) => commit(switchGateway(bookRef.current, id)),
       rename: (id, name) => commit(renameGateway(bookRef.current, id, name)),
       rememberAlertId: (id, alertId) => {
@@ -215,16 +228,17 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
         if (!g || g.alertId === alertId) return Promise.resolve();
         return commit(setAlertId(bookRef.current, id, alertId));
       },
-      forget: (id) => {
+      forget: async (id) => {
         // A signed-in dashboard also ends this device's session on the server, best effort.
         const g = bookRef.current.gateways.find((x) => x.id === id);
         if (g?.login) {
           const tokens = { accessToken: g.secret, refreshToken: g.login.refreshToken, provider: g.login.provider };
           void revokeSession({ baseUrl: g.baseUrl, fetch: streamingFetch, tokens });
         }
-        clearDrafts(id);
-        clearMarks(id);
-        return commit(forgetGateway(bookRef.current, id));
+        forgetGatewayData(id);
+        const next = forgetGateway(bookRef.current, id);
+        await commit(next);
+        return next;
       },
       enterDemo: () => commit(enterDemo(bookRef.current)),
       signOut: () => commit(leave(bookRef.current)),
@@ -254,6 +268,16 @@ export function useChats(): ChatStore {
   const { chats } = state;
   useSyncExternalStore(chats.subscribe, chats.getVersion);
   return chats;
+}
+
+/**
+ * What the app is connected to: a gateway id, 'demo', or null. Screens keyed
+ * on it start over when the gateway changes, so nothing from one gateway is
+ * shown, or sent, on another (D102).
+ */
+export function useGatewayScope(): string | null {
+  const { book, state } = useGatewayContext();
+  return state.status === 'ready' ? gatewayScope(book) : null;
 }
 
 /** Host shown in the approval sheet's "Where" row. */

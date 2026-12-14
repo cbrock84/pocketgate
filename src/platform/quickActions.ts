@@ -23,6 +23,10 @@ export function setPendingQuick(action: QuickAction): void {
 export function takePendingQuick(): QuickAction | null {
   return handoff.take();
 }
+/** Drop an action not yet taken, when the gateway changes (D102). */
+export function clearPendingQuick(): void {
+  handoff.clear();
+}
 /** Tells a Chats list already on screen that an action is waiting. Returns the unsubscribe. */
 export function onPendingQuick(listener: () => void): () => void {
   return handoff.subscribe(listener);

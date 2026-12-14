@@ -103,7 +103,7 @@
       "status": "in-progress",
       "summary": "Stop switching. Chats and everything waiting on you, from every host, in one place. Each still runs on its own host.",
       "items": [
-        { "title": "Keep up to four gateways connected at once", "status": "planned" },
+        { "title": "Keep up to four gateways connected at once", "status": "in-progress" },
         { "title": "One Needs you list and one Chats list across hosts, each row marked with its host", "status": "planned" },
         { "title": "Every approval names the host it will run on", "status": "planned" },
         { "title": "Profiles on each host, and all profiles' chats together", "status": "planned" },

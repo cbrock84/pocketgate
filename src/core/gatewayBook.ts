@@ -35,6 +35,31 @@ export interface GatewayBook {
 
 export const emptyBook: GatewayBook = { gateways: [], activeId: null, demo: false };
 
+/** The most gateways one device keeps (1.3, D102). */
+export const MAX_GATEWAYS = 4;
+
+/** Shown when a fifth gateway is added. */
+export const GATEWAY_LIMIT_MESSAGE = `Pocketgate keeps up to ${MAX_GATEWAYS} gateways. Remove one in Settings to add another.`;
+
+/** The saved entry a save would replace: the same id, or else the same address. */
+function entryFor(book: GatewayBook, input: { id?: string; baseUrl: string }): SavedGateway | undefined {
+  return book.gateways.find((g) => g.id === input.id) ?? book.gateways.find((g) => g.baseUrl === input.baseUrl);
+}
+
+/**
+ * Whether a save fits under the cap. Replacing a saved entry always fits, so a
+ * book that already holds more than the cap (saved before it existed) keeps
+ * every entry and can still sign in again or change an address.
+ */
+export function canSaveGateway(book: GatewayBook, input: { id?: string; baseUrl: string }): boolean {
+  return entryFor(book, input) !== undefined || book.gateways.length < MAX_GATEWAYS;
+}
+
+/** Whether "Add a gateway" can lead anywhere. */
+export function bookIsFull(book: GatewayBook): boolean {
+  return book.gateways.length >= MAX_GATEWAYS;
+}
+
 export function hostOf(baseUrl: string): string {
   return baseUrl.replace(/^https?:\/\//i, '').split('/')[0] ?? baseUrl;
 }
@@ -48,9 +73,14 @@ export function activeGateway(book: GatewayBook): SavedGateway | null {
   return book.gateways.find((g) => g.id === book.activeId) ?? null;
 }
 
-/** Save a gateway and switch to it. The same address replaces its old entry, keeping its id. */
+/**
+ * Save a gateway and switch to it. The same address replaces its old entry,
+ * keeping its id. A new entry past the cap changes nothing (check
+ * `canSaveGateway` first to say why).
+ */
 export function saveGateway(book: GatewayBook, input: Omit<SavedGateway, 'id'> & { id?: string }): GatewayBook {
-  const existing = book.gateways.find((g) => g.id === input.id || g.baseUrl === input.baseUrl);
+  if (!canSaveGateway(book, input)) return book;
+  const existing = entryFor(book, input);
   const name = input.name.trim() || existing?.name || hostOf(input.baseUrl);
   const alertId = input.alertId ?? existing?.alertId;
   const entry: SavedGateway = { ...input, id: existing?.id ?? input.id ?? newGatewayId(), name, ...(alertId ? { alertId } : {}) };
@@ -79,10 +109,49 @@ export function renameGateway(book: GatewayBook, id: string, name: string): Gate
   return { ...book, gateways: book.gateways.map((g) => (g.id === id ? { ...g, name: trimmed } : g)) };
 }
 
-/** Forget a gateway and its secret. Forgetting the one in use signs out of it, not into another. */
+/**
+ * Forget a gateway and its secret. Forgetting the one in use opens the first
+ * gateway still saved, or none when it was the last (D102).
+ */
 export function forgetGateway(book: GatewayBook, id: string): GatewayBook {
   const gateways = book.gateways.filter((g) => g.id !== id);
-  return { gateways, activeId: book.activeId === id ? null : book.activeId, demo: book.demo };
+  const activeId = book.activeId === id ? (gateways[0]?.id ?? null) : book.activeId;
+  return { gateways, activeId, demo: book.demo };
+}
+
+/**
+ * What the app is connected to: `'demo'`, a gateway id, or null when signed
+ * out. Screens that hold one gateway's chats start over when this changes.
+ */
+export function gatewayScope(book: GatewayBook): string | null {
+  if (book.demo) return 'demo';
+  return activeGateway(book)?.id ?? null;
+}
+
+/**
+ * Whether `next` keeps the connection `current` has open, so its streams can
+ * stay. A rename or a new alert id keeps it; another gateway, demo mode, or a
+ * new address, key or kind closes it.
+ */
+export function sameConnection(current: SavedGateway | 'demo' | null, next: GatewayBook): boolean {
+  if (current === null) return false;
+  if (current === 'demo') return next.demo;
+  const g = activeGateway(next);
+  return !!g && g.id === current.id && g.secret === current.secret && g.baseUrl === current.baseUrl && g.transport === current.transport;
+}
+
+/**
+ * The plain-storage keys that hold one gateway's chats-side data on the
+ * phone: unsent drafts (D22), Done marks (D87) and pins (1.2.x). Each name
+ * carries the gateway id, so two gateways never read each other's. The names
+ * are the ones earlier builds wrote; changing one would orphan what is saved.
+ */
+export function gatewayDataKeys(gatewayId: string): { drafts: string; done: string; pins: string } {
+  return {
+    drafts: `pocketgate.drafts.${gatewayId}`,
+    done: `pocketgate.done.${gatewayId}`,
+    pins: `pocketgate.pins.${gatewayId}`,
+  };
 }
 
 export function enterDemo(book: GatewayBook): GatewayBook {

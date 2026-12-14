@@ -1,14 +1,15 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { DraftStore } from '../core/chatStore';
+import { gatewayDataKeys } from '../core/gatewayBook';
 
 /**
  * Unsent message text, kept on the phone between launches (D22). Plain storage
  * is right for this: a draft is not a credential, and the keychain is not a
- * place for arbitrary text. Kept per gateway so two servers never mix.
+ * place for arbitrary text. Kept per gateway so two gateways never mix.
  */
 export function draftStoreFor(gatewayId: string): DraftStore {
-  const key = `pocketgate.drafts.${gatewayId}`;
+  const key = gatewayDataKeys(gatewayId).drafts;
   return {
     async load() {
       try {
@@ -27,9 +28,4 @@ export function draftStoreFor(gatewayId: string): DraftStore {
       void task.catch(() => undefined);
     },
   };
-}
-
-/** Forget a gateway's drafts when the gateway itself is forgotten. */
-export function clearDrafts(gatewayId: string): void {
-  void AsyncStorage.removeItem(`pocketgate.drafts.${gatewayId}`).catch(() => undefined);
 }

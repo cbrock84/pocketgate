@@ -1,7 +1,7 @@
 import { MenuView } from '@react-native-menu/menu';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { AccessibilityInfo, ActivityIndicator, Alert, Animated, findNodeHandle, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -12,6 +12,7 @@ import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { ChatStatus } from '../core/chatStore';
 import type { SessionSummary } from '../core/gateway';
 import { revealHidden } from '../core/hiddenText';
+import { hostOf } from '../core/gatewayBook';
 import { canHideList, listShown, SIDEBAR_WIDTH } from '../core/layout';
 import { rowPreview } from '../core/rowPreview';
 import { UpdateNoticeLine, useUpdateNotices } from '../ui/UpdateNotices';
@@ -20,7 +21,7 @@ import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
 import { setListHidden, useListHidden } from '../platform/listHidden';
 import { onPendingQuick, takePendingQuick } from '../platform/quickActions';
-import { useChats, useGateway, useGatewayContext } from '../platform/GatewayProvider';
+import { useChats, useGateway, useGatewayContext, useGatewayScope } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { ChatPane } from '../ui/ChatPane';
 import { GateGlyph } from '../ui/GateGlyph';
@@ -51,7 +52,17 @@ type ListRow = { kind: 'header'; id: string; title: string } | { kind: 'item'; i
  * threshold either way (rotation, Split View, Stage Manager, folding) keeps
  * the same chat open.
  */
+/**
+ * Keyed on the gateway in use (D102): a switch starts the list over, so the
+ * open chat, search and anything else held here from one gateway is never
+ * shown on, or sent to, another.
+ */
 export default function Sessions() {
+  const scope = useGatewayScope();
+  return <ChatsScreen key={scope ?? 'none'} />;
+}
+
+function ChatsScreen() {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -407,7 +418,9 @@ export default function Sessions() {
         <Text accessibilityRole="header" style={styles.largeTitle} maxFontSizeMultiplier={1.5}>
           Chats
         </Text>
-        <StatusPill demo={gateway.kind === 'demo'} name={gatewayName} reconnecting={chats.anyReconnecting()} />
+        <GatewaySwitcher>
+          <StatusPill demo={gateway.kind === 'demo'} name={gatewayName} reconnecting={chats.anyReconnecting()} />
+        </GatewaySwitcher>
       </View>
       {canSearch ? (
         <TextInput
@@ -742,6 +755,50 @@ function SessionRow({
   );
 }
 
+/**
+ * The gateway name in the Chats header opens a menu of the saved gateways
+ * (D102). Choosing one closes this gateway's connection and opens that one.
+ */
+function GatewaySwitcher({ children }: { children: ReactNode }) {
+  const styles = useStyles();
+  const { book, state, switchTo } = useGatewayContext();
+  if (book.gateways.length === 0) return <>{children}</>;
+  const activeId = state.status === 'ready' && state.profile.mode === 'hermes' ? state.profile.gateway.id : null;
+  const current = book.gateways.find((g) => g.id === activeId);
+  return (
+    <MenuView
+      title="Gateway"
+      actions={[
+        ...book.gateways.map((g) => ({
+          id: `gateway.${g.id}`,
+          title: g.name,
+          subtitle: hostOf(g.baseUrl),
+          state: g.id === activeId ? ('on' as const) : ('off' as const),
+        })),
+        { id: 'manage', title: 'Manage gateways', image: 'slider.horizontal.3' },
+      ]}
+      onPressAction={({ nativeEvent }) => {
+        const id = nativeEvent.event;
+        if (id === 'manage') return router.push('/settings');
+        const target = id.startsWith('gateway.') ? id.slice('gateway.'.length) : null;
+        if (!target || target === activeId) return;
+        haptic.tap();
+        switchTo(target).catch(() => Alert.alert('Not switched', 'Couldn’t open that gateway. Unlock this device and try again.'));
+      }}
+    >
+      <View
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={current ? `Gateway: ${current.name}` : 'Gateway'}
+        accessibilityHint="Opens a menu to switch gateways"
+        style={styles.pillTarget}
+      >
+        {children}
+      </View>
+    </MenuView>
+  );
+}
+
 function StatusPill({ demo, name, reconnecting }: { demo: boolean; name: string | null; reconnecting: boolean }) {
   const styles = useStyles();
   const t = useTheme();
@@ -809,6 +866,7 @@ const useStyles = themed((t) =>
     borderRadius: 12,
     backgroundColor: t.raised,
   },
+  pillTarget: { minHeight: 44, justifyContent: 'center' },
   pillDot: { width: 7, height: 7, borderRadius: 4 },
   pillText: { fontFamily: font.semibold, fontSize: 13, color: t.muted, maxWidth: 200, flexShrink: 1 },
   section: { gap: 8 },

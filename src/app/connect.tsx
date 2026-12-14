@@ -6,7 +6,7 @@ import { KeyboardAvoidingView, LayoutAnimation, Platform, Pressable, ScrollView,
 
 import { signIn, type DashboardTokens } from '../core/dashboardAuth';
 import { detectTransport } from '../core/detect';
-import type { SavedGateway } from '../core/gatewayBook';
+import { canSaveGateway, GATEWAY_LIMIT_MESSAGE, type SavedGateway } from '../core/gatewayBook';
 import { hasPairingParams, outsideLinkNotice, parsePairing, reviewPairing, type Pairing } from '../core/pairing';
 import { normalizeBaseUrl } from '../core/url';
 import { gatewayFor, pkce, streamingFetch, useGatewayContext } from '../platform/GatewayProvider';
@@ -99,6 +99,8 @@ export default function Connect() {
   /** D14: a scanned or pasted code. Nothing to type. */
   function applyPairing(p: Pairing) {
     return run(async () => {
+      // D102: a fifth gateway is refused before anything is sent, so no sign-in is left unused on it.
+      if (!canSaveGateway(book, { baseUrl: p.baseUrl })) return setMessage(GATEWAY_LIMIT_MESSAGE);
       if (p.kind === 'tokens') {
         return finish(
           {
@@ -184,6 +186,7 @@ export default function Connect() {
   function connectTyped() {
     const check = normalizeBaseUrl(address);
     if (!check.ok) return setMessage(check.message);
+    if (!canSaveGateway(book, { id: editing?.id, baseUrl: check.baseUrl })) return setMessage(GATEWAY_LIMIT_MESSAGE);
     if (needsSignIn && (username.trim() === '' || password === '')) return setMessage('Enter the username and password.');
     return run(async () => {
       // D11: the server says which kind it is; the person is never asked.

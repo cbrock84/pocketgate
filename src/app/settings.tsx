@@ -6,7 +6,7 @@ import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Te
 
 import { APPEARANCE_CHOICES } from '../core/appearance';
 import type { CheckStep } from '../core/gateway';
-import { hostOf, type SavedGateway } from '../core/gatewayBook';
+import { bookIsFull, GATEWAY_LIMIT_MESSAGE, gatewayScope, hostOf, type SavedGateway } from '../core/gatewayBook';
 import { READABLE_WIDTH } from '../core/layout';
 import { writeReviewUrl } from '../core/reviewPrompt';
 import { noteRateOpened } from '../platform/reviewPrompt';
@@ -88,8 +88,11 @@ export default function Settings() {
         text: g.login ? 'Sign out' : 'Forget',
         style: 'destructive',
         onPress: () =>
-          void forget(g.id).then(() => {
-            if (g.id === activeId) router.replace('/');
+          void forget(g.id).then((next) => {
+            if (g.id !== activeId) return;
+            // D102: the first gateway left opens in its place; with none left, the start screen.
+            if (gatewayScope(next)) router.dismissTo('/sessions');
+            else router.replace('/');
           }),
       },
     ]);
@@ -121,7 +124,10 @@ export default function Settings() {
                   onPress={() => {
                     if (active) return;
                     haptic.tap();
-                    void switchTo(g.id).then(() => router.replace('/sessions'));
+                    // The Chats list starts over for the new gateway (D102); go back to it rather than stack a second one.
+                    void switchTo(g.id)
+                      .then(() => router.dismissTo('/sessions'))
+                      .catch(() => Alert.alert('Not switched', 'Couldn’t open that gateway. Unlock this device and try again.'));
                   }}
                   style={styles.rowMain}
                 >
@@ -155,7 +161,11 @@ export default function Settings() {
             );
           })}
         </View>
-        <Button label="Add a gateway" variant="secondary" onPress={() => router.push('/connect')} />
+        <Button
+          label="Add a gateway"
+          variant="secondary"
+          onPress={() => (bookIsFull(book) ? Alert.alert('Gateway limit reached', GATEWAY_LIMIT_MESSAGE) : router.push('/connect'))}
+        />
         {profile?.mode === 'demo' ? (
           <Button label="Leave demo mode" variant="quiet" onPress={() => signOut().then(() => router.replace('/'))} />
         ) : null}

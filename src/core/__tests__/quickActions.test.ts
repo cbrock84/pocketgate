@@ -57,4 +57,13 @@ describe('createQuickHandoff', () => {
     expect(seen).toEqual(['needs-you', 'new-chat']);
     expect(h.take()).toBe('needs-you');
   });
+  it('drops an action not yet taken when the gateway changes (D102)', () => {
+    const h = createQuickHandoff();
+    h.give('new-chat');
+    h.clear();
+    expect(h.take()).toBeNull();
+    // Clearing leaves the slot usable for the next gateway.
+    h.give('needs-you');
+    expect(h.take()).toBe('needs-you');
+  });
 });
