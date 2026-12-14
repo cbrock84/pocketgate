@@ -193,7 +193,10 @@ function PanZoom({ uri, label, reduceMotion, fade, onClose, onError }: Props) {
     };
     let lastTap: { at: number; x: number; y: number } | null = null;
 
+    // Counts every set(), so a value read back after a stop can tell whether the finger has moved the picture since.
+    let sets = 0;
     const set = (t: Transform) => {
+      sets++;
       now.current = t;
       scale.setValue(t.scale);
       tx.setValue(t.x);
@@ -237,13 +240,30 @@ function PanZoom({ uri, label, reduceMotion, fade, onClose, onError }: Props) {
       onPanResponderGrant: (e) => {
         g.moved = false;
         g.at = Date.now();
+        // A finger landing mid-settle catches the picture where it is, not where it was heading.
+        // With the native driver the stopped value comes back a moment later, so it is applied
+        // only if nothing has moved the picture since.
+        const before = sets;
+        const seed = (key: keyof Transform) => (value: number) => {
+          if (sets !== before) return;
+          now.current = { ...now.current, [key]: value };
+          g.start = { ...g.start, [key]: value };
+          if (key === 'scale' && g.mode !== 'pinch') g.mode = value > MIN_SCALE + 0.01 ? 'pan' : 'close';
+        };
+        scale.stopAnimation(seed('scale'));
+        tx.stopAnimation(seed('x'));
+        ty.stopAnimation(seed('y'));
         begin(e);
       },
       onPanResponderMove: (e) => {
         const touches = e.nativeEvent.touches;
         // A second finger landing, or one lifting, starts over from where the picture is.
         if ((touches.length >= 2) !== (g.mode === 'pinch')) {
-          if (g.mode === 'close') set(IDENTITY);
+          if (g.mode === 'close') {
+            // The picture snaps back to rest, so the backdrop does too.
+            set(IDENTITY);
+            fade.setValue(1);
+          }
           begin(e);
         }
         const { view: v, content: c } = live.current;

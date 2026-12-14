@@ -4,7 +4,7 @@ import { ActivityIndicator, Alert, Image, Platform, Pressable, ScrollView, Style
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { fileKind, formatSize, splitRel, type FileContent } from '../core/chatFiles';
-import { decodedDataUrlBytes, PDF_PREVIEW_MAX_BYTES } from '../core/localMedia';
+import { decodedDataUrlBytes, pdfBase64Body, PDF_PREVIEW_MAX_BYTES } from '../core/localMedia';
 import { useGateway } from '../platform/GatewayProvider';
 import { removePdfPreview, writePdfPreview } from '../platform/pdfPreview';
 import { saveCopy } from '../platform/saveFile';
@@ -23,6 +23,7 @@ type Loaded =
   | { kind: 'pdf'; uri: string; folder: string }
   | { kind: 'too-large'; size: number }
   | { kind: 'android-pdf' }
+  | { kind: 'not-pdf' }
   | { kind: 'error'; message: string };
 
 /**
@@ -55,6 +56,8 @@ export default function FileViewer() {
         if (!live) return;
         const size = decodedDataUrlBytes(url);
         if (size === null) return fail(new Error('The gateway sent the file in a form Pocketgate can’t read.'));
+        // Only bytes that begin with %PDF- go to the system's PDF view, whatever the file is called.
+        if (pdfBase64Body(url) === null) return setLoaded({ kind: 'not-pdf' });
         if (size > PDF_PREVIEW_MAX_BYTES) return setLoaded({ kind: 'too-large', size });
         try {
           const copy = writePdfPreview(name, url);
@@ -134,13 +137,15 @@ function Body({ loaded, kind, name, bottom, onSave }: { loaded: Loaded | null; k
       </View>
     );
   }
-  if (loaded.kind === 'too-large' || loaded.kind === 'android-pdf') {
+  if (loaded.kind === 'too-large' || loaded.kind === 'android-pdf' || loaded.kind === 'not-pdf') {
     return (
       <View style={[styles.pad, styles.binary]}>
         <Text style={styles.body}>
           {loaded.kind === 'too-large'
             ? `Too large to preview here (${formatSize(loaded.size)}). Save a copy to open it.`
-            : 'PDF preview is on iPhone and iPad. Save a copy to open it.'}
+            : loaded.kind === 'not-pdf'
+              ? 'This file isn’t a PDF. Save a copy to open it.'
+              : 'PDF preview is on iPhone and iPad. Save a copy to open it.'}
         </Text>
         {onSave ? (
           <Pressable accessibilityRole="button" onPress={onSave} style={({ pressed }) => [styles.button, pressed && { opacity: 0.7 }]}>
@@ -208,7 +213,10 @@ function ImageView({ uri, name, canSave, onSave }: { uri: string; name: string; 
       label: name ? `Picture ${name}` : 'Picture from the chat’s folder',
       save: canSave ? () => saveCopy(name || 'picture', uri) : undefined,
     });
-    if (!id) return;
+    if (!id) {
+      Alert.alert('This picture can’t open full screen.');
+      return;
+    }
     haptic.tap();
     router.push({ pathname: '/image', params: { id } });
   };

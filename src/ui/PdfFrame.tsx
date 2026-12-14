@@ -36,6 +36,8 @@ export function PdfFrame({ uri, folder, title }: { uri: string; folder: string; 
       thirdPartyCookiesEnabled={false}
       sharedCookiesEnabled={false}
       domStorageEnabled={false}
+      allowFileAccessFromFileURLs={false}
+      allowUniversalAccessFromFileURLs={false}
     />
   );
 }

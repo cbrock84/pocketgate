@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { decodedDataUrlBytes, isLocalImageUri, PDF_PREVIEW_MAX_BYTES, pdfNavigationAllowed, previewFileName } from '../localMedia';
+import { decodedDataUrlBytes, isLocalImageUri, pdfBase64Body, PDF_PREVIEW_MAX_BYTES, pdfNavigationAllowed, previewFileName } from '../localMedia';
 
 describe('decodedDataUrlBytes', () => {
   it('counts the bytes base64 stands for, padding left out', () => {
@@ -107,5 +107,35 @@ describe('isLocalImageUri', () => {
     expect(isLocalImageUri('content://media/1')).toBe(false);
     expect(isLocalImageUri('data:text/html,<b>')).toBe(false);
     expect(isLocalImageUri('')).toBe(false);
+  });
+});
+
+describe('pdfBase64Body', () => {
+  // "%PDF-1.7\n" in base64.
+  const PDF = 'JVBERi0xLjcK';
+
+  it('returns the body of a base64 data URL whose bytes begin with %PDF-', () => {
+    expect(pdfBase64Body(`data:application/pdf;base64,${PDF}`)).toBe(PDF);
+    expect(pdfBase64Body(`data:application/pdf;name=a.pdf;BASE64,${PDF}`)).toBe(PDF);
+    // The label does not decide: the bytes do.
+    expect(pdfBase64Body(`data:application/octet-stream;base64,${PDF}`)).toBe(PDF);
+  });
+
+  it('refuses bytes that are not a PDF, even when labelled one', () => {
+    expect(pdfBase64Body('data:application/pdf;base64,PGh0bWw+')).toBeNull(); // "<html>"
+    expect(pdfBase64Body('data:application/pdf;base64,JVBERg==')).toBeNull(); // "%PDF" without the dash
+    expect(pdfBase64Body('data:application/pdf;base64,')).toBeNull();
+  });
+
+  it('refuses a data URL that is not base64', () => {
+    expect(pdfBase64Body('data:application/pdf,%25PDF-1.7')).toBeNull();
+    expect(pdfBase64Body(`data:application/pdf,${PDF}`)).toBeNull();
+    expect(pdfBase64Body(`data:application/pdf;base64x,${PDF}`)).toBeNull();
+  });
+
+  it('refuses anything that is not a data URL', () => {
+    expect(pdfBase64Body(`file:///tmp/a.pdf;base64,${PDF}`)).toBeNull();
+    expect(pdfBase64Body(`data:application/pdf;base64${PDF}`)).toBeNull();
+    expect(pdfBase64Body('')).toBeNull();
   });
 });

@@ -1,8 +1,7 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
-import { parseDataUrl } from '../core/chatFiles';
-import { previewFileName } from '../core/localMedia';
+import { pdfBase64Body, previewFileName } from '../core/localMedia';
 
 /**
  * Temporary copies of gateway PDFs for the preview on iPhone and iPad (1.2.x).
@@ -28,17 +27,30 @@ export function purgePdfPreviews(): void {
 
 let made = 0;
 
-/** Write a PDF from a data: URL to the preview folder. Returns the file's address and the folder's, which the view may read. */
+/**
+ * Write a PDF from a base64 data: URL to the preview folder. Returns the file's
+ * address and the folder's, which the view may read. Throws, writing nothing,
+ * unless the bytes begin with "%PDF-", so the system's PDF view is only ever
+ * handed a PDF; and a copy that fails partway is deleted, not left half written.
+ */
 export function writePdfPreview(name: string, dataUrl: string): { uri: string; folder: string } {
-  const parsed = parseDataUrl(dataUrl);
-  if (!parsed) throw new Error('The gateway sent the file in a form Pocketgate can’t read.');
+  const body = pdfBase64Body(dataUrl);
+  if (body === null) throw new Error('This file isn’t a PDF.');
   const dir = previewDir();
   dir.create({ intermediates: true, idempotent: true });
   const file = new File(dir, previewFileName(name, `${Date.now().toString(36)}${++made}`));
   if (file.exists) file.delete();
   file.create();
-  if (parsed.base64) file.writeSync(parsed.body, { encoding: 'base64' });
-  else file.writeSync(decodeURIComponent(parsed.body));
+  try {
+    file.writeSync(body, { encoding: 'base64' });
+  } catch (e) {
+    try {
+      if (file.exists) file.delete();
+    } catch {
+      // The launch sweep catches anything left.
+    }
+    throw e;
+  }
   return { uri: file.uri, folder: dir.uri };
 }
 

@@ -58,3 +58,21 @@ export function pdfNavigationAllowed(url: string, fileUri: string): boolean {
 export function isLocalImageUri(uri: string): boolean {
   return /^data:image\/[a-z0-9.+-]+[;,]/i.test(uri) || /^file:\/\/\//i.test(uri);
 }
+
+/** "%PDF-" in base64: every PDF begins with these five bytes. */
+const PDF_MAGIC_BASE64 = 'JVBERi0';
+
+/**
+ * The base64 body of a data: URL that holds a PDF, or null when it does not:
+ * not a data: URL, not base64, or bytes that don't begin with "%PDF-". Only
+ * such a body is written for the PDF preview, so a gateway that labels some
+ * other file .pdf never has it opened by the system's PDF view.
+ */
+export function pdfBase64Body(url: string): string | null {
+  if (!url.startsWith('data:')) return null;
+  const comma = url.indexOf(',');
+  if (comma < 0) return null;
+  if (!/;base64$/i.test(url.slice(5, comma))) return null;
+  const body = url.slice(comma + 1);
+  return body.startsWith(PDF_MAGIC_BASE64) ? body : null;
+}
