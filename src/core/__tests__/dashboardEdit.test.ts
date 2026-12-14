@@ -130,6 +130,35 @@ describe('dashboard edit and resend (1.2, D75)', () => {
     }
   });
 
+  it('reads the new chat again before branching it, when reading it back first failed', async () => {
+    const server = gatewayServer();
+    const resume = server.handlers['session.resume']!;
+    let swallowed = false;
+    server.handlers['session.resume'] = (p, sock) => {
+      if (p.session_id === 'local-2' && !swallowed) {
+        swallowed = true;
+        const push = sock.push.bind(sock);
+        sock.push = () => {
+          sock.push = push; // swallow this one answer, so the call times out
+        };
+      }
+      return resume(p, sock);
+    };
+    const methods: string[] = [];
+    server.handlers['session.mutate'] = (p) => {
+      methods.push(`mutate:${p.session_id}`);
+      return { session_id: p.session_id, operation: 'branch', revision: 8, branched_session_id: p.session_id === 'local-1' ? 'local-2' : 'local-3' };
+    };
+    server.handlers['session.branch'] = () => {
+      methods.push('branch');
+      return { session_id: 'legacy-child' };
+    };
+    const c = client(server);
+    await c.forkChat('local-1', 4, 13);
+    await c.forkChat('local-2', 2, 13);
+    expect(methods).toEqual(['mutate:local-1', 'mutate:local-2']);
+  });
+
   it('says the gateway can\'t branch, and hides Branch, when session.mutate is missing (-32601)', async () => {
     const server = gatewayServer();
     delete server.handlers['session.mutate'];

@@ -894,7 +894,8 @@ export class DashboardClient implements Gateway {
     } catch {
       // Any failure here (a refusal, a timeout, a dropped connection) still leaves the chat made:
       // opening it beats an error the person would answer by tapping again into a duplicate.
-      this.runtimeIds.set(child, child); // The next send resumes it.
+      // Nothing is cached for it, so the next call resumes it and learns whether it is a gateway session
+      // (a cached id with no generation would send a later Branch down the legacy path).
     }
     return { sessionId: child, title };
   }
