@@ -8,13 +8,23 @@
  *
  * Alert text stays generic. The command can carry paths or secrets, and a
  * notification shows on the lock screen, so it is only shown inside the app.
+ *
+ * Every key and thread names the gateway as well as the chat (D121): two
+ * gateways' chats can share an id. 1.2 keyed an alert on the chat and item
+ * alone (`legacyAlertKey`); an alert it delivered is taken down when the same
+ * approval alerts again under its new key, so it never shows twice.
  */
 
 import type { PendingApproval, PendingPrompt } from './chatStore';
+import { rowKey, waitingKey } from './multiGateway';
 
 export interface ApprovalAlert {
-  /** Stable per approval, so the platform can replace or clear it. */
+  /** Stable per approval on its gateway, so the platform can replace or clear it. */
   key: string;
+  /** The key 1.2 gave the same approval, taken down before this one shows. */
+  replaces: string;
+  /** The gateway the approval waits on (a saved gateway's id, or 'demo'). */
+  gatewayId: string;
   sessionId: string;
   /** Alerts from one chat stack together (iOS thread, Android group). */
   thread: string;
@@ -39,18 +49,55 @@ export interface ApprovalSource {
   isMuted?(sessionId: string): boolean;
 }
 
-export function alertKey(p: { sessionId: string; itemId: string }): string {
+/** One approval or question on one gateway: the Needs you row's key (`waitingKey`). */
+export function alertKey(gatewayId: string, p: { sessionId: string; itemId: string }): string {
+  return waitingKey(gatewayId, p.sessionId, p.itemId);
+}
+
+/** The key 1.2 and earlier gave an alert, with no gateway in it. Only ever taken down, never shown. */
+export function legacyAlertKey(p: { sessionId: string; itemId: string }): string {
   return `${p.sessionId}:${p.itemId}`;
 }
 
-export function alertFor(p: PendingApproval | PendingPrompt): ApprovalAlert {
+export function alertFor(gatewayId: string, p: PendingApproval | PendingPrompt): ApprovalAlert {
   return {
-    key: alertKey(p),
+    key: alertKey(gatewayId, p),
+    replaces: legacyAlertKey(p),
+    gatewayId,
     sessionId: p.sessionId,
-    thread: `chat:${p.sessionId}`,
+    thread: `chat:${rowKey(gatewayId, p.sessionId)}`,
     title: 'Your agent is waiting for you',
     body: 'approval' in p ? 'A command needs your approval before it runs.' : 'It has a question it cannot go on without.',
   };
+}
+
+/** What a tapped approval alert does (D121). */
+export type AlertTap =
+  | { kind: 'open'; sessionId: string }
+  /** The alert's gateway is saved but not open: ask to switch (the `/alert` screen), then open the chat there. */
+  | { kind: 'switch'; gatewayId: string; sessionId: string }
+  | { kind: 'ignore' };
+
+/**
+ * Where a tapped approval alert goes. `data` is the alert's own data
+ * (`{ sessionId, gatewayId }`); `openGatewayId` is the gateway open now (a saved
+ * id, 'demo', or null); `savedIds` the gateways saved on this device.
+ *
+ * A chat id means nothing on another gateway, so it only ever opens on the
+ * gateway that raised the alert. An alert with no gateway is from 1.2, which
+ * only alerted for the gateway open, and opens there. A demo alert opens only
+ * in the demo; one from a gateway no longer saved goes nowhere.
+ */
+export function alertTapTarget(data: unknown, openGatewayId: string | null, savedIds: readonly string[]): AlertTap {
+  const ignore: AlertTap = { kind: 'ignore' };
+  const { sessionId, gatewayId } = (data ?? {}) as { sessionId?: unknown; gatewayId?: unknown };
+  if (typeof sessionId !== 'string' || sessionId === '') return ignore;
+  if (gatewayId === undefined) return openGatewayId === null ? ignore : { kind: 'open', sessionId };
+  // Not a gateway id: never matched against a null "nothing open".
+  if (typeof gatewayId !== 'string') return ignore;
+  if (gatewayId === openGatewayId) return { kind: 'open', sessionId };
+  if (gatewayId === 'demo' || !savedIds.includes(gatewayId)) return ignore;
+  return { kind: 'switch', gatewayId, sessionId };
 }
 
 export class ApprovalAlerts {
@@ -64,6 +111,8 @@ export class ApprovalAlerts {
   constructor(
     private readonly source: ApprovalSource,
     private readonly sink: AlertSink,
+    /** The gateway `source` belongs to (a saved gateway's id, or 'demo'), named in every key (D121). */
+    private readonly gatewayId: string,
   ) {}
 
   start(): void {
@@ -76,6 +125,16 @@ export class ApprovalAlerts {
     this.unsubscribe = null;
   }
 
+  /**
+   * Take down every alert this has delivered and still shows: its gateway is
+   * closing (signed out, switched or forgotten), so nothing from it waits here
+   * any more, and a tap would only ask to switch back.
+   */
+  takeDown(): void {
+    for (const key of this.alerted) this.sink.clear(key);
+    this.alerted.clear();
+  }
+
   setForeground(active: boolean): void {
     this.foreground = active;
     this.sync();
@@ -83,7 +142,7 @@ export class ApprovalAlerts {
 
   private sync(): void {
     const pending: (PendingApproval | PendingPrompt)[] = [...this.source.pendingApprovals(), ...(this.source.pendingPrompts?.() ?? [])];
-    const live = new Set(pending.map(alertKey));
+    const live = new Set(pending.map((p) => alertKey(this.gatewayId, p)));
     // The badge counts what waits, in front or not: answering in the app takes it down at once.
     if (pending.length !== this.badgeCount) {
       this.badgeCount = pending.length;
@@ -97,12 +156,15 @@ export class ApprovalAlerts {
     }
     if (this.foreground) return;
     for (const p of pending) {
-      const key = alertKey(p);
+      const key = alertKey(this.gatewayId, p);
       if (this.alerted.has(key)) continue;
       // Not marked as alerted: when the mute ends while it still waits, it alerts then.
       if (this.source.isMuted?.(p.sessionId)) continue;
       this.alerted.add(key);
-      this.sink.show(alertFor(p));
+      const alert = alertFor(this.gatewayId, p);
+      // An alert 1.2 delivered for this approval would otherwise stay beside the new one.
+      this.sink.clear(alert.replaces);
+      this.sink.show(alert);
     }
   }
 }

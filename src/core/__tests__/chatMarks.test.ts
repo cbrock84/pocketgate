@@ -197,7 +197,7 @@ describe('mute (D87)', () => {
     };
     const shown: ApprovalAlert[] = [];
     const badges: number[] = [];
-    const alerts = new ApprovalAlerts(source, { show: (a) => shown.push(a), clear: () => undefined, badge: (n) => badges.push(n) });
+    const alerts = new ApprovalAlerts(source, { show: (a) => shown.push(a), clear: () => undefined, badge: (n) => badges.push(n) }, 'gw-home');
     alerts.start();
     alerts.setForeground(false);
     pending = [

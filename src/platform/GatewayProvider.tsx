@@ -197,6 +197,9 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
   // Read by the alert tap handler, which must not re-open the chat already on screen.
   const pathRef = useRef('');
   pathRef.current = usePathname();
+  // A tapped alert from another gateway goes there only while it is still saved (D121).
+  const savedIdsRef = useRef<readonly string[]>([]);
+  savedIdsRef.current = book.gateways.map((g) => g.id);
 
   // Every change to the book goes through one queue (D102), each applied to the book as it is when its turn
   // comes; a different gateway closes the old one's streams, socket and transcripts first (src/core/gatewaySwitch.ts).
@@ -285,9 +288,11 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
 
   // A run waiting on an approval alerts the person once they leave the app (D12).
   // Permission is asked the first time an approval is on screen, with its reason in view.
+  // Each alert's key names the gateway its chats belong to (D121); a new chat store comes with every open.
+  const alertGateway = state.status === 'ready' ? (state.open.target === 'demo' ? 'demo' : state.open.target.id) : null;
   useEffect(() => {
-    if (!chats) return;
-    const stopAlerts = startApprovalAlerts(chats, () => pathRef.current);
+    if (!chats || alertGateway === null) return;
+    const stopAlerts = startApprovalAlerts(chats, alertGateway, () => pathRef.current, () => savedIdsRef.current);
     const unsubscribe = chats.subscribe(() => {
       if (AppState.currentState === 'active' && (chats.pendingApprovals().length > 0 || chats.pendingPrompts().length > 0)) void askForAlertsOnce();
     });
@@ -295,7 +300,7 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
       unsubscribe();
       stopAlerts();
     };
-  }, [chats]);
+  }, [chats, alertGateway]);
 
   const value = useMemo<GatewayContextValue>(() => {
     const shown: GatewayState = lockedOut ? { status: 'locked', reading: read.reading, canStartOver: offerStartOver(read) } : state;

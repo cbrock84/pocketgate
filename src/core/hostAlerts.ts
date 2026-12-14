@@ -185,10 +185,13 @@ export function installCommand(commit: string): string {
 
 const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
+const NOT_SAVED = 'This alert came from a gateway that is not saved on this device.';
+
 export type AlertLinkTarget = { gatewayId: string; sessionId: string | null } | { error: string };
 
 /**
- * Where a tapped alert link (`pocketgate://alert?g=<alert id>&s=<session>`) may go.
+ * Where a tapped alert link (`pocketgate://alert?g=<alert id>&s=<session>`), or a
+ * tapped approval alert from a gateway that is not open (`?gateway=<saved id>`), may go.
  * Anyone who can publish to the topic can forge one, so it only ever navigates:
  * to a saved gateway whose plugin uses that alert id, and to a chat id of a
  * plausible shape (the chat screen then loads it from that gateway). It never
@@ -198,9 +201,16 @@ export function alertLinkTarget(params: Record<string, string | string[] | undef
   const one = (v: string | string[] | undefined) => (typeof v === 'string' ? v : null);
   const g = one(params.g);
   const s = one(params.s);
+  // A tapped approval alert (D121) names its saved gateway by id: `/alert?gateway=<id>&s=<session>`.
+  const id = one(params.gateway);
+  if (id !== null) {
+    const saved = book.gateways.find((x) => x.id === id);
+    if (!saved) return { error: NOT_SAVED };
+    return { gatewayId: saved.id, sessionId: s && SESSION_ID.test(s) ? s : null };
+  }
   if (!g || !ALERT_ID.test(g)) return { error: 'This alert link is not one Pocketgate made.' };
   const gateway = book.gateways.find((x) => x.alertId === g);
-  if (!gateway) return { error: 'This alert came from a gateway that is not saved on this device.' };
+  if (!gateway) return { error: NOT_SAVED };
   return { gatewayId: gateway.id, sessionId: s && SESSION_ID.test(s) ? s : null };
 }
 

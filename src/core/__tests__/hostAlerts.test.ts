@@ -33,6 +33,16 @@ describe('alertLinkTarget', () => {
     expect(alertLinkTarget({ g: ID, s: '../x y' }, book)).toEqual({ gatewayId: book.gateways[1]!.id, sessionId: null });
     expect(alertLinkTarget({ g: ID, s: '..' }, book)).toEqual({ gatewayId: book.gateways[1]!.id, sessionId: null });
   });
+  it('a tapped approval alert from another gateway names the saved gateway itself (D121)', () => {
+    const book = bookWithAlerts();
+    const home = book.gateways[0]!.id;
+    expect(alertLinkTarget({ gateway: home, s: 'sess_1' }, book)).toEqual({ gatewayId: home, sessionId: 'sess_1' });
+    expect(alertLinkTarget({ gateway: home, s: '../x y' }, book)).toEqual({ gatewayId: home, sessionId: null });
+    expect(alertLinkTarget({ gateway: 'gw-gone', s: 'sess_1' }, book)).toHaveProperty('error');
+    expect(alertLinkTarget({ gateway: ['a', 'b'] }, book)).toHaveProperty('error');
+    // The demo is never a saved gateway to switch to.
+    expect(alertLinkTarget({ gateway: 'demo', s: 'sess_1' }, book)).toHaveProperty('error');
+  });
   it('refuses an unknown or malformed alert id', () => {
     const book = bookWithAlerts();
     expect(alertLinkTarget({ g: 'fedcba9876543210', s: 'a' }, book)).toHaveProperty('error');

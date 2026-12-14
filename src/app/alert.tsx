@@ -11,10 +11,12 @@ import { themed } from '../ui/theme';
  * Where a tapped host alert lands (D59): `pocketgate://alert?g=<alert id>&s=<chat>`.
  * The link only navigates. It picks the saved gateway whose plugin made it and
  * opens the chat, where Allow still needs the hold and, when on, Face ID.
+ * A tapped approval alert from a saved gateway that is not open comes here too,
+ * as `?gateway=<saved id>&s=<chat>` (D121), and is asked about the same way.
  */
 export default function AlertLink() {
   const styles = useStyles();
-  const params = useLocalSearchParams<{ g?: string; s?: string }>();
+  const params = useLocalSearchParams<{ g?: string; gateway?: string; s?: string }>();
   const { book, state, switchTo, openProblem } = useGatewayContext();
   const [problem, setProblem] = useState<string | null>(null);
   const [ask, setAsk] = useState<string | null>(null);
