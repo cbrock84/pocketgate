@@ -11,6 +11,12 @@
  * longer than a day. A muted chat still shows under Needs you and still counts
  * in the badge; only the alerts are held, and the host sends one when the mute
  * ends if the chat is still waiting.
+ *
+ * Pins live on the phone too (1.2.x). A pinned chat stays at the top of the
+ * Chats list in the order it was pinned, newest pin first, whatever happens in
+ * it; while it waits on the person it shows once, under Needs you, and goes
+ * back to its pinned place after. Done is not offered on a pinned chat. A pin
+ * is only a mark: pinning and unpinning never touch the chat on the gateway.
  */
 
 import type { SessionSummary } from './gateway';
@@ -19,6 +25,9 @@ import type { HostAlertsSource, HostMute } from './hostAlerts';
 export interface MarksStore {
   load(): Promise<Record<string, string>>;
   save(done: Record<string, string>): void;
+  /** Pinned chat ids, newest pin first. */
+  loadPins?(): Promise<string[]>;
+  savePins?(pins: readonly string[]): void;
 }
 
 /** What "nothing new happened" is measured against: when the chat last moved, and how long it is. */
@@ -48,6 +57,8 @@ export function muteSeconds(choice: MuteChoice, now: Date): number {
 
 export class ChatMarks {
   private done = new Map<string, string>();
+  /** Pinned chat ids, newest pin first. */
+  private pins: string[] = [];
   private mutes = new Map<string, number>();
   /** Whether the host's plugin can mute (null until asked). */
   private muteSupported: boolean | null = null;
@@ -69,16 +80,64 @@ export class ChatMarks {
       },
       () => undefined,
     );
+    store?.loadPins?.().then(
+      (saved) => {
+        // A pin made before the saved ones arrived stays on top.
+        const restored = saved.filter((id) => typeof id === 'string' && !this.pins.includes(id));
+        if (restored.length === 0) return;
+        this.pins = [...this.pins, ...restored];
+        this.onChange();
+      },
+      () => undefined,
+    );
   }
 
-  /** Done, unless something happened since it was marked or it waits on the person. */
+  isPinned = (sessionId: string): boolean => this.pins.includes(sessionId);
+
+  /** Pinned chat ids, newest pin first. */
+  pinnedIds(): readonly string[] {
+    return this.pins;
+  }
+
+  /**
+   * The pinned chats the gateway listed, in pin order, leaving out any that
+   * wait on the person: those show under Needs you instead, once.
+   */
+  pinned<T extends { id: string }>(sessions: readonly T[], waiting: (sessionId: string) => boolean): T[] {
+    const byId = new Map(sessions.map((s) => [s.id, s]));
+    const out: T[] = [];
+    for (const id of this.pins) {
+      const s = byId.get(id);
+      if (s && !waiting(id)) out.push(s);
+    }
+    return out;
+  }
+
+  /** Pin to the top. A Done chat stops being Done: the two never apply at once. */
+  pin(sessionId: string): void {
+    this.pins = [sessionId, ...this.pins.filter((id) => id !== sessionId)];
+    if (this.done.delete(sessionId)) this.store?.save(Object.fromEntries(this.done));
+    this.persistPins();
+  }
+
+  /** Only takes the pin off. The chat itself, on the phone and on the gateway, is left as it was. */
+  unpin(sessionId: string): void {
+    if (!this.pins.includes(sessionId)) return;
+    this.pins = this.pins.filter((id) => id !== sessionId);
+    this.persistPins();
+  }
+
+  /** Done, unless something happened since it was marked, it waits on the person, or it is pinned. */
   isDone(s: SessionSummary, waiting: boolean): boolean {
-    return !waiting && this.done.get(s.id) === activityMarker(s);
+    return !waiting && !this.isPinned(s.id) && this.done.get(s.id) === activityMarker(s);
   }
 
-  markDone(s: SessionSummary): void {
+  /** Mark Done. Refused (false) for a pinned chat, which stays where it was pinned. */
+  markDone(s: SessionSummary): boolean {
+    if (this.isPinned(s.id)) return false;
     this.done.set(s.id, activityMarker(s));
     this.persist();
+    return true;
   }
 
   undo(sessionId: string): void {
@@ -160,6 +219,11 @@ export class ChatMarks {
 
   private persist(): void {
     this.store?.save(Object.fromEntries(this.done));
+    this.onChange();
+  }
+
+  private persistPins(): void {
+    this.store?.savePins?.(this.pins);
     this.onChange();
   }
 }

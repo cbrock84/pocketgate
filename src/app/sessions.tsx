@@ -1,11 +1,12 @@
 import { MenuView } from '@react-native-menu/menu';
+import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MUTE_CHOICES, muteSeconds, mutedLabel, type MuteChoice } from '../core/chatMarks';
-import { shortWhen, withDayHeaders, type Grouped } from '../core/dayGroups';
+import { shortWhen, withDayHeaders } from '../core/dayGroups';
 import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { ChatStatus } from '../core/chatStore';
 import type { SessionSummary } from '../core/gateway';
@@ -21,6 +22,7 @@ import { Button } from '../ui/Button';
 import { ChatPane } from '../ui/ChatPane';
 import { GateGlyph } from '../ui/GateGlyph';
 import { haptic } from '../ui/haptics';
+import { ComposeIcon } from '../ui/Icons';
 import { useTextPrompt } from '../ui/TextPrompt';
 import { closeSwipeRows, SwipeRow, swipeJustHappened } from '../ui/SwipeRow';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
@@ -35,6 +37,9 @@ interface Selection {
   id: string;
   title: string;
 }
+
+/** A row of the Chats list: a section or day heading, or a chat. */
+type ListRow = { kind: 'header'; id: string; title: string } | { kind: 'item'; id: string; item: SessionSummary; pinned?: boolean };
 
 /**
  * The Chats list. On a wide window it is a sidebar with the open chat beside
@@ -81,6 +86,13 @@ export default function Sessions() {
   );
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A short "Copied chat ID" under the title: a copy from a menu has no button to change.
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SessionSummary[] | null>(null);
@@ -180,6 +192,8 @@ export default function Sessions() {
         onPress: () =>
           gateway.deleteSession(s.id).then(() => {
             if (selected?.id === s.id) setSelected(null);
+            // A deleted chat keeps no pin. (The other way round never happens: unpinning deletes nothing.)
+            chats.marks.unpin(s.id);
             return load();
           }, (e: Error) => setError(e.message)),
       },
@@ -211,8 +225,10 @@ export default function Sessions() {
   for (const id of waiting) if (!needs.some((n) => n.sessionId === id)) needs.push({ key: `waiting-${id}`, sessionId: id, detail: 'Is waiting for you', code: false, action: 'Open' });
   const pending = needs;
   const searching = results !== null;
+  // Pinned chats lead the list in pin order (1.2.x); one waiting on the person shows under Needs you instead, once.
+  const pinnedChats = searching ? [] : chats.marks.pinned(sessions ?? [], (id) => waiting.has(id));
   const doneChats = searching ? [] : (sessions ?? []).filter((s) => !waiting.has(s.id) && chats.marks.isDone(s, chats.statusOf(s.id) === 'needs'));
-  const rest = searching ? results : (sessions ?? []).filter((s) => !waiting.has(s.id) && !doneChats.includes(s));
+  const rest = searching ? results : (sessions ?? []).filter((s) => !waiting.has(s.id) && !doneChats.includes(s) && !chats.marks.isPinned(s.id));
 
   function markDone(s: SessionSummary) {
     // Needs you outranks Done (D87): a waiting chat is never tidied away.
@@ -220,8 +236,27 @@ export default function Sessions() {
       Alert.alert('This chat is waiting on you', 'Answer it first.');
       return;
     }
+    // Done is not offered on a pinned chat; the store refuses it too.
+    if (!chats.marks.markDone(s)) return;
     haptic.light();
-    chats.marks.markDone(s);
+  }
+
+  function togglePin(s: SessionSummary) {
+    haptic.light();
+    if (chats.marks.isPinned(s.id)) chats.marks.unpin(s.id);
+    else chats.marks.pin(s.id);
+  }
+
+  // The stored chat id, the one the app opens the chat by (not a run's id).
+  function copyId(s: SessionSummary) {
+    Clipboard.setStringAsync(s.id).then(
+      () => {
+        haptic.tap();
+        setCopied(true);
+        AccessibilityInfo.announceForAccessibility('Chat ID copied');
+      },
+      () => haptic.error(),
+    );
   }
 
   function mute(s: SessionSummary, choice: MuteChoice) {
@@ -239,9 +274,10 @@ export default function Sessions() {
     chats.marks.unmute(gateway.hostAlerts, s.id).catch((e: Error) => setError(e.message));
   }
 
-  const rowFor = (item: SessionSummary, done: boolean) => (
+  const rowFor = (item: SessionSummary, done: boolean, pinned = false) => (
     <SessionRow
       item={item}
+      pinned={pinned}
       title={titleOf(item.id)}
       status={chats.statusOf(item.id)}
       draft={chats.hasDraft(item.id)}
@@ -253,6 +289,8 @@ export default function Sessions() {
       onRename={() => rename(item)}
       onDelete={() => confirmDelete(item)}
       onDone={() => (done ? chats.marks.undo(item.id) : markDone(item))}
+      onPin={() => togglePin(item)}
+      onCopyId={() => copyId(item)}
       onMute={(choice) => mute(item, choice)}
       onUnmute={() => unmute(item)}
     />
@@ -282,7 +320,13 @@ export default function Sessions() {
           : null}
       </View>
     ) : undefined;
-  const rows: Grouped<SessionSummary>[] = searching ? rest.map((item) => ({ kind: 'item', id: item.id, item })) : withDayHeaders(rest, new Date());
+  const rows: ListRow[] = searching
+    ? rest.map((item) => ({ kind: 'item', id: item.id, item }))
+    : [
+        ...(pinnedChats.length > 0 ? [{ kind: 'header' as const, id: 'header-pinned', title: 'Pinned' }] : []),
+        ...pinnedChats.map((item) => ({ kind: 'item' as const, id: item.id, item, pinned: true })),
+        ...withDayHeaders(rest, new Date()),
+      ];
 
   const header = (
     <View style={styles.header}>
@@ -308,6 +352,11 @@ export default function Sessions() {
         />
       ) : null}
       <UpdateNoticeLine notices={updates} onPress={() => router.push('/settings')} />
+      {copied ? (
+        <Text accessibilityLiveRegion="polite" style={styles.copied}>
+          Copied chat ID
+        </Text>
+      ) : null}
       {error ? (
         <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.error}>
           {error}
@@ -333,7 +382,7 @@ export default function Sessions() {
           data={rows}
           keyExtractor={(r) => r.id}
           ListHeaderComponent={header}
-          contentContainerStyle={{ paddingBottom: 120 + insets.bottom }}
+          contentContainerStyle={{ paddingBottom: 24 + insets.bottom }}
           onScrollBeginDrag={closeSwipeRows}
           refreshControl={
             <RefreshControl
@@ -366,7 +415,7 @@ export default function Sessions() {
               </View>
             ) : undefined
           }
-          ItemSeparatorComponent={({ leadingItem }: { leadingItem: Grouped<SessionSummary> }) =>
+          ItemSeparatorComponent={({ leadingItem }: { leadingItem: ListRow }) =>
             leadingItem.kind === 'item' ? <View style={styles.separator} /> : null
           }
           renderItem={({ item: row }) =>
@@ -375,15 +424,12 @@ export default function Sessions() {
                 {row.title}
               </Text>
             ) : (
-              rowFor(row.item, false)
+              rowFor(row.item, false, row.pinned)
             )
           }
           ListFooterComponent={doneFooter}
         />
       )}
-      <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-        <Button label="New chat" busy={creatingChat} onPress={() => void newChat()} />
-      </View>
     </View>
   );
 
@@ -393,6 +439,17 @@ export default function Sessions() {
       <Stack.Screen
         options={{
           headerRight: () => (
+            <View style={styles.headerActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="New chat"
+              accessibilityState={{ busy: creatingChat, disabled: creatingChat }}
+              disabled={creatingChat}
+              onPress={() => void newChat()}
+              style={({ pressed }) => [styles.composeButton, pressed && styles.composePressed]}
+            >
+              {creatingChat ? <ActivityIndicator size="small" color={t.link} /> : <ComposeIcon color={t.link} size={23} />}
+            </Pressable>
             <MenuView
               actions={[
                 { id: 'new', title: 'New chat', image: 'square.and.pencil' },
@@ -423,6 +480,7 @@ export default function Sessions() {
                 </Text>
               </View>
             </MenuView>
+            </View>
           ),
         }}
       />
@@ -459,6 +517,7 @@ interface Need {
 
 function SessionRow({
   item,
+  pinned,
   title,
   preview,
   status,
@@ -470,10 +529,14 @@ function SessionRow({
   onRename,
   onDelete,
   onDone,
+  onPin,
+  onCopyId,
   onMute,
   onUnmute,
 }: {
   item: SessionSummary;
+  /** Pinned (1.2.x): Done is not offered, Unpin is. */
+  pinned: boolean;
   title: string | null;
   preview: string | null;
   status: ChatStatus | null;
@@ -485,6 +548,8 @@ function SessionRow({
   onRename?(): void;
   onDelete(): void;
   onDone(): void;
+  onPin(): void;
+  onCopyId(): void;
   onMute(choice: MuteChoice): void;
   onUnmute(): void;
 }) {
@@ -498,6 +563,8 @@ function SessionRow({
     if (id === 'delete') onDelete();
     else if (id === 'rename') onRename?.();
     else if (id === 'done') onDone();
+    else if (id === 'pin') onPin();
+    else if (id === 'copyId') onCopyId();
     else if (id === 'unmute') onUnmute();
     else if (id.startsWith('mute.')) onMute(id.slice('mute.'.length) as MuteChoice);
     else onOpen();
@@ -506,7 +573,7 @@ function SessionRow({
     // Swipe left for the quick path. Long press on touch, or a secondary click with a trackpad or mouse, opens a native menu.
     <SwipeRow
       actions={[
-        { label: done ? 'Not done' : 'Done', onPress: onDone },
+        pinned ? { label: 'Unpin', onPress: onPin } : { label: done ? 'Not done' : 'Done', onPress: onDone },
         { label: 'Delete', destructive: true, onPress: onDelete },
       ]}
     >
@@ -514,7 +581,8 @@ function SessionRow({
       shouldOpenOnLongPress
       actions={[
         { id: 'open', title: 'Open' },
-        { id: 'done', title: doneLabel, image: 'checkmark.circle' },
+        pinned ? { id: 'pin', title: 'Unpin', image: 'pin.slash' } : { id: 'pin', title: 'Pin', image: 'pin' },
+        ...(pinned ? [] : [{ id: 'done', title: doneLabel, image: 'checkmark.circle' }]),
         mutedUntil
           ? { id: 'unmute', title: 'Unmute alerts', image: 'bell' }
           : {
@@ -525,20 +593,23 @@ function SessionRow({
               subactions: MUTE_CHOICES.map((c) => ({ id: `mute.${c.id}`, title: c.label })),
             },
         ...(onRename ? [{ id: 'rename', title: 'Rename' }] : []),
+        { id: 'copyId', title: 'Copy chat ID', image: 'doc.on.doc' },
         { id: 'delete', title: 'Delete', attributes: { destructive: true } },
       ]}
       onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}
     >
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={[sessionRowLabel({ title, status, draft, when, preview }), muted].filter(Boolean).join(', ')}
+        accessibilityLabel={[sessionRowLabel({ title, status, draft, when, preview }), pinned ? 'pinned' : null, muted].filter(Boolean).join(', ')}
         accessibilityState={{ selected }}
         accessibilityActions={[
-          { name: 'done', label: done ? 'Not done' : 'Mark chat done' },
+          { name: 'pin', label: pinned ? 'Unpin chat' : 'Pin chat' },
+          ...(pinned ? [] : [{ name: 'done', label: done ? 'Not done' : 'Mark chat done' }]),
           ...(mutedUntil
             ? [{ name: 'unmute', label: 'Unmute alerts' }]
             : MUTE_CHOICES.map((c) => ({ name: `mute.${c.id}`, label: `Mute alerts ${c.label.toLowerCase()}` }))),
           ...(onRename ? [{ name: 'rename', label: 'Rename chat' }] : []),
+          { name: 'copyId', label: 'Copy chat ID' },
           { name: 'delete', label: 'Delete chat' },
         ]}
         onAccessibilityAction={(e) => pick(e.nativeEvent.actionName)}
@@ -631,7 +702,10 @@ const useStyles = themed((t) =>
   header: { paddingHorizontal: 20, paddingBottom: 4, gap: 14 },
   titleRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   largeTitle: { ...largeTitle, color: t.text },
-  headerButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end', marginRight: Platform.OS === 'web' ? 20 : 0 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 4, marginRight: Platform.OS === 'web' ? 20 : 0 },
+  headerButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'flex-end' },
+  composeButton: { minHeight: 44, minWidth: 44, justifyContent: 'center', alignItems: 'center', borderRadius: 22 },
+  composePressed: { opacity: 0.6, transform: [{ scale: 0.94 }] },
   headerDots: { fontFamily: font.bold, fontSize: 18, letterSpacing: 1, color: t.link },
   pill: {
     flexDirection: 'row',
@@ -693,6 +767,6 @@ const useStyles = themed((t) =>
       fontSize: 16,
       color: t.text,
     },
-  footer: { position: 'absolute', left: 20, right: 20, bottom: 0 },
+  copied: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
   }),
 );

@@ -2,9 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import type { MarksStore } from '../core/chatMarks';
 
-/** Chats marked Done, kept on the phone per gateway (D87). Not a secret, so plain storage. */
+const doneKey = (gatewayId: string) => `pocketgate.done.${gatewayId}`;
+const pinsKey = (gatewayId: string) => `pocketgate.pins.${gatewayId}`;
+
+/** Chats marked Done (D87) and pinned chats (1.2.x), kept on the phone per gateway. Not a secret, so plain storage. */
 export function marksStoreFor(gatewayId: string): MarksStore {
-  const key = `pocketgate.done.${gatewayId}`;
+  const key = doneKey(gatewayId);
   return {
     async load() {
       try {
@@ -22,9 +25,24 @@ export function marksStoreFor(gatewayId: string): MarksStore {
       const task = Object.keys(done).length === 0 ? AsyncStorage.removeItem(key) : AsyncStorage.setItem(key, JSON.stringify(done));
       void task.catch(() => undefined);
     },
+    async loadPins() {
+      try {
+        const raw = await AsyncStorage.getItem(pinsKey(gatewayId));
+        const parsed: unknown = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+      } catch {
+        return [];
+      }
+    },
+    savePins(pins) {
+      const k = pinsKey(gatewayId);
+      const task = pins.length === 0 ? AsyncStorage.removeItem(k) : AsyncStorage.setItem(k, JSON.stringify(pins));
+      void task.catch(() => undefined);
+    },
   };
 }
 
+/** Forget Done marks and pins for a gateway, when it is forgotten. */
 export function clearMarks(gatewayId: string): void {
-  void AsyncStorage.removeItem(`pocketgate.done.${gatewayId}`).catch(() => undefined);
+  void AsyncStorage.multiRemove([doneKey(gatewayId), pinsKey(gatewayId)]).catch(() => undefined);
 }

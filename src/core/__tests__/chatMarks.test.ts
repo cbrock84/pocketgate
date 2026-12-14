@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { ApprovalAlerts, type ApprovalAlert } from '../approvalAlerts';
+import { ChatStore } from '../chatStore';
+import { DemoGateway } from '../demoGateway';
 import { ChatMarks, muteSeconds, mutedLabel } from '../chatMarks';
 import type { PendingApproval } from '../chatStore';
 import type { SessionSummary } from '../gateway';
@@ -40,6 +42,89 @@ describe('Done (D87)', () => {
     await Promise.resolve();
     expect(marks.isDone(chat('a', 100), false)).toBe(true);
     expect(changed).toBe(1);
+  });
+});
+
+describe('pins (1.2.x)', () => {
+  const none = () => false;
+
+  it('lists pinned chats newest pin first, whatever their activity', () => {
+    const marks = new ChatMarks(() => undefined);
+    marks.pin('a');
+    marks.pin('b');
+    marks.pin('c');
+    const sessions = [chat('a', 900), chat('b', 100), chat('c', 500), chat('d', 999)];
+    expect(marks.pinned(sessions, none).map((s) => s.id)).toEqual(['c', 'b', 'a']);
+    // Pinning again moves it back to the top.
+    marks.pin('a');
+    expect(marks.pinned(sessions, none).map((s) => s.id)).toEqual(['a', 'c', 'b']);
+  });
+
+  it('a pinned chat waiting on the person shows once, under Needs you, then returns to its place', () => {
+    const marks = new ChatMarks(() => undefined);
+    marks.pin('a');
+    marks.pin('b');
+    const sessions = [chat('a', 1), chat('b', 1)];
+    expect(marks.pinned(sessions, (id) => id === 'b').map((s) => s.id)).toEqual(['a']);
+    expect(marks.pinned(sessions, none).map((s) => s.id)).toEqual(['b', 'a']);
+  });
+
+  it('refuses Done on a pinned chat, and pinning a Done chat makes it not Done', () => {
+    const marks = new ChatMarks(() => undefined);
+    marks.pin('a');
+    expect(marks.markDone(chat('a', 100))).toBe(false);
+    expect(marks.isDone(chat('a', 100), false)).toBe(false);
+    expect(marks.markDone(chat('b', 100))).toBe(true);
+    marks.pin('b');
+    expect(marks.isDone(chat('b', 100), false)).toBe(false);
+    marks.unpin('b');
+    // Unpinning does not bring the old Done back.
+    expect(marks.isDone(chat('b', 100), false)).toBe(false);
+  });
+
+  it('a saved Done mark that arrives after the chat was pinned does not hide it', async () => {
+    const marks = new ChatMarks(() => undefined, { load: async () => ({ a: '100:4' }), save: () => undefined });
+    marks.pin('a');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(marks.isDone(chat('a', 100), false)).toBe(false);
+  });
+
+  it('saves pins in order and restores them, keeping a pin made before they arrived on top', async () => {
+    const saved: (readonly string[])[] = [];
+    const store = { load: async () => ({}), save: () => undefined, loadPins: async () => ['x', 'y'], savePins: (p: readonly string[]) => saved.push([...p]) };
+    const marks = new ChatMarks(() => undefined, store);
+    marks.pin('new');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(marks.pinnedIds()).toEqual(['new', 'x', 'y']);
+    marks.unpin('x');
+    expect(saved.at(-1)).toEqual(['new', 'y']);
+  });
+
+  it('pruning Done marks keeps pins: a pin never lapses because the chat moved on', () => {
+    const marks = new ChatMarks(() => undefined);
+    marks.pin('a');
+    marks.prune([chat('b', 1)]);
+    expect(marks.isPinned('a')).toBe(true);
+  });
+
+  it('unpinning only removes the pin: it never deletes the chat', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const deleted: string[] = [];
+    const realDelete = demo.deleteSession.bind(demo);
+    demo.deleteSession = async (id: string) => {
+      deleted.push(id);
+      return realDelete(id);
+    };
+    const store = new ChatStore(demo);
+    const s = await demo.createSession();
+    store.marks.pin(s.id);
+    store.marks.unpin(s.id);
+    store.marks.unpin(s.id);
+    expect(store.marks.isPinned(s.id)).toBe(false);
+    expect(deleted).toEqual([]);
+    expect((await demo.listSessions()).some((x) => x.id === s.id)).toBe(true);
   });
 });
 
