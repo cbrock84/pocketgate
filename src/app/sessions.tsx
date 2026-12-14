@@ -2,7 +2,7 @@ import { MenuView } from '@react-native-menu/menu';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, findNodeHandle, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Animated, findNodeHandle, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { prefetchOrder } from '../core/transcriptCache';
@@ -16,6 +16,26 @@ import type { SessionSummary } from '../core/gateway';
 import { revealHidden } from '../core/hiddenText';
 import { handedOverChat, hostOf } from '../core/gatewayBook';
 import { canHideList, listShown, SIDEBAR_WIDTH } from '../core/layout';
+import {
+  approvalTurn,
+  canOpenBeside,
+  closeSecondary,
+  dropChat,
+  emptySplit,
+  focusPane,
+  forScope,
+  openBeside,
+  openBesideHidesList,
+  openChat as openInPane,
+  paneCenterX,
+  splitFits,
+  splitPossible,
+  splitView,
+  swapPanes,
+  toggleFocus,
+  type PaneSide,
+  type SplitState,
+} from '../core/splitChats';
 import { rowPreview } from '../core/rowPreview';
 import { UpdateNoticeLine, useUpdateNotices } from '../ui/UpdateNotices';
 import { sessionRowLabel } from '../core/uiRules';
@@ -25,7 +45,7 @@ import { setListHidden, useListHidden } from '../platform/listHidden';
 import { onPendingQuick, takePendingQuick } from '../platform/quickActions';
 import { useApprovalHost, useApprovalOwner, useChats, useGateway, useGatewayContext, useGatewayScope } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
-import { ChatPane } from '../ui/ChatPane';
+import { ChatPane, type BesideChoice } from '../ui/ChatPane';
 import { GateGlyph } from '../ui/GateGlyph';
 import { haptic } from '../ui/haptics';
 import { ComposeIcon } from '../ui/Icons';
@@ -38,11 +58,6 @@ import { useLayout } from '../ui/useLayout';
 
 function pushChat(id: string, title: string | null) {
   router.push({ pathname: '/chat/[id]', params: { id, title: title ?? '' } });
-}
-
-interface Selection {
-  id: string;
-  title: string;
 }
 
 /** A row of the Chats list: a section or day heading, or a chat. */
@@ -75,20 +90,47 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   // and only while the store this screen was opened with is the open gateway's.
   const needsHost = useApprovalHost(useApprovalOwner(chats));
   const focused = useIsFocused();
-  const { mode } = useLayout();
+  const { mode, width } = useLayout();
   const twoPane = mode === 'twoPane';
   const appearance = useAppearance();
   const params = useLocalSearchParams<{ open?: string; title?: string; scope?: string }>();
   // A chat handed over from the full-screen route names the gateway it belongs to. The route's params outlive a
   // switch (D102), so a chat id from another gateway, or another address, is never opened, or sent to, here.
   const handedOver = handedOverChat(params, scope);
-  const [selected, setSelected] = useState<Selection | null>(handedOver ? { id: handedOver, title: params.title ?? '' } : null);
+  // The open chat, or two side by side on a wide enough window (1.3, D114): src/core/splitChats.ts has the rules.
+  // Belongs to this gateway and address only; this screen starts over on a switch anyway (keyed on scope).
+  const [splitState, setSplitState] = useState<SplitState>(() => (handedOver ? openInPane(emptySplit(scope), handedOver) : emptySplit(scope)));
+  const split = forScope(splitState, scope);
+  // Every change starts from this scope's state, never another gateway's.
+  const setSplit = useCallback(
+    (next: SplitState | ((s: SplitState) => SplitState)) =>
+      setSplitState((st) => {
+        const cur = forScope(st, scope);
+        return typeof next === 'function' ? next(cur) : next;
+      }),
+    [scope],
+  );
+  // Titles handed in when a chat is opened, for one the list has not named yet (a new chat, a handover).
+  const openedTitles = useRef(new Map<string, string>(handedOver && params.title ? [[handedOver, params.title]] : []));
+  const noteTitle = (id: string, title: string | null | undefined) => {
+    if (title) openedTitles.current.set(id, title);
+  };
+  const chatOpen = split.primary !== null;
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
   // Hide the Chats list beside an open chat (1.3): remembered per device, and back whenever no chat is open.
   const listHidden = useListHidden();
-  const showList = listShown(mode, listHidden, selected !== null);
-  const offerListToggle = canHideList(mode, selected !== null);
-  const toggleList = useCallback(() => setListHidden(!showList), [showList]);
+  const showList = listShown(mode, listHidden, chatOpen);
+  const offerListToggle = canHideList(mode, chatOpen);
+  // Room for two chats now, and on this window at all (with the list hidden).
+  const besidePossible = twoPane && splitPossible(width);
+  const view = splitView(split, twoPane && splitFits(width, showList));
+  // Open beside hid the list to make room (D114): closing the second chat gives it back, unless the person
+  // has shown or hidden the list themselves since.
+  const listHiddenForSplit = useRef(false);
+  const toggleList = useCallback(() => {
+    listHiddenForSplit.current = false;
+    setListHidden(!showList);
+  }, [showList]);
   const reduceMotion = useReduceMotion();
   const sidebarWidth = useRef(new Animated.Value(showList ? SIDEBAR_WIDTH : 0)).current;
   useEffect(() => {
@@ -104,16 +146,20 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   }, [showList, reduceMotion, sidebarWidth]);
   const composeRef = useRef<ComponentRef<typeof Pressable>>(null);
 
-  // A full-screen chat handed over after the window widened.
+  // A full-screen chat handed over after the window widened, or a chat branched from a pane: it opens in the focused pane.
   useEffect(() => {
-    if (handedOver) setSelected({ id: handedOver, title: params.title ?? '' });
+    if (!handedOver) return;
+    noteTitle(handedOver, params.title);
+    setSplit((st) => openInPane(st, handedOver));
   }, [handedOver, params.title]);
 
-  // The window narrowed with a chat open beside the list: keep it open, full screen.
+  // The window narrowed to a phone's width with a chat open beside the list: keep the focused chat open, full
+  // screen. The Chats list is a screen of its own there, so a second chat closes, as a selection always has (D114).
   useEffect(() => {
-    if (mode !== 'compact' || !selected) return;
-    pushChat(selected.id, selected.title);
-    setSelected(null);
+    const shown = split.focus === 'secondary' ? split.secondary : split.primary;
+    if (mode !== 'compact' || !shown) return;
+    pushChat(shown, titleOf(shown) || openedTitles.current.get(shown) || null);
+    setSplit(emptySplit(scope));
     router.setParams({ open: undefined, title: undefined, scope: undefined });
     // Only a change of mode should move the open chat.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -121,11 +167,24 @@ function ChatsScreen({ scope }: { scope: string | null }) {
 
   const openChat = useCallback(
     (id: string, title: string | null) => {
-      if (twoPane) setSelected({ id, title: title ?? '' });
-      else pushChat(id, title);
+      if (twoPane) {
+        noteTitle(id, title);
+        setSplit((st) => openInPane(st, id));
+      } else pushChat(id, title);
     },
-    [twoPane],
+    [twoPane, setSplit],
   );
+  // Open beside (D114): the second pane. Hides the list first when that is what makes room.
+  const openChatBeside = (id: string, title: string | null) => {
+    if (!besidePossible) return openChat(id, title);
+    noteTitle(id, title);
+    if (openBesideHidesList(width, showList)) {
+      listHiddenForSplit.current = true;
+      setListHidden(true);
+    }
+    haptic.light();
+    setSplit((st) => openBeside(st, id));
+  };
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A short "Copied chat ID" under the title: a copy from a menu has no button to change.
@@ -219,25 +278,50 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   // All, Unread or Working (1.3). Needs you shows above the list under every filter.
   const [filter, setFilter] = useState<ChatFilter>('all');
 
-  // In two-pane mode the list stays on screen: refresh it when the open chat's
+  // In two-pane mode the list stays on screen: refresh it when an open chat's
   // run starts or ends, so its title and preview follow the conversation.
-  const selectedLive = selected ? chats.isLive(selected.id) : false;
+  const selectedLive = view.panes.map((p) => (chats.isLive(p.id) ? '1' : '0')).join('');
   useEffect(() => {
-    if (twoPane && selected) void load();
+    if (twoPane && chatOpen) void load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedLive]);
+
+  useEffect(() => {
+    if (split.secondary !== null || !listHiddenForSplit.current) return;
+    listHiddenForSplit.current = false;
+    setListHidden(false);
+  }, [split.secondary]);
+
+  // One approval sheet at a time across the two panes (D114): each pane says whether it has one waiting, and
+  // the one on screen stays until it is answered or put off. The pane asking takes the focus, so the bar under
+  // its title points at the chat the sheet belongs to.
+  const [approvalsWaiting, setApprovalsWaiting] = useState<Record<PaneSide, boolean>>({ primary: false, secondary: false });
+  const reportWaiting = useMemo(
+    () => ({
+      primary: (w: boolean) => setApprovalsWaiting((cur) => (cur.primary === w ? cur : { ...cur, primary: w })),
+      secondary: (w: boolean) => setApprovalsWaiting((cur) => (cur.secondary === w ? cur : { ...cur, secondary: w })),
+    }),
+    [],
+  );
+  const sheetTurnRef = useRef<PaneSide | null>(null);
+  const sheetTurn = view.split ? approvalTurn(sheetTurnRef.current, approvalsWaiting, split.focus) : null;
+  sheetTurnRef.current = sheetTurn;
+  useEffect(() => {
+    if (sheetTurn) setSplit((st) => focusPane(st, sheetTurn));
+  }, [sheetTurn]);
 
   // One chat per press: a second tap, or Cmd+N held down, while the server answers must not create another.
   const creating = useRef(false);
   const [creatingChat, setCreatingChat] = useState(false);
-  async function newChat() {
+  async function newChat(beside = false) {
     if (creating.current) return;
     creating.current = true;
     setCreatingChat(true);
     try {
       const s = await gateway.createSession();
       haptic.light();
-      openChat(s.id, 'New chat');
+      if (beside) openChatBeside(s.id, 'New chat');
+      else openChat(s.id, 'New chat');
       if (twoPane) void load();
     } catch (e) {
       haptic.error();
@@ -265,7 +349,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
         style: 'destructive',
         onPress: () =>
           gateway.deleteSession(s.id).then(() => {
-            if (selected?.id === s.id) setSelected(null);
+            // A deleted chat leaves its pane; the other chat, if any, takes the first pane.
+            setSplit((st) => dropChat(st, s.id));
             // A deleted chat keeps no pin. (The other way round never happens: unpinning deletes nothing.)
             chats.marks.unpin(s.id);
             return load();
@@ -283,12 +368,22 @@ function ChatsScreen({ scope }: { scope: string | null }) {
         title: 'Search chats',
         run: () => {
           // Searching needs the list: bring it back first.
-          if (!showList) setListHidden(false);
+          if (!showList) {
+            listHiddenForSplit.current = false;
+            setListHidden(false);
+          }
           searchRef.current?.focus();
         },
       },
       ...(offerListToggle
         ? [{ input: 'l', modifiers: ['cmd' as const, 'shift' as const], title: showList ? 'Hide chat list' : 'Show chat list', run: toggleList }]
+        : []),
+      ...(twoPane && split.secondary !== null
+        ? [
+            // Two chats (D114): move the keyboard to the other one; on a window too narrow for both, show it instead.
+            { input: '\\', modifiers: ['cmd' as const], title: 'Switch chat', run: () => setSplit(toggleFocus) },
+            { input: 'w', modifiers: ['cmd' as const, 'shift' as const], title: 'Close second chat', run: () => setSplit(closeSecondary) },
+          ]
         : []),
       { input: ',', modifiers: ['cmd'], title: 'Settings', run: () => router.push('/settings') },
       { input: 'r', modifiers: ['cmd'], title: 'Refresh', run: () => void load() },
@@ -297,6 +392,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   );
 
   const titleOf = (id: string) => chats.get(id).title || (sessions?.find((s) => s.id === id)?.title ?? null);
+  const paneTitle = (id: string) => titleOf(id) || openedTitles.current.get(id) || 'Chat';
   // One row per chat that needs the person: the exact command or question when this
   // app is watching the run, and a plain "waiting" row when the server reports one it is not.
   const needs: Need[] = [];
@@ -354,6 +450,11 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const pinnedChats = searching ? [] : groups.pinned;
   const doneChats = searching ? [] : groups.done;
   const rest = searching ? results : groups.rest;
+  // The title bar's Open beside menu (D114): the chats at the top of the list, pinned first, none already on screen.
+  const besideChoices: BesideChoice[] = [...groups.pinned, ...groups.rest]
+    .filter((c) => canOpenBeside(split, c.id, true))
+    .slice(0, 8)
+    .map((c) => ({ id: c.id, title: titleOf(c.id) ?? '' }));
 
   function markDone(s: SessionSummary) {
     // Needs you outranks Done (D87): a waiting chat is never tidied away.
@@ -407,10 +508,11 @@ function ChatsScreen({ scope }: { scope: string | null }) {
       unread={chats.seen.isUnread(item)}
       draft={chats.hasDraft(item.id)}
       preview={rowPreview(item, chats.get(item.id).items)}
-      selected={twoPane && selected?.id === item.id}
+      selected={twoPane && view.panes.some((p) => p.id === item.id)}
       mutedUntil={chats.marks.mutedUntil(item.id)}
       done={done}
       onOpen={() => openChat(item.id, titleOf(item.id))}
+      onOpenBeside={canOpenBeside(split, item.id, besidePossible) ? () => openChatBeside(item.id, titleOf(item.id)) : undefined}
       onRename={() => rename(item)}
       onDelete={() => confirmDelete(item)}
       onDone={() => (done ? chats.marks.undo(item.id) : markDone(item))}
@@ -664,14 +766,35 @@ function ChatsScreen({ scope }: { scope: string | null }) {
             {listPane}
           </Animated.View>
           <View style={styles.detail}>
-            {selected ? (
-              <ChatPane
-                id={selected.id}
-                title={titleOf(selected.id) || selected.title || 'Chat'}
-                showTitleBar
-                onOpenChat={openChat}
-                listToggle={offerListToggle ? { hidden: !showList, onToggle: toggleList } : undefined}
-              />
+            {view.panes.length > 0 ? (
+              view.panes.map((p, i) => (
+                // Keyed on the side, so the first pane stays put while a second one opens or closes beside it.
+                <PaneEnter key={p.side} animate={i > 0} style={[styles.pane, i > 0 && styles.paneDivider]}>
+                  <ChatPane
+                    id={p.id}
+                    title={paneTitle(p.id)}
+                    showTitleBar
+                    onOpenChat={openChat}
+                    listToggle={i === 0 && offerListToggle ? { hidden: !showList, onToggle: toggleList } : undefined}
+                    split={
+                      besidePossible || split.secondary !== null
+                        ? {
+                            side: p.side,
+                            shown: view.split,
+                            focused: p.focused,
+                            onFocus: () => setSplit((st) => focusPane(st, p.side)),
+                            sheetTurn: !view.split || sheetTurn === p.side,
+                            onApprovalWaiting: reportWaiting[p.side],
+                            sheetCenterX: paneCenterX(width, showList, p.side, view.split),
+                            onClose: p.side === 'secondary' ? () => setSplit(closeSecondary) : undefined,
+                            onSwap: p.side === 'secondary' ? () => setSplit(swapPanes) : undefined,
+                            beside: besidePossible && split.secondary === null ? { choices: besideChoices, onPick: (id) => openChatBeside(id, titleOf(id)), onNew: () => void newChat(true) } : undefined,
+                          }
+                        : undefined
+                    }
+                  />
+                </PaneEnter>
+              ))
             ) : (
               <View style={styles.detailEmpty}>
                 <GateGlyph size={64} />
@@ -686,6 +809,25 @@ function ChatsScreen({ scope }: { scope: string | null }) {
       )}
     </View>
   );
+}
+
+/**
+ * A pane arriving beside the open chat slides in a little and fades up, on the settle spring; with Reduce
+ * Motion on it is simply there. The first pane never animates: it was already on screen.
+ */
+function PaneEnter({ animate, style, children }: { animate: boolean; style: StyleProp<ViewStyle>; children: ReactNode }) {
+  const reduceMotion = useReduceMotion();
+  const enter = useRef(new Animated.Value(animate && !reduceMotion ? 0 : 1)).current;
+  useEffect(() => {
+    if (!animate || reduceMotion) return;
+    const anim = Animated.spring(enter, { toValue: 1, ...settleSpring, useNativeDriver: true });
+    anim.start();
+    return () => anim.stop();
+    // Only the first mount enters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const translateX = enter.interpolate({ inputRange: [0, 1], outputRange: [32, 0] });
+  return <Animated.View style={[style, { opacity: enter, transform: [{ translateX }] }]}>{children}</Animated.View>;
 }
 
 interface Need {
@@ -709,6 +851,7 @@ function SessionRow({
   mutedUntil,
   done,
   onOpen,
+  onOpenBeside,
   onRename,
   onDelete,
   onDone,
@@ -730,6 +873,8 @@ function SessionRow({
   mutedUntil: Date | null;
   done: boolean;
   onOpen(): void;
+  /** Two chats side by side (D114): offered only on a window with room for two, for a chat not already on screen. */
+  onOpenBeside?(): void;
   onRename?(): void;
   onDelete(): void;
   onDone(): void;
@@ -751,6 +896,7 @@ function SessionRow({
     else if (id === 'pin') onPin();
     else if (id === 'copyId') onCopyId();
     else if (id === 'unmute') onUnmute();
+    else if (id === 'beside') onOpenBeside?.();
     else if (id.startsWith('mute.')) onMute(id.slice('mute.'.length) as MuteChoice);
     else onOpen();
   };
@@ -766,6 +912,7 @@ function SessionRow({
       shouldOpenOnLongPress
       actions={[
         { id: 'open', title: 'Open' },
+        ...(onOpenBeside ? [{ id: 'beside', title: 'Open beside', image: 'rectangle.split.2x1' }] : []),
         pinned ? { id: 'pin', title: 'Unpin', image: 'pin.slash' } : { id: 'pin', title: 'Pin', image: 'pin' },
         ...(pinned ? [] : [{ id: 'done', title: doneLabel, image: 'checkmark.circle' }]),
         mutedUntil
@@ -788,6 +935,7 @@ function SessionRow({
         accessibilityLabel={[sessionRowLabel({ title, status, draft, when, preview, unread }), pinned ? 'pinned' : null, muted].filter(Boolean).join(', ')}
         accessibilityState={{ selected }}
         accessibilityActions={[
+          ...(onOpenBeside ? [{ name: 'beside', label: 'Open beside' }] : []),
           { name: 'pin', label: pinned ? 'Unpin chat' : 'Pin chat' },
           ...(pinned ? [] : [{ name: 'done', label: done ? 'Not done' : 'Mark chat done' }]),
           ...(mutedUntil
@@ -1005,7 +1153,9 @@ const useStyles = themed((t) =>
   split: { flex: 1, flexDirection: 'row' },
   sidebar: { width: SIDEBAR_WIDTH, backgroundColor: t.bg, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: t.divider },
   sidebarClip: { overflow: 'hidden' },
-  detail: { flex: 1 },
+  detail: { flex: 1, flexDirection: 'row' },
+  pane: { flex: 1, minWidth: 0 },
+  paneDivider: { borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: t.divider },
   detailEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 32 },
   error: { fontSize: 14, lineHeight: 20, color: t.error },
     search: {
