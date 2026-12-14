@@ -74,6 +74,12 @@ describe('sessionRowLabel', () => {
     expect(sessionRowLabel({ title: 'Disk check', status: 'needs', draft: false, when: '', preview: null })).toBe('Disk check, needs you');
   });
 
+  it('reads the row’s source and step count after the time, before the preview (D117)', () => {
+    expect(sessionRowLabel({ title: 'Disk check', status: null, draft: false, when: '2h', preview: 'All clear', facts: ['Telegram', '3 steps'] })).toBe(
+      'Disk check, 2h, Telegram, 3 steps, All clear',
+    );
+  });
+
   it('leaves out what is not there', () => {
     expect(sessionRowLabel({ title: null, status: null, draft: false, when: '', preview: null })).toBe('Untitled chat');
   });

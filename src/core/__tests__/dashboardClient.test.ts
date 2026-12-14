@@ -26,6 +26,19 @@ describe('dashboard client (D11)', () => {
     expect(seen[0]!.headers.Authorization).toBe('Bearer tok en');
   });
 
+  it('lists each chat’s folder, step count and source when the rows carry them, and drops an unusable folder (D117, D118)', async () => {
+    const server = new FakeServer();
+    const rows = [
+      { id: 's1', title: 'A', last_active: 5, message_count: 2, tool_call_count: 7, cwd: '/home/chris/app', source: 'telegram', system_prompt: 'never read' },
+      { id: 's2', title: 'B', last_active: 4, message_count: 1, tool_call_count: 0, cwd: '/', source: 'cli' },
+    ];
+    const c = client(server, okFetch({ '/api/sessions': { sessions: rows } }));
+    expect(await c.listSessions()).toEqual([
+      { id: 's1', title: 'A', preview: null, lastActive: 5, messageCount: 2, toolCalls: 7, folder: '/home/chris/app', source: 'telegram' },
+      { id: 's2', title: 'B', preview: null, lastActive: 4, messageCount: 1, toolCalls: 0, source: 'cli' },
+    ]);
+  });
+
   it('reads a chat it just created as empty: the server has no row for it until the first message', async () => {
     const server = new FakeServer();
     server.handlers['session.create'] = () => ({ session_id: 'rt-9', stored_session_id: 'new-1' });

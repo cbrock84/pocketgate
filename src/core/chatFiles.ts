@@ -169,7 +169,7 @@ export function folderRow(folder: ApprovalFolder, reserved: boolean, opts: { hom
 }
 
 /** "/home/…/payments/src": keeps the first segment and as many final ones as fit. */
-function cutMiddle(text: string, max: number): string {
+export function cutMiddle(text: string, max: number): string {
   if (text.length <= max) return text;
   const sep = text.includes('\\') && !text.includes('/') ? '\\' : '/';
   const parts = text.split(sep);

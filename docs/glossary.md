@@ -14,7 +14,8 @@ not comments or code.
 | **Working** | A chat whose agent is running now. | live, busy, running (in labels) |
 | **Approval** | A command the agent may run only after you hold Allow. | permission, request |
 | **Task** | An item on the Hermes Kanban board (1.4). Scheduled work is a filter in Tasks, not a second noun. | job, routine, cron (in labels) |
-| **Project** | Chats grouped by folder (1.3). | workspace, folder group |
+| **Project** | The Chats filter that shows one working folder's recent chats, picked from the folders the list rows name (1.3, D118). "Folder not known" holds chats whose row named none. | workspace, folder group |
+| **Step** | One thing the agent did in a chat, such as running a command or reading a file: one tool call. Chat rows and the chat's steps chip count them (1.3, D117). | tool call, action (in labels) |
 | **Files** | What your agent made (1.2). | artifacts, library |
 
 Allowed phrases that keep the banned words: "API server" (Hermes's own name for
