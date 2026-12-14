@@ -2,7 +2,7 @@ import { MenuView } from '@react-native-menu/menu';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, findNodeHandle, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { prefetchOrder } from '../core/transcriptCache';
@@ -18,6 +18,7 @@ import { UpdateNoticeLine, useUpdateNotices } from '../ui/UpdateNotices';
 import { sessionRowLabel } from '../core/uiRules';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
+import { onPendingQuick, takePendingQuick } from '../platform/quickActions';
 import { useChats, useGateway, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { ChatPane } from '../ui/ChatPane';
@@ -62,6 +63,7 @@ export default function Sessions() {
   const params = useLocalSearchParams<{ open?: string; title?: string }>();
   const [selected, setSelected] = useState<Selection | null>(params.open ? { id: params.open, title: params.title ?? '' } : null);
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
+  const composeRef = useRef<ComponentRef<typeof Pressable>>(null);
 
   // A full-screen chat handed over after the window widened.
   useEffect(() => {
@@ -94,6 +96,15 @@ export default function Sessions() {
     const timer = setTimeout(() => setCopied(false), 1600);
     return () => clearTimeout(timer);
   }, [copied]);
+  // A Home Screen quick action's one-line answer, such as "Nothing needs you right now" (D96).
+  const [quickNote, setQuickNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!quickNote) return;
+    const timer = setTimeout(() => setQuickNote(null), 2400);
+    return () => clearTimeout(timer);
+  }, [quickNote]);
+  const listRef = useRef<FlatList<ListRow>>(null);
+  const [lookForNeeds, setLookForNeeds] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SessionSummary[] | null>(null);
@@ -228,6 +239,34 @@ export default function Sessions() {
   for (const id of waiting) if (!needs.some((n) => n.sessionId === id)) needs.push({ key: `waiting-${id}`, sessionId: id, detail: 'Is waiting for you', code: false, action: 'Open' });
   const pending = needs;
   const searching = results !== null;
+
+  // Home Screen quick actions (D96), handed over in memory by src/app/quick.tsx once the gateway
+  // is ready; never read from a route param, which any app could put in a link. New chat creates
+  // nothing: it puts focus on the New chat button and says so, and the person taps it. Needs you
+  // clears a search and brings the section into view.
+  const [quickTick, setQuickTick] = useState(0);
+  useEffect(() => onPendingQuick(() => setQuickTick((n) => n + 1)), []);
+  useEffect(() => {
+    const q = takePendingQuick();
+    if (!q) return;
+    setQuery('');
+    if (q === 'new-chat') {
+      setQuickNote('Tap New chat to start one.');
+      // findNodeHandle throws on web.
+      const node = Platform.OS !== 'web' && composeRef.current ? findNodeHandle(composeRef.current) : null;
+      if (node) AccessibilityInfo.setAccessibilityFocus(node);
+      return;
+    }
+    listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    setLookForNeeds(true);
+  }, [quickTick]);
+  useEffect(() => {
+    if (!lookForNeeds || sessions === null) return;
+    setLookForNeeds(false);
+    if (pending.length === 0) setQuickNote('Nothing needs you right now.');
+    else AccessibilityInfo.announceForAccessibility(`${pending.length} ${pending.length === 1 ? 'chat needs' : 'chats need'} you.`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lookForNeeds, sessions]);
   // Pinned chats lead the list in pin order (1.2.x); one waiting on the person shows under Needs you instead, once.
   const pinnedChats = searching ? [] : chats.marks.pinned(sessions ?? [], (id) => waiting.has(id));
   const doneChats = searching ? [] : (sessions ?? []).filter((s) => !waiting.has(s.id) && chats.marks.isDone(s, chats.statusOf(s.id) === 'needs'));
@@ -359,6 +398,11 @@ export default function Sessions() {
           Copied chat ID
         </Text>
       ) : null}
+      {quickNote ? (
+        <Text accessibilityLiveRegion="polite" style={styles.copied}>
+          {quickNote}
+        </Text>
+      ) : null}
       {error ? (
         <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.error}>
           {error}
@@ -381,6 +425,7 @@ export default function Sessions() {
         <ActivityIndicator style={{ marginTop: 32 }} color={t.accent} />
       ) : (
         <FlatList
+          ref={listRef}
           data={rows}
           keyExtractor={(r) => r.id}
           ListHeaderComponent={header}
@@ -443,6 +488,7 @@ export default function Sessions() {
           headerRight: () => (
             <View style={styles.headerActions}>
             <Pressable
+              ref={composeRef}
               accessibilityRole="button"
               accessibilityLabel="New chat"
               accessibilityState={{ busy: creatingChat, disabled: creatingChat }}

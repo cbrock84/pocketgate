@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { editTarget, locateTurn, parseTranscriptRows } from '../editResend';
+import { editTarget, locateReply, locateTurn, newestReplyId, parseTranscriptRows, replyTarget } from '../editResend';
 import type { ChatItem } from '../transcript';
 
 const rows = parseTranscriptRows({
@@ -65,5 +65,82 @@ describe('editTarget', () => {
     expect(editTarget(items, 'i7')).toBeNull();
     expect(editTarget(items, 'h13')).toBeNull();
     expect(editTarget(items, 'zz')).toBeNull();
+  });
+});
+
+describe('replyTarget', () => {
+  const items: ChatItem[] = [
+    { kind: 'user', id: 'h1', text: 'continue' },
+    { kind: 'tool', id: 'h3', tool: 'df', status: 'done' },
+    { kind: 'assistant', id: 'h4', text: 'It is 91% full.', streaming: false },
+    { kind: 'user', id: 'h6', text: 'continue' },
+    { kind: 'assistant', id: 'h7', text: 'Done.', streaming: false },
+    { kind: 'user', id: 'i1', text: 'and now?' },
+    { kind: 'assistant', id: 'i2', text: 'Checking.', streaming: false },
+    { kind: 'tool', id: 'i3', tool: 'ls', status: 'done' },
+    { kind: 'assistant', id: 'i4', text: 'All clear.', streaming: false },
+  ];
+  it('pairs a stored reply with the message that produced it', () => {
+    expect(replyTarget(items, 'h4')).toEqual({ prompt: { rowId: 1 }, promptText: 'continue', reply: { rowId: 4 }, replyText: 'It is 91% full.' });
+  });
+  it('places a reply streamed here by its order among the turn’s replies', () => {
+    expect(replyTarget(items, 'i2')).toMatchObject({ prompt: { fromEnd: 0 }, reply: { ordinal: 0 } });
+    expect(replyTarget(items, 'i4')).toMatchObject({ prompt: { fromEnd: 0 }, reply: { ordinal: 1 } });
+    const quiet: ChatItem[] = [
+      { kind: 'user', id: 'u', text: 'q' },
+      { kind: 'assistant', id: 'a0', text: '', streaming: false },
+      { kind: 'assistant', id: 'a1', text: 'ok', streaming: false },
+    ];
+    expect(replyTarget(quiet, 'a1')).toMatchObject({ reply: { ordinal: 0 } });
+  });
+  it('refuses messages of yours, streaming or empty replies, turns with files or notes, and replies with no message before them', () => {
+    expect(replyTarget(items, 'h1')).toBeNull();
+    expect(replyTarget([{ kind: 'user', id: 'u', text: 'q' }, { kind: 'assistant', id: 'a', text: 'par', streaming: true }], 'a')).toBeNull();
+    expect(replyTarget([{ kind: 'user', id: 'u', text: 'q' }, { kind: 'assistant', id: 'a', text: ' ', streaming: false }], 'a')).toBeNull();
+    expect(replyTarget([{ kind: 'user', id: 'u', text: 'see', attachments: ['a.png'] }, { kind: 'assistant', id: 'a', text: 'ok', streaming: false }], 'a')).toBeNull();
+    const steered: ChatItem[] = [
+      { kind: 'user', id: 'u', text: 'q' },
+      { kind: 'user', id: 's', text: 'also', steer: true },
+      { kind: 'assistant', id: 'a', text: 'ok', streaming: false },
+    ];
+    expect(replyTarget(steered, 'a')).toBeNull();
+    expect(replyTarget([{ kind: 'assistant', id: 'a', text: 'hello', streaming: false }], 'a')).toBeNull();
+  });
+});
+
+describe('newestReplyId', () => {
+  it('is the last reply with text, only when nothing of yours follows it and it has finished', () => {
+    expect(newestReplyId([{ kind: 'user', id: 'u', text: 'q' }, { kind: 'assistant', id: 'a', text: 'ok', streaming: false }, { kind: 'notice', id: 'n', text: 'x', tone: 'info' }])).toBe('a');
+    expect(newestReplyId([{ kind: 'assistant', id: 'a', text: 'ok', streaming: false }, { kind: 'user', id: 'u', text: 'q' }])).toBeNull();
+    expect(newestReplyId([{ kind: 'user', id: 'u', text: 'q' }, { kind: 'assistant', id: 'a', text: 'o', streaming: true }])).toBeNull();
+    expect(newestReplyId([])).toBeNull();
+  });
+});
+
+describe('locateReply', () => {
+  // rows: 1 user, 2 empty assistant, 3 tool, 4 assistant, 5 marker, 6 user, 7 assistant, 8 user
+  it('counts through the reply for a branch, and before its message for a regenerate', () => {
+    expect(locateReply(rows, { prompt: { rowId: 1 }, promptText: 'continue', reply: { rowId: 4 }, replyText: 'It is 91% full.' })).toEqual({
+      through: 2,
+      before: 0,
+      promptText: 'continue',
+    });
+    expect(locateReply(rows, { prompt: { rowId: 6 }, promptText: 'continue', reply: { rowId: 7 }, replyText: 'Done.' })).toEqual({
+      through: 5,
+      before: 3,
+      promptText: 'continue',
+    });
+  });
+  it('finds a reply sent here by order within its turn, skipping replies with no text', () => {
+    expect(locateReply(rows, { prompt: { fromEnd: 2 }, promptText: 'continue', reply: { ordinal: 0 }, replyText: 'It is 91% full.' })).toMatchObject({ through: 2, before: 0 });
+    expect(locateReply(rows, { prompt: { fromEnd: 1 }, promptText: 'continue', reply: { ordinal: 0 }, replyText: 'Done.' })).toMatchObject({ through: 5, before: 3 });
+  });
+  it('refuses a reply outside its turn, with other text, or past the turn’s replies', () => {
+    // Row 7 belongs to the turn of row 6, not row 1.
+    expect(locateReply(rows, { prompt: { rowId: 1 }, promptText: 'continue', reply: { rowId: 7 }, replyText: 'Done.' })).toBeNull();
+    expect(locateReply(rows, { prompt: { rowId: 6 }, promptText: 'continue', reply: { rowId: 7 }, replyText: 'Different.' })).toBeNull();
+    expect(locateReply(rows, { prompt: { rowId: 1 }, promptText: 'continue', reply: { ordinal: 1 }, replyText: 'Done.' })).toBeNull();
+    expect(locateReply(rows, { prompt: { rowId: 6 }, promptText: 'changed', reply: { rowId: 7 }, replyText: 'Done.' })).toBeNull();
+    expect(locateReply(rows, { prompt: { fromEnd: 0 }, promptText: 'continue', reply: { ordinal: 0 }, replyText: 'Done.' })).toBeNull();
   });
 });

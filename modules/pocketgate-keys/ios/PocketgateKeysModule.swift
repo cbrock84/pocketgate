@@ -17,7 +17,7 @@ public final class PocketgateKeysModule: Module {
 
   public func definition() -> ModuleDefinition {
     Name("PocketgateKeys")
-    Events("onKeyCommand")
+    Events("onKeyCommand", "onQuickAction")
 
     OnCreate {
       PocketgateKeysModule.current = self
@@ -32,6 +32,30 @@ public final class PocketgateKeysModule: Module {
     Function("setCommands") { (list: [[String: Any]]) in
       DispatchQueue.main.async { PocketgateKeysModule.update(list) }
     }
+
+    // Home Screen quick actions (1.2.x, D96): the type of the one chosen and not yet handled, once.
+    Function("takeQuickAction") { () -> String? in
+      PocketgateKeysModule.takeShortcut()
+    }
+  }
+
+  private static let shortcutLock = NSLock()
+  private static var pendingShortcut: String?
+
+  /// Called by PocketgateQuickActionsSubscriber, at launch or while running.
+  static func noteShortcut(_ type: String) {
+    shortcutLock.lock()
+    pendingShortcut = type
+    shortcutLock.unlock()
+    current?.sendEvent("onQuickAction", [:])
+  }
+
+  static func takeShortcut() -> String? {
+    shortcutLock.lock()
+    defer { shortcutLock.unlock() }
+    let type = pendingShortcut
+    pendingShortcut = nil
+    return type
   }
 
   static func key(_ input: String, _ flags: UIKeyModifierFlags) -> String {

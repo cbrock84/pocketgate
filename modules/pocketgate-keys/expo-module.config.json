@@ -1,5 +1,19 @@
 {
-  "platforms": ["apple", "android"],
-  "apple": { "modules": ["PocketgateKeysModule"] },
-  "android": { "modules": ["com.chrisbrockllc.pocketgatekeys.PocketgateKeysModule"] }
+  "platforms": [
+    "apple",
+    "android"
+  ],
+  "apple": {
+    "modules": [
+      "PocketgateKeysModule"
+    ],
+    "appDelegateSubscribers": [
+      "PocketgateQuickActionsSubscriber"
+    ]
+  },
+  "android": {
+    "modules": [
+      "com.chrisbrockllc.pocketgatekeys.PocketgateKeysModule"
+    ]
+  }
 }

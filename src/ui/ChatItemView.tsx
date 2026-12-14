@@ -37,6 +37,10 @@ interface Props {
   onDraft?(text: string): void;
   /** Quote this message in the message box (1.2.x), from its long-press menu. Never sends. */
   onQuote?(text: string): void;
+  /** Start a new chat with everything up to and including this reply (1.2.x, D96). Long-press menu only. */
+  onBranch?(itemId: string): void;
+  /** Start a new chat with everything before this reply's message, then send that message again. Newest reply only. */
+  onRegenerate?(itemId: string): void;
   /** A question card brought into view by the docked bar takes focus when this changes. */
   focusSignal?: number;
 }
@@ -44,7 +48,7 @@ interface Props {
 /** SF Symbols exist on iOS only; Android menus go without icons. */
 const symbol = (name: string) => (Platform.OS === 'ios' ? name : undefined);
 
-export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer, onEdit, editAction = false, onDraft, onQuote, focusSignal }: Props) {
+export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer, onEdit, editAction = false, onDraft, onQuote, onBranch, onRegenerate, focusSignal }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const reading = useReadingMetrics();
@@ -101,7 +105,12 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer,
     case 'assistant':
       return (
         <View style={styles.agentWrap}>
-          <MessageMenu text={row.text} onQuote={onQuote && !row.streaming && row.text.trim() !== '' ? () => onQuote(row.text) : undefined}>
+          <MessageMenu
+            text={row.text}
+            onQuote={onQuote && !row.streaming && row.text.trim() !== '' ? () => onQuote(row.text) : undefined}
+            onBranch={onBranch && !row.streaming ? () => onBranch(row.id) : undefined}
+            onRegenerate={onRegenerate && !row.streaming ? () => onRegenerate(row.id) : undefined}
+          >
             <View style={[styles.bubble, styles.agent]}>
               <PacedMarkdown text={row.text} streaming={row.streaming} />
             </View>
@@ -158,7 +167,8 @@ export function ChatItemView({ row, chatId, actions = false, onReview, onAnswer,
 
 /**
  * A message's long-press menu: Quote, Copy, and Edit and resend on your own
- * messages. The same choices are screen reader actions. Web has no native
+ * messages; Branch from here and, on the newest reply, Regenerate as new chat
+ * on agent replies where the gateway can fork (D96). The same choices are screen reader actions. Web has no native
  * menu, so there a long press keeps opening Edit, as before.
  *
  * `grouped` makes the message one screen reader element, which is what lets a
@@ -169,6 +179,8 @@ function MessageMenu({
   text,
   onQuote,
   onEdit,
+  onBranch,
+  onRegenerate,
   grouped = false,
   style,
   children,
@@ -176,6 +188,8 @@ function MessageMenu({
   text: string;
   onQuote?: () => void;
   onEdit?: () => void;
+  onBranch?: () => void;
+  onRegenerate?: () => void;
   grouped?: boolean;
   style?: StyleProp<ViewStyle>;
   children: ReactNode;
@@ -188,6 +202,12 @@ function MessageMenu({
     } else if (action === 'edit' && onEdit) {
       haptic.light();
       onEdit();
+    } else if (action === 'branch' && onBranch) {
+      haptic.light();
+      onBranch();
+    } else if (action === 'regenerate' && onRegenerate) {
+      haptic.light();
+      onRegenerate();
     } else if (action === 'copy') {
       void Clipboard.setStringAsync(text).then(
         () => haptic.tap(),
@@ -198,6 +218,8 @@ function MessageMenu({
   const a11y = [
     ...(onQuote ? [{ name: 'quote', label: 'Quote in your message' }, { name: 'copy', label: 'Copy' }] : []),
     ...(onEdit ? [{ name: 'edit', label: 'Edit and resend' }] : []),
+    ...(onBranch ? [{ name: 'branch', label: 'Branch from here' }] : []),
+    ...(onRegenerate ? [{ name: 'regenerate', label: 'Regenerate as new chat' }] : []),
   ];
   if (Platform.OS === 'web') {
     return (
@@ -214,6 +236,8 @@ function MessageMenu({
         ...(onQuote ? [{ id: 'quote', title: 'Quote', image: symbol('text.quote') }] : []),
         { id: 'copy', title: 'Copy', image: symbol('doc.on.doc') },
         ...(onEdit ? [{ id: 'edit', title: 'Edit and resend', image: symbol('pencil') }] : []),
+        ...(onBranch ? [{ id: 'branch', title: 'Branch from here', image: symbol('arrow.triangle.branch') }] : []),
+        ...(onRegenerate ? [{ id: 'regenerate', title: 'Regenerate as new chat', image: symbol('arrow.clockwise') }] : []),
       ]}
       onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}
     >

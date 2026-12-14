@@ -18,6 +18,9 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 - Chats you opened earlier open at once, then refresh quietly behind what you see. The top three chats on the Chats list are read ahead too, pinned ones first. Kept in memory only, for up to 20 chats, and cleared when you forget or switch gateways.
 - Keep typing while the connection is reconnecting: your message is kept, and Send when reconnected holds it until the connection is back and the agent is free. Take it back with its ✕. If the agent is still working or waiting on you once it reconnects, the message returns to the message box instead of sending.
 - When the agent asks you something and you scroll away from the question, a bar above the message box takes you back to it with Answer.
+- Play small videos in Files, and listen to audio there: MP4 and MOV on iPhone, iPad and Android, WebM on Android; M4A, MP3 and WAV on both, Ogg and FLAC on Android. Nothing plays until you tap play. Files over 25 MB, and files that aren't what their name says, offer Save a copy instead.
+- Touch and hold the Pocketgate icon on your Home Screen for New chat and Needs you. New chat starts a chat once your gateway is connected; Needs you opens the Chats list at Needs you. Neither names any of your chats.
+- Branch from here: touch and hold an agent reply to start a new chat with everything up to that reply. On the newest reply, Regenerate as new chat asks your message again in a new chat, so you can compare answers. The original chat stays as it is. Not yet on Hermes 1.0 gateway sessions, or on replies to messages with files.
 
 ### Changed
 - New chat is a compose button at the top of the Chats list, beside the ••• menu, instead of a wide button at the bottom.

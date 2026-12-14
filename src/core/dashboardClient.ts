@@ -20,7 +20,7 @@
  * Read from hermes-agent main c8187f24 (canonical_sessions.py), not run live.
  */
 
-import { locateTurn, parseTranscriptRows, type EditTarget, type TranscriptRow, type TurnAddress } from './editResend';
+import { locateReply, locateTurn, parseTranscriptRows, type EditTarget, type ReplyAddress, type ReplyTarget, type TranscriptRow, type TurnAddress } from './editResend';
 import { parseApprovalPolicy, type ApprovalPolicy } from './approvalPolicy';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import { joinFolder, usableFolder, parseFileText, parseListing, type FileContent, type FolderEntry } from './chatFiles';
@@ -620,7 +620,21 @@ export class DashboardClient implements Gateway {
   }
 
   async locateTurn(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null> {
-    // The display transcript with compacted turns, oldest first: what session.branch counts over.
+    return locateTurn(await this.branchRows(sessionId), target, text);
+  }
+
+  async locateReply(sessionId: string, target: ReplyTarget): Promise<ReplyAddress | null> {
+    return locateReply(await this.branchRows(sessionId), target);
+  }
+
+  canFork(sessionId: string): boolean {
+    // Gateway sessions refuse session.branch (see forkChat). Unknown until the chat is resumed; forkChat says so then.
+    const known = this.runtimeIds.get(sessionId);
+    return !(known && this.generations.has(known));
+  }
+
+  /** The display transcript with compacted turns, oldest first: what session.branch counts over. */
+  private async branchRows(sessionId: string): Promise<TranscriptRow[]> {
     const rows: TranscriptRow[] = [];
     const page = 500;
     for (let offset = 0; offset < page * 40; offset += page) {
@@ -632,7 +646,7 @@ export class DashboardClient implements Gateway {
       rows.push(...got);
       if (got.length < page) break;
     }
-    return locateTurn(rows, target, text);
+    return rows;
   }
 
   async forkChat(sessionId: string, count: number): Promise<{ sessionId: string; title: string }> {
@@ -642,7 +656,7 @@ export class DashboardClient implements Gateway {
     if (this.generations.has(runtimeId)) {
       // Gateway sessions (Hermes 1.0's default) branch through session.mutate, which needs the
       // session's revision; not built until it can be tried on a live 1.0 gateway.
-      throw new HermesError('Edit as a new chat isn’t available on this gateway’s session setup yet. Copy the message into a new chat instead.');
+      throw new HermesError('A new chat from here isn’t available on this gateway’s session setup yet. Copy the message into a new chat instead.');
     }
     const body = obj(await socket.call('session.branch', { session_id: runtimeId, count }));
     const stored = str(body.stored_session_id);

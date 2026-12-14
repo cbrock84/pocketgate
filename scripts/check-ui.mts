@@ -7,6 +7,8 @@ import { join, relative } from 'node:path';
 
 import { findBannedWords, findSmallTargets } from '../src/core/sourceRules.ts';
 import { PLUGIN_VERSION } from '../src/core/updates.ts';
+import { QUICK_ACTIONS, SHORTCUT_TYPES } from '../src/core/quickActions.ts';
+import { createRequire } from 'node:module';
 
 const ROOT = process.cwd();
 
@@ -43,6 +45,18 @@ for (const [file, re] of Object.entries(pluginVersions)) {
   const found = re.exec(readFileSync(join(ROOT, file), 'utf8'))?.[1];
   if (found !== PLUGIN_VERSION) problems.push(`${file}: plugin version ${found ?? 'missing'} differs from PLUGIN_VERSION ${PLUGIN_VERSION} in src/core/updates.ts`);
 }
+
+// Home Screen quick actions (D96): the iOS items in app.json and the Android shortcuts must match what the app handles.
+const appJson = JSON.parse(readFileSync(join(ROOT, 'app.json'), 'utf8'));
+const iosItems: { UIApplicationShortcutItemType?: string; UIApplicationShortcutItemTitle?: string }[] =
+  appJson.expo?.ios?.infoPlist?.UIApplicationShortcutItems ?? [];
+const iosPairs = iosItems.map((i) => `${SHORTCUT_TYPES[i.UIApplicationShortcutItemType ?? ''] ?? 'unknown'}:${i.UIApplicationShortcutItemTitle}`);
+const corePairs = QUICK_ACTIONS.map((q) => `${q.action}:${q.title}`);
+if (iosPairs.join() !== corePairs.join()) problems.push(`app.json: iOS quick actions ${iosPairs.join(', ')} differ from src/core/quickActions.ts ${corePairs.join(', ')}`);
+const androidShortcuts: { id: string; label: string; url: string }[] = createRequire(import.meta.url)('../plugins/withQuickActions.js').SHORTCUTS;
+const androidPairs = androidShortcuts.map((s) => `${s.id}:${s.label}:${s.url}`);
+const coreLinks = QUICK_ACTIONS.map((q) => `${q.action}:${q.title}:${q.url}`);
+if (androidPairs.join() !== coreLinks.join()) problems.push(`plugins/withQuickActions.js: Android shortcuts ${androidPairs.join(', ')} differ from src/core/quickActions.ts ${coreLinks.join(', ')}`);
 
 if (problems.length > 0) {
   console.error(`UI check found ${problems.length} problem(s):\n${problems.join('\n')}`);

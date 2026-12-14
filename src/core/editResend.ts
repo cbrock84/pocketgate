@@ -88,6 +88,14 @@ export function editTarget(items: readonly ChatItem[], itemId: string): EditTarg
  * `count` includes markers, as Hermes' branch does; matching skips them.
  */
 export function locateTurn(rows: readonly TranscriptRow[], target: EditTarget, text: string): TurnAddress | null {
+  const index = userRowIndex(rows, target, text);
+  if (index < 0) return null;
+  const count = rows.slice(0, index).filter(visible).length;
+  return { count, rowId: rows[index]!.rowId };
+}
+
+/** The stored row of a message the person typed, or -1 when it is missing or reads differently. */
+function userRowIndex(rows: readonly TranscriptRow[], target: EditTarget, text: string): number {
   let index = -1;
   if ('rowId' in target) {
     index = rows.findIndex((r) => r.rowId === target.rowId);
@@ -104,9 +112,111 @@ export function locateTurn(rows: readonly TranscriptRow[], target: EditTarget, t
     }
   }
   const row = rows[index];
-  if (!row || row.role !== 'user' || row.marker || !same(row.text, text)) return null;
-  const count = rows.slice(0, index).filter(visible).length;
-  return { count, rowId: row.rowId };
+  if (!row || row.role !== 'user' || row.marker || !same(row.text, text)) return -1;
+  return index;
+}
+
+/**
+ * Branch from here and Regenerate as a new chat (1.2.x, D96): an agent reply
+ * and the message of yours that produced it. The reply is found by its stored
+ * row when it was read from the gateway, otherwise by its place among the
+ * turn's replies with text.
+ */
+export interface ReplyTarget {
+  /** The message of yours that started the turn. */
+  prompt: EditTarget;
+  promptText: string;
+  reply: { rowId: number } | { ordinal: number };
+  replyText: string;
+}
+
+export interface ReplyAddress {
+  /** Rows a branch copies for Branch from here: everything up to and including the reply. */
+  through: number;
+  /** Rows a branch copies for Regenerate: everything before the message that produced the reply. */
+  before: number;
+  /** That message, sent again in the new chat. */
+  promptText: string;
+}
+
+/**
+ * The reply and its turn, or null when neither choice applies: not a finished
+ * agent reply with text, no message of yours before it, or a turn whose
+ * message carried files or had a note sent during it (files are not sent
+ * again, and a note's place in the stored chat can't be told for sure).
+ */
+export function replyTarget(items: readonly ChatItem[], itemId: string): ReplyTarget | null {
+  const at = items.findIndex((i) => i.id === itemId);
+  const reply = items[at];
+  if (!reply || reply.kind !== 'assistant' || reply.streaming || reply.text.trim() === '') return null;
+  let start = at - 1;
+  while (start >= 0 && items[start]!.kind !== 'user') start -= 1;
+  const prompt = items[start];
+  // editTarget refuses a note sent during the turn and a message with files, as it does for Edit.
+  const promptTarget = prompt?.kind === 'user' && prompt.text.trim() !== '' ? editTarget(items, prompt.id) : null;
+  if (prompt?.kind !== 'user' || !promptTarget) return null;
+  const stored = /^h(\d+)$/.exec(reply.id);
+  let ordinal = 0;
+  for (const it of items.slice(start + 1, at)) if (it.kind === 'assistant' && it.text.trim() !== '') ordinal += 1;
+  return {
+    prompt: promptTarget,
+    promptText: prompt.text,
+    reply: stored ? { rowId: Number(stored[1]) } : { ordinal },
+    replyText: reply.text,
+  };
+}
+
+/** The newest agent reply, when it ends the chat: the only one Regenerate is offered on. */
+export function newestReplyId(items: readonly ChatItem[]): string | null {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i]!;
+    if (it.kind === 'user') return null;
+    if (it.kind === 'assistant' && it.text.trim() !== '') return it.streaming ? null : it.id;
+  }
+  return null;
+}
+
+/**
+ * Find the reply and its turn in the stored transcript, oldest first. Null
+ * when either reads differently there or the reply is not in that turn: the
+ * chat changed on the gateway, and a branch at the wrong place would keep the
+ * wrong turns.
+ */
+export function locateReply(rows: readonly TranscriptRow[], target: ReplyTarget): ReplyAddress | null {
+  const start = userRowIndex(rows, target.prompt, target.promptText);
+  if (start < 0) return null;
+  // The turn runs to the next message the person typed; markers sit inside it.
+  let end = rows.length;
+  for (let i = start + 1; i < rows.length; i++) {
+    const r = rows[i]!;
+    if (r.role === 'user' && !r.marker && visible(r)) {
+      end = i;
+      break;
+    }
+  }
+  let index = -1;
+  if ('rowId' in target.reply) {
+    const rowId = target.reply.rowId;
+    index = rows.findIndex((r, i) => i > start && i < end && r.rowId === rowId);
+  } else {
+    let seen = 0;
+    for (let i = start + 1; i < end; i++) {
+      const r = rows[i]!;
+      if (r.role !== 'assistant' || !visible(r)) continue;
+      if (seen === target.reply.ordinal) {
+        index = i;
+        break;
+      }
+      seen += 1;
+    }
+  }
+  const row = rows[index];
+  if (!row || row.role !== 'assistant' || !same(row.text, target.replyText)) return null;
+  return {
+    through: rows.slice(0, index + 1).filter(visible).length,
+    before: rows.slice(0, start).filter(visible).length,
+    promptText: target.promptText,
+  };
 }
 
 export const REPLACE_WARNING =

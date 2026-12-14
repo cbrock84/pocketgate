@@ -19,7 +19,19 @@
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": false,
           "NSAllowsLocalNetworking": false
-        }
+        },
+        "UIApplicationShortcutItems": [
+          {
+            "UIApplicationShortcutItemType": "com.chrisbrockllc.pocketgate.new-chat",
+            "UIApplicationShortcutItemTitle": "New chat",
+            "UIApplicationShortcutItemIconType": "UIApplicationShortcutIconTypeCompose"
+          },
+          {
+            "UIApplicationShortcutItemType": "com.chrisbrockllc.pocketgate.needs-you",
+            "UIApplicationShortcutItemTitle": "Needs you",
+            "UIApplicationShortcutItemIconSymbolName": "bell.badge"
+          }
+        ]
       },
       "privacyManifests": {
         "NSPrivacyTracking": false,
@@ -90,6 +102,7 @@
       "expo-font",
       "expo-notifications",
       "./plugins/withAndroidNoMlKit",
+      "./plugins/withQuickActions",
       [
         "expo-camera",
         {
@@ -128,7 +141,14 @@
         }
       ],
       "expo-status-bar",
-      "expo-sharing"
+      "expo-sharing",
+      [
+        "expo-video",
+        {
+          "supportsBackgroundPlayback": false,
+          "supportsPictureInPicture": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
