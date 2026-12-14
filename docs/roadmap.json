@@ -137,7 +137,8 @@
         { "title": "Inbox: scheduled-job results as a filter in Chats; reply to one to keep going", "status": "planned" },
         { "title": "Tell Pocketgate's chats from CLI and terminal chats, filter by where a chat came from, or hide a source, once Pocketgate's own chats can be told apart on the gateway", "status": "planned" },
         { "title": "Chat rows show file counts, once your gateway's chat list is shown to carry them", "status": "planned" },
-        { "title": "All profiles' chats together in Chats, once Pocketgate names the profile on every request for another profile's chat and that has been tried on a live gateway with two profiles", "status": "planned" }
+        { "title": "All profiles' chats together in Chats, once Pocketgate names the profile on every request for another profile's chat and that has been tried on a live gateway with two profiles", "status": "planned" },
+        { "title": "Live gateways: other saved gateways stay fully connected while the app is open, so their chats update as they run and their approvals reach you without switching", "status": "planned" }
       ]
     },
     {
