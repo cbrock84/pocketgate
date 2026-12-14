@@ -323,8 +323,9 @@ export class DashboardClient implements Gateway {
    * Runtime ids whose resume answer said Hermes scheduled an interrupted reply to continue
    * (auto_continue), with when and on which socket. Hermes waits up to 120 s before it marks that
    * reply running (session_auto_continue.py), so a folder change is refused for CONTINUE_HOLD_MS.
+   * Kept across a socket drop: Hermes's answer when re-attaching a live session has no auto_continue.
    */
-  private readonly continuing = new Map<string, { at: number; socket: RpcSocket }>();
+  private readonly continuing = new Map<string, number>();
   /**
    * Runtime ids whose resume answer this app read, so their session mode (gateway or legacy) is known,
    * with the socket that read it. Dropped when that socket closes: a restarted Hermes may no longer hold the runtime.
@@ -1416,20 +1417,19 @@ export class DashboardClient implements Gateway {
   /** A resume snapshot: its generation, and whether the owner knows `hold_queue` (it reports `queue_held`). */
   private noteSnapshot(socket: RpcSocket, runtimeId: string, resumed: Json): void {
     this.snapshots.set(runtimeId, socket);
-    if (resumed.auto_continue && typeof resumed.auto_continue === 'object') this.continuing.set(runtimeId, { at: Date.now(), socket });
+    if (resumed.auto_continue && typeof resumed.auto_continue === 'object') this.continuing.set(runtimeId, Date.now());
     this.noteGeneration(runtimeId, resumed.execution_generation);
     if (typeof resumed.queue_held === 'boolean') this.holdsQueue.add(runtimeId);
   }
 
   private forgetSnapshots(socket: RpcSocket): void {
     for (const [runtimeId, readOn] of this.snapshots) if (readOn === socket) this.snapshots.delete(runtimeId);
-    for (const [runtimeId, seen] of this.continuing) if (seen.socket === socket) this.continuing.delete(runtimeId);
   }
 
   private stillContinuing(runtimeId: string): boolean {
     const seen = this.continuing.get(runtimeId);
-    if (!seen) return false;
-    if (Date.now() - seen.at < CONTINUE_HOLD_MS) return true;
+    if (seen === undefined) return false;
+    if (Date.now() - seen < CONTINUE_HOLD_MS) return true;
     this.continuing.delete(runtimeId);
     return false;
   }

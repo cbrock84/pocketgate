@@ -57,6 +57,19 @@ describe('change a chat’s folder on a dashboard gateway (1.3, D115)', () => {
     expect(server.last.sent.some((f) => f.method === 'session.cwd.set')).toBe(false);
   });
 
+  it('still refuses after the socket drops: the live re-attach answer carries no auto_continue', async () => {
+    const server = new FakeServer();
+    let resumes = 0;
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, info: { cwd: '/srv/app' }, ...(++resumes === 1 ? { auto_continue: { attempt: 1, interrupted_at: 1 } } : {}) });
+    server.handlers['session.cwd.set'] = (params) => ({ cwd: params.cwd });
+    const c = client(server, okFetch({ '/api/sessions/s1': { cwd: '/srv/app' } }));
+    await c.attach('s1', () => undefined).done;
+    server.last.serverClose();
+    await tick();
+    await expect(c.setChatFolder('s1', '/srv/web')).rejects.toThrow(/picking up/);
+    expect(server.last.sent.some((f) => f.method === 'session.cwd.set')).toBe(false);
+  });
+
   it('lets the move through once the interrupted reply has had time to start (150 s)', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const server = new FakeServer();
