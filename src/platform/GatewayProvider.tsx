@@ -37,7 +37,7 @@ import {
 } from '../core/gatewayBook';
 import { GatewaySwitch, type CommitResult, type OpenGateway } from '../core/gatewaySwitch';
 import { GatewayWatcher, pruneWatched, releasesWatch, retryGivenUp, stoppedOn, watchedNeeds, watchedRecord, watchPlan, watchResume, type WatchedRecord, type WatchLine, type WatchReport, type WatchedWaiting } from '../core/gatewayWatch';
-import type { WaitingRow } from '../core/multiGateway';
+import type { HostFilter, WaitingRow } from '../core/multiGateway';
 import { HermesClient, type FetchLike } from '../core/hermesClient';
 import { refuseRedirects } from '../core/noRedirects';
 import { refuseSocketRedirects } from '../../modules/pocketgate-keys';
@@ -157,7 +157,9 @@ interface GatewayContextValue {
   openProblem: string | null;
   /**
    * What each watched gateway last reported (1.3 watch, D122), by gateway id: the saved gateways other than
-   * the one in use, while the app is in front. Empty with one gateway saved.
+   * the one in use, while the app is in front. Empty with one gateway saved. A ready report carries the
+   * gateway's chat list for the merged Chats list (D123), in memory only: titles, previews and activity, never
+   * saved, gone with the gateway's record when it is forgotten.
    */
   watched: ReadonlyMap<string, WatchReport>;
 }
@@ -554,10 +556,13 @@ export function useGatewayContext(): GatewayContextValue {
  * and a quiet line for each one signed out or out of reach. Empty with one gateway saved. These rows carry no
  * approval: one is answered only after a tap has switched to its gateway, from that gateway's own store (D111).
  */
-export function useWatchedNeeds(): { rows: WaitingRow<WatchedWaiting>[]; lines: WatchLine[] } {
+export function useWatchedNeeds(host: HostFilter = 'all'): { rows: WaitingRow<WatchedWaiting>[]; lines: WatchLine[] } {
   const { book, state, watched } = useGatewayContext();
   const openId = state.status === 'ready' && state.open.target !== 'demo' ? state.open.target.id : null;
-  return useMemo(() => watchedNeeds(book.gateways, openId, watched), [book.gateways, openId, watched]);
+  // The Chats list's gateway filter (D123) narrows these to one gateway's rows and line.
+  const hostKey = host === 'all' ? '' : host.gatewayId;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  return useMemo(() => watchedNeeds(book.gateways, openId, watched, host), [book.gateways, openId, watched, hostKey]);
 }
 
 /** The active gateway. Only call from screens reached after sign-in. */

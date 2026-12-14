@@ -146,6 +146,33 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     for (const item of last()?.waiting ?? []) expect(Object.keys(item).sort()).toEqual(['itemId', 'kind', 'lastActive', 'sessionId', 'title']);
   });
 
+  it('keeps each listed chat for the merged Chats list (D123): only what a row needs, the preview in memory', async () => {
+    const full: SessionSummary = { id: 'f', title: 'Full', preview: 'first prompt', lastReply: 'newest reply', lastActive: 50, messageCount: 7, toolCalls: 4, folder: '/home/me/app', source: 'telegram' };
+    const { client } = fakeClient({ list: () => Promise.resolve([full, chat('s2', 200)]) });
+    const { w, last } = watch(client);
+    w.start();
+    await settle();
+    expect(last()?.chats).toEqual([
+      { id: 'f', title: 'Full', preview: 'first prompt', lastReply: 'newest reply', lastActive: 50, messageCount: 7 },
+      { id: 's2', title: 's2', preview: 'secret preview', lastActive: 200, messageCount: 3 },
+    ]);
+    // No folder (Project stays on the gateway in use), no step count, no source.
+    for (const c of last()?.chats ?? []) for (const k of Object.keys(c)) expect(['id', 'title', 'preview', 'lastReply', 'lastActive', 'messageCount']).toContain(k);
+  });
+
+  it('a live chat that is not waiting is working; on Basic, which chats work is not known', async () => {
+    const { client } = fakeClient();
+    const { w, last } = watch(client);
+    w.start();
+    await settle();
+    expect(last()?.working).toEqual(['s1']);
+    const basic = watch(fakeClient({ live: null }).client);
+    basic.w.start();
+    await settle();
+    expect(basic.last()?.working).toBeNull();
+    expect(basic.last()?.chats).toHaveLength(2);
+  });
+
   it('a chat waiting that the list does not carry is still reported, untitled', async () => {
     const { client } = fakeClient({ live: () => Promise.resolve([{ sessionId: 'far', waiting: true }]) });
     const { w, last } = watch(client);
@@ -160,7 +187,7 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     w.start();
     await settle();
     expect(calls).toEqual(['list', 'rest']);
-    expect(last()).toEqual({ state: 'ready', waiting: null, stopped: false });
+    expect(last()).toMatchObject({ state: 'ready', waiting: null, working: null, stopped: false });
   });
 
   it('lists before it opens the socket, and closes the socket after every check', async () => {
@@ -696,6 +723,20 @@ const waits = (sessionId: string, lastActive: number | null, title: string | nul
 
 describe('watchedNeeds: the watched gateways’ part of Needs you', () => {
   const g = four.gateways;
+
+  it('the gateway filter (D123): one gateway’s rows and line, or none for the gateway in use', () => {
+    const reports = new Map<string, WatchReport>([
+      [vpsId, ready([waits('a', 10)])],
+      [labId, { state: 'signedOut', waiting: null, stopped: true }],
+    ]);
+    expect(watchedNeeds(g, homeId, reports, { gatewayId: vpsId }).rows.map((r) => r.sessionId)).toEqual(['a']);
+    expect(watchedNeeds(g, homeId, reports, { gatewayId: vpsId }).lines).toEqual([]);
+    expect(watchedNeeds(g, homeId, reports, { gatewayId: labId })).toEqual({ rows: [], lines: [{ gatewayId: labId, state: 'signedOut', text: 'Lab: sign in again' }] });
+    expect(watchedNeeds(g, homeId, reports, { gatewayId: homeId })).toEqual({ rows: [], lines: [] });
+    // A filter naming a gateway no longer saved shows every gateway.
+    expect(watchedNeeds(g, homeId, reports, { gatewayId: 'gone' }).rows).toHaveLength(1);
+    expect(watchedNeeds(g, homeId, reports, { gatewayId: 'gone' }).lines).toHaveLength(1);
+  });
 
   it('nothing with one gateway saved', () => {
     const one = saveGateway(emptyBook, home);

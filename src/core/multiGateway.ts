@@ -3,8 +3,8 @@
  * groundwork, D121).
  *
  * Needs you uses `mergeWaiting` and `hostMarks` for watched gateways (D122,
- * `src/core/gatewayWatch.ts`); the merged Chats list (`mergeChats`) is not on
- * screen yet. The owner's choice between "watch" (the other gateways give their
+ * `src/core/gatewayWatch.ts`); the merged Chats list uses `mergeChats` through
+ * `chatsAcross` (D123, `src/core/chatsAcross.ts`). The owner's choice between "watch" (the other gateways give their
  * list and a waiting check only) and "live" (each keeps a full chat store) is
  * pending (D119); watch, the recommended option, is what is built. Both need
  * the same merge rules, which live here and are tested:
@@ -122,6 +122,29 @@ export function hostMarks(gateways: readonly GatewayRef[], openId: string | null
 export function keepHost(filter: HostFilter, gateways: readonly { gateway: GatewayRef }[]): HostFilter {
   if (filter === 'all') return filter;
   return gateways.some((g) => idOf(g.gateway) === filter.gatewayId) ? filter : 'all';
+}
+
+/**
+ * The gateway filter as kept on this device (D123): every gateway, or one gateway by id. Read back with
+ * `parseHostFilter`; anything it cannot read is every gateway. A saved id that names a gateway no longer saved
+ * shows every gateway (`keepHost`).
+ */
+export function serializeHostFilter(filter: HostFilter): string {
+  return JSON.stringify(filter === 'all' ? 'all' : { gatewayId: filter.gatewayId });
+}
+
+export function parseHostFilter(raw: string | null): HostFilter {
+  if (raw === null) return 'all';
+  try {
+    const v: unknown = JSON.parse(raw);
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const id = (v as { gatewayId?: unknown }).gatewayId;
+      if (typeof id === 'string' && id !== '') return { gatewayId: id };
+    }
+  } catch {
+    // Unreadable: every gateway.
+  }
+  return 'all';
 }
 
 /** One gateway's listing, and, when known, its own pins, Done marks and the rest (`GroupInput`). */

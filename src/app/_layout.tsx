@@ -13,6 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 
 import { loadAppearance } from '../platform/appearance';
+import { loadHostFilter } from '../platform/hostFilter';
 import { loadListHidden } from '../platform/listHidden';
 import { loadReading } from '../platform/readingComfort';
 import { useWhatsNew } from '../platform/whatsNew';
@@ -40,7 +41,7 @@ export default function RootLayout() {
   useEffect(() => {
     purgeExports();
     purgePreviews();
-    void Promise.all([loadAppearance(), loadReading(), loadListHidden()]).finally(() => setAppearanceReady(true));
+    void Promise.all([loadAppearance(), loadReading(), loadListHidden(), loadHostFilter()]).finally(() => setAppearanceReady(true));
   }, []);
   // Fonts are bundled, so this is a frame or two; a failure falls back to system fonts.
   if ((!loaded && failed === null) || !appearanceReady) return null;

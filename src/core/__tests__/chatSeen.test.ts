@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { ChatSeen, ListingQueue, MAX_MARKS, readSavedSeen, seenStoreUnlessDemo, writeSavedSeen, type SavedSeen, type SeenStore } from '../chatSeen';
+import { ChatSeen, ListingQueue, markReadIn, MAX_MARKS, readSavedSeen, savedUnread, seenStoreUnlessDemo, writeSavedSeen, type SavedSeen, type SeenStore } from '../chatSeen';
+import { activityMarker } from '../chatMarks';
 import type { SessionSummary } from '../gateway';
 
 const chat = (id: string, lastActive: number, messageCount = 4): SessionSummary => ({ id, title: id, preview: null, lastActive, messageCount });
@@ -641,5 +642,48 @@ describe('the chat store keeps read marks per chat on screen', () => {
     const disk = memoryStore(null);
     expect(await launch(1_000_000, disk.store)).toBe(0);
     expect(await launch(1_090_000, disk.store)).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * A watched gateway's rows in the merged Chats list (D123) read its saved marks and never list it: Unread is
+ * read from what was saved, and only Done writes one mark, as Done does on the gateway in use.
+ */
+describe('savedUnread and markReadIn: Unread on a gateway that is watched, not open', () => {
+  const row = (id: string, lastActive: number, messageCount = 2): SessionSummary => ({ id, title: id, preview: null, lastActive, messageCount });
+  const saved = (marks: [string, string][], o: { reading?: string[]; listed?: boolean } = {}): SavedSeen => ({ marks, reading: o.reading ?? [], listed: o.listed ?? true });
+
+  it('unread when the saved mark differs from the row, or the chat has none', () => {
+    const unread = savedUnread(saved([['a', activityMarker(row('a', 10))], ['b', activityMarker(row('b', 10))]]));
+    expect(unread(row('a', 10))).toBe(false);
+    expect(unread(row('b', 20))).toBe(true);
+    expect(unread(row('new', 5))).toBe(true);
+  });
+
+  it('nothing is unread on a gateway never listed on this phone (its first listing takes every chat as read)', () => {
+    expect(savedUnread(null)(row('a', 1))).toBe(false);
+    expect(savedUnread(saved([], { listed: false }))(row('a', 1))).toBe(false);
+  });
+
+  it('a chat that was on screen when the marks were saved is read', () => {
+    expect(savedUnread(saved([], { reading: ['a'] }))(row('a', 1))).toBe(false);
+  });
+
+  it('markReadIn takes one chat as read as it is now, most recent last, within MAX_MARKS', () => {
+    const before = saved([['a', 'old'], ['b', 'x']]);
+    const after = markReadIn(before, row('a', 30));
+    expect(after?.marks).toEqual([['b', 'x'], ['a', activityMarker(row('a', 30))]]);
+    expect(savedUnread(after)(row('a', 30))).toBe(false);
+    // The saved record is left as it was.
+    expect(before.marks).toEqual([['a', 'old'], ['b', 'x']]);
+    const full = saved(Array.from({ length: MAX_MARKS }, (_, i): [string, string] => [`c${i}`, 'm']));
+    const trimmed = markReadIn(full, row('z', 1))!;
+    expect(trimmed.marks).toHaveLength(MAX_MARKS);
+    expect(trimmed.marks[0]?.[0]).toBe('c1');
+  });
+
+  it('markReadIn writes nothing on a gateway never listed: its first listing takes every chat as read anyway', () => {
+    expect(markReadIn(null, row('a', 1))).toBeNull();
+    expect(markReadIn(saved([], { listed: false }), row('a', 1))).toBeNull();
   });
 });

@@ -17,7 +17,7 @@ import type { LiveSession, SessionSummary } from './gateway';
 import { sameAccess } from './gatewayAccess';
 import { activeGateway, chatScope, MAX_GATEWAYS, switchGateway, type GatewayBook, type SavedGateway } from './gatewayBook';
 import { HermesError } from './hermesClient';
-import { hostMarks, mergeWaiting, type GatewayState, type GatewayWaiting, type WaitingItem, type WaitingRow } from './multiGateway';
+import { hostMarks, keepHost, mergeWaiting, type GatewayState, type GatewayWaiting, type HostFilter, type WaitingItem, type WaitingRow } from './multiGateway';
 
 /** One check a minute: slower than the open gateway's 25 s (D81), since nothing is shown in place. */
 export const WATCH_EVERY_MS = 60_000;
@@ -59,10 +59,29 @@ export interface WatchedWaiting extends WaitingItem {
   lastActive: number | null;
 }
 
+/**
+ * A chat on a watched gateway's list, for its row in the merged Chats list (D123): only what a row and
+ * `chatGroups` need (the id, title, last activity and message count, which Done and Unread compare), and the
+ * preview and newest reply the open gateway's rows show. Held in memory only, never saved. No folder (Project
+ * stays on the gateway in use, D118), no step count, no source.
+ */
+export type WatchedChat = Pick<SessionSummary, 'id' | 'title' | 'preview' | 'lastReply' | 'lastActive' | 'messageCount'>;
+
+/** What a watched chat keeps of its list row: nothing else the row carried. */
+export function watchedChat(s: SessionSummary): WatchedChat {
+  const c: WatchedChat = { id: s.id, title: s.title, preview: s.preview, lastActive: s.lastActive, messageCount: s.messageCount };
+  if (s.lastReply !== undefined) c.lastReply = s.lastReply;
+  return c;
+}
+
 export interface WatchReport {
   state: WatchState;
   /** Chats waiting on the person, or null when this gateway cannot say (Basic has no live list). */
   waiting: readonly WatchedWaiting[] | null;
+  /** Its chat list, newest first, when ready (D123). */
+  chats?: readonly WatchedChat[];
+  /** Chats whose agent is running and not waiting, or null when this gateway cannot say (Basic). When ready. */
+  working?: readonly string[] | null;
   /** The watch has stopped: signed out, or unreachable `WATCH_MAX_FAILURES` times in a row. */
   stopped: boolean;
 }
@@ -234,6 +253,7 @@ export class GatewayWatcher {
       const sessions = await client.listSessions();
       if (!current()) return;
       let waiting: WatchedWaiting[] | null = null;
+      let working: string[] | null = null;
       if (client.liveSessions) {
         const live = await client.liveSessions();
         if (!current()) return;
@@ -244,12 +264,13 @@ export class GatewayWatcher {
             const s = byId.get(l.sessionId);
             return { sessionId: l.sessionId, itemId: 'waiting', kind: 'waiting' as const, title: s?.title ?? null, lastActive: s?.lastActive ?? null };
           });
+        working = live.filter((l) => !l.waiting).map((l) => l.sessionId);
       }
       this.endCheck();
       this.failures = 0;
       this.checkedAt = this.now();
       client.rest?.();
-      this.publish({ state: 'ready', waiting, stopped: false });
+      this.publish({ state: 'ready', waiting, chats: sessions.map(watchedChat), working, stopped: false });
       this.schedule(this.everyMs);
     } catch (e) {
       if (!current()) return;
@@ -397,6 +418,8 @@ export function watchedNeeds(
   gateways: readonly { readonly id: string; readonly name: string; readonly baseUrl: string }[],
   openId: string | null,
   reports: ReadonlyMap<string, WatchReport>,
+  /** The Chats list's gateway filter (D123): one gateway's rows and line only; a gateway no longer saved shows all. */
+  host: HostFilter = 'all',
 ): { rows: WaitingRow<WatchedWaiting>[]; lines: WatchLine[] } {
   // With one gateway saved there is no other, and nothing below adds a row or a line.
   if (openId === null) return { rows: [], lines: [] };
@@ -410,11 +433,12 @@ export function watchedNeeds(
   for (const g of list) for (const item of g.items) lastActive.set(`${g.gateway === 'demo' ? 'demo' : g.gateway.id}\n${item.sessionId}`, item.lastActive);
   // Marked with no gateway as the open one: only watched gateways' rows and lines are made here, and a gateway
   // that is not open is never "This gateway" (`hostMarks`). A lone unnamed one reads "Unnamed gateway".
-  const rows = mergeWaiting(list, (gatewayId, sessionId) => lastActive.get(`${gatewayId}\n${sessionId}`) ?? null);
+  const only = keepHost(host, list);
+  const rows = mergeWaiting(list, (gatewayId, sessionId) => lastActive.get(`${gatewayId}\n${sessionId}`) ?? null, only);
   const marks = hostMarks(gateways);
   const lines: WatchLine[] = [];
   for (const g of gateways) {
-    if (g.id === openId) continue;
+    if (g.id === openId || (only !== 'all' && only.gatewayId !== g.id)) continue;
     const state = reports.get(g.id)?.state;
     const mark = marks.get(g.id)!.text;
     if (state === 'signedOut') lines.push({ gatewayId: g.id, state, text: `${mark}: sign in again` });

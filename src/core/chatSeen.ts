@@ -76,6 +76,32 @@ export function writeSavedSeen(seen: SavedSeen): string {
 }
 
 /**
+ * Unread on a gateway that is watched, not open (D123), read from its saved marks without listing it: a chat is
+ * unread when its saved mark differs from the row, as `ChatSeen.isUnread` says on the gateway in use. Nothing is
+ * unread on a gateway never listed on this phone (its first listing takes every chat as read), and a chat that
+ * was on screen when the marks were saved is read (the next listing there takes it as it ended up).
+ */
+export function savedUnread(saved: SavedSeen | null): (s: SessionSummary) => boolean {
+  if (!saved || !saved.listed) return () => false;
+  const marks = new Map(saved.marks);
+  const reading = new Set(saved.reading);
+  return (s) => !reading.has(s.id) && marks.get(s.id) !== activityMarker(s);
+}
+
+/**
+ * The saved marks with one chat taken as read as it is now, most recent last, at most `MAX_MARKS` (Done on a
+ * watched gateway's row, D123: Done marks a chat read, D109). Null, nothing to write, on a gateway never listed
+ * on this phone: its first listing takes every chat as read anyway. `saved` is left as it was.
+ */
+export function markReadIn(saved: SavedSeen | null, s: SessionSummary): SavedSeen | null {
+  if (!saved || !saved.listed) return null;
+  const marks = saved.marks.filter(([id]) => id !== s.id);
+  marks.push([s.id, activityMarker(s)]);
+  while (marks.length > MAX_MARKS) marks.shift();
+  return { ...saved, marks };
+}
+
+/**
  * Demo mode keeps no read marks: its chats are made anew, dated now, on every launch, so saved marks would call
  * every chat unread from the second launch (D109). Unread works in memory there.
  */
