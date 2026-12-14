@@ -164,13 +164,17 @@ export interface Gateway {
   completePath?(sessionId: string, query: string): Promise<PathItem[] | null>;
   /** Where an edited user message sits in the stored chat (1.2 edit and resend), or null when it reads differently there. */
   locateTurn?(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null>;
-  /** A new chat holding the first `count` visible messages of this one; the original is untouched (D75). */
-  forkChat?(sessionId: string, count: number): Promise<{ sessionId: string; title: string }>;
+  /**
+   * A new chat holding the first `count` visible messages of this one; the original is untouched (D75).
+   * `throughRowId` is the stored row those messages end at: a Hermes 1.0 gateway-mode session
+   * branches through it instead of counting (D124), and refuses without one.
+   */
+  forkChat?(sessionId: string, count: number, throughRowId?: number | null): Promise<{ sessionId: string; title: string }>;
   /** Where an agent reply and the message that produced it sit in the stored chat (1.2.x branch and regenerate), or null when they read differently there. */
   locateReply?(sessionId: string, target: ReplyTarget): Promise<ReplyAddress | null>;
   /**
-   * Whether forkChat can work for this chat, as far as the app knows without asking:
-   * false once it is known to be a gateway-mode session, which can't be branched yet (D96).
+   * Whether forkChat can work for this chat, as far as the app knows without asking: false once
+   * its gateway refused a branch in a way a second try would meet again (D124).
    */
   canFork?(sessionId: string): boolean;
   /** Whether this chat can be replaced from a message on (Hermes 1.0 or later, not a gateway-mode session; D75). */

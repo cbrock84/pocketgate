@@ -26,14 +26,14 @@ describe('parseTranscriptRows', () => {
 
 describe('locateTurn', () => {
   it('finds a stored message by row id, counting visible rows before it (markers included)', () => {
-    expect(locateTurn(rows, { rowId: 1 }, 'continue')).toEqual({ count: 0, rowId: 1 });
-    expect(locateTurn(rows, { rowId: 6 }, 'continue')).toEqual({ count: 3, rowId: 6 });
-    expect(locateTurn(rows, { rowId: 8 }, 'continue')).toEqual({ count: 5, rowId: 8 });
+    expect(locateTurn(rows, { rowId: 1 }, 'continue')).toEqual({ count: 0, rowId: 1, beforeRowId: null });
+    expect(locateTurn(rows, { rowId: 6 }, 'continue')).toEqual({ count: 3, rowId: 6, beforeRowId: null });
+    expect(locateTurn(rows, { rowId: 8 }, 'continue')).toEqual({ count: 5, rowId: 8, beforeRowId: null });
   });
   it('finds a message sent here by its place from the newest, skipping markers, even with repeated text', () => {
-    expect(locateTurn(rows, { fromEnd: 0 }, 'continue')).toEqual({ count: 5, rowId: 8 });
-    expect(locateTurn(rows, { fromEnd: 1 }, 'continue')).toEqual({ count: 3, rowId: 6 });
-    expect(locateTurn(rows, { fromEnd: 2 }, 'continue')).toEqual({ count: 0, rowId: 1 });
+    expect(locateTurn(rows, { fromEnd: 0 }, 'continue')).toEqual({ count: 5, rowId: 8, beforeRowId: null });
+    expect(locateTurn(rows, { fromEnd: 1 }, 'continue')).toEqual({ count: 3, rowId: 6, beforeRowId: null });
+    expect(locateTurn(rows, { fromEnd: 2 }, 'continue')).toEqual({ count: 0, rowId: 1, beforeRowId: null });
   });
   it('refuses a marker, a non-user row, different text, or a missing row', () => {
     expect(locateTurn(rows, { rowId: 5 }, 'Model switched')).toBeNull();
@@ -124,11 +124,15 @@ describe('locateReply', () => {
       through: 2,
       before: 0,
       promptText: 'continue',
+      throughRowId: null,
+      beforeRowId: null,
     });
     expect(locateReply(rows, { prompt: { rowId: 6 }, promptText: 'continue', reply: { rowId: 7 }, replyText: 'Done.' })).toEqual({
       through: 5,
       before: 3,
       promptText: 'continue',
+      throughRowId: null,
+      beforeRowId: null,
     });
   });
   it('finds a reply sent here by order within its turn, skipping replies with no text', () => {
@@ -142,5 +146,76 @@ describe('locateReply', () => {
     expect(locateReply(rows, { prompt: { rowId: 1 }, promptText: 'continue', reply: { ordinal: 1 }, replyText: 'Done.' })).toBeNull();
     expect(locateReply(rows, { prompt: { rowId: 6 }, promptText: 'changed', reply: { rowId: 7 }, replyText: 'Done.' })).toBeNull();
     expect(locateReply(rows, { prompt: { fromEnd: 0 }, promptText: 'continue', reply: { ordinal: 0 }, replyText: 'Done.' })).toBeNull();
+  });
+});
+
+describe('row ids for a gateway-mode branch (D124)', () => {
+  // A Hermes 1.0 gateway's display read: every row says whether it is still active. Rows 1-4 were
+  // compressed away (active 0, compacted 1); row 20 is the compression summary; 21 on are the live chat.
+  const gatewayRows = parseTranscriptRows({
+    messages: [
+      { id: 1, role: 'user', content: 'one', active: 0, compacted: 1 },
+      { id: 2, role: 'assistant', content: 'r1', active: 0, compacted: 1 },
+      { id: 3, role: 'user', content: 'two', active: 0, compacted: 1 },
+      { id: 4, role: 'assistant', content: 'r2', active: 0, compacted: 1 },
+      { id: 21, role: 'user', content: 'three', active: 1, compacted: 0 },
+      { id: 22, role: 'assistant', content: '', active: 1, compacted: 0 },
+      { id: 23, role: 'tool', content: 'ok', active: 1, compacted: 0 },
+      { id: 24, role: 'assistant', content: 'r3', active: 1, compacted: 0 },
+      { id: 25, role: 'user', content: 'four', active: 1, compacted: 0 },
+      { id: 26, role: 'assistant', content: 'r4', active: 1, compacted: 0 },
+    ],
+  });
+
+  it('reads whether a row is active, only when the gateway says', () => {
+    expect(gatewayRows[0]!.active).toBe(false);
+    expect(gatewayRows[4]!.active).toBe(true);
+    expect(rows[0]!.active).toBeUndefined();
+  });
+
+  it('branches through the reply’s own row, and regenerates through the last row shown before its message', () => {
+    expect(locateReply(gatewayRows, { prompt: { rowId: 25 }, promptText: 'four', reply: { rowId: 26 }, replyText: 'r4' })).toMatchObject({
+      throughRowId: 26,
+      beforeRowId: 24,
+    });
+    // The empty tool-call reply (22) and the tool row (23) are not what the person saw: the reply (24) is.
+    expect(locateReply(gatewayRows, { prompt: { rowId: 21 }, promptText: 'three', reply: { rowId: 24 }, replyText: 'r3' })).toMatchObject({
+      throughRowId: 24,
+      beforeRowId: null,
+    });
+  });
+
+  it('gives no row id for a row the gateway compressed away, since Hermes copies only active rows', () => {
+    expect(locateReply(gatewayRows, { prompt: { rowId: 3 }, promptText: 'two', reply: { rowId: 4 }, replyText: 'r2' })).toMatchObject({
+      throughRowId: null,
+      beforeRowId: null,
+    });
+  });
+
+  it('gives the edit a row to copy through too: the last row shown before the edited message', () => {
+    expect(locateTurn(gatewayRows, { rowId: 25 }, 'four')).toEqual({ count: 6, rowId: 25, beforeRowId: 24 });
+    expect(locateTurn(gatewayRows, { rowId: 21 }, 'three')).toMatchObject({ beforeRowId: null });
+  });
+
+  it('copies through the last row the person saw, not a hidden row after it', () => {
+    // An interrupted turn can leave an empty reply row (33) after the reply that was shown (32).
+    const trailing = parseTranscriptRows({
+      messages: [
+        { id: 31, role: 'user', content: 'a', active: 1 },
+        { id: 32, role: 'assistant', content: 'ra', active: 1 },
+        { id: 33, role: 'assistant', content: '', active: 1 },
+        { id: 34, role: 'user', content: 'b', active: 1 },
+        { id: 35, role: 'assistant', content: 'rb', active: 1 },
+      ],
+    });
+    expect(locateReply(trailing, { prompt: { rowId: 34 }, promptText: 'b', reply: { rowId: 35 }, replyText: 'rb' })).toMatchObject({ beforeRowId: 32 });
+    expect(locateTurn(trailing, { rowId: 34 }, 'b')).toMatchObject({ count: 2, beforeRowId: 32 });
+  });
+
+  it('gives none on a legacy dashboard, whose rows do not say whether they are active', () => {
+    expect(locateReply(rows, { prompt: { rowId: 6 }, promptText: 'continue', reply: { rowId: 7 }, replyText: 'Done.' })).toMatchObject({
+      throughRowId: null,
+      beforeRowId: null,
+    });
   });
 });

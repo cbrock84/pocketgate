@@ -90,7 +90,7 @@
         { "title": "Questions that wait for you while the agent keeps working, with short forms when it needs several answers", "status": "planned" },
         { "title": "Full-screen image viewer", "status": "done" },
         { "title": "Quote a message; a long paste becomes an attachment", "status": "done" },
-        { "title": "Archive chats; branch from a reply and regenerate it as a new chat on Hermes 1.0 gateway sessions (done for other dashboard sessions; pins done)", "status": "planned" },
+        { "title": "Branch from a reply and regenerate it as a new chat on Hermes 1.0 gateway sessions: built, waiting on one try against a live 1.0 gateway (other dashboard sessions done; archiving a chat is its Done mark; pins done)", "status": "in-progress" },
         { "title": "Saved chats open at once, and you can type while reconnecting", "status": "done" },
         { "title": "Home Screen quick actions", "status": "done" },
         { "title": "A compact New chat button", "status": "done" },

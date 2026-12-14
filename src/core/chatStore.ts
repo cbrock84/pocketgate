@@ -869,10 +869,14 @@ export class ChatStore {
     if (trimmed === '') throw new Error('Type the edited message first.');
     if (!this.gateway.forkChat) throw new Error('This gateway can’t make an edited copy of a chat.');
     const address = await this.locateEdit(sessionId, itemId);
+    // As the reply menu hides Branch (replyChoices): a chat whose gateway refused a copy for good.
+    if (address.count > 0 && this.gateway.canFork && !this.gateway.canFork(sessionId)) {
+      throw new Error('Your gateway can’t copy this chat, so the edit can’t go to a new chat with what came before. Copy your edited message into a new chat instead.');
+    }
     // The first message has nothing before it to keep: the edit simply starts a new chat.
     const fork =
       address.count > 0
-        ? await this.gateway.forkChat(sessionId, address.count)
+        ? await this.gateway.forkChat(sessionId, address.count, address.beforeRowId)
         : await this.gateway.createSession().then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
     await this.load(fork.sessionId).catch(() => undefined);
     this.send(fork.sessionId, trimmed);
@@ -908,7 +912,7 @@ export class ChatStore {
   /** A new chat with everything up to and including this reply. The original is untouched. */
   async branchFrom(sessionId: string, itemId: string): Promise<{ sessionId: string; title: string }> {
     const address = await this.locateReply(sessionId, itemId);
-    const fork = await this.gateway.forkChat!(sessionId, address.through);
+    const fork = await this.gateway.forkChat!(sessionId, address.through, address.throughRowId);
     await this.load(fork.sessionId).catch(() => undefined);
     return fork;
   }
@@ -923,7 +927,7 @@ export class ChatStore {
     // The chat's first message has nothing before it to keep: it simply starts a new chat.
     const fork =
       address.before > 0
-        ? await this.gateway.forkChat!(sessionId, address.before)
+        ? await this.gateway.forkChat!(sessionId, address.before, address.beforeRowId)
         : await this.gateway.createSession().then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
     await this.load(fork.sessionId).catch(() => undefined);
     this.send(fork.sessionId, address.promptText);

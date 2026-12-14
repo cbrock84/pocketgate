@@ -71,6 +71,26 @@ describe('ChatStore edit and resend (D75)', () => {
     await until(() => store.get(id).items.some((i) => i.kind === 'user' && i.text === 'three'));
   });
 
+  it('refuses Send as a new chat, before copying anything, on a chat that can’t fork, as the reply menu hides Branch', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const store = new ChatStore(demo);
+    const id = await chatWithTurns(demo);
+    await store.load(id);
+    let forks = 0;
+    const fork = demo.forkChat.bind(demo);
+    demo.forkChat = (...args: Parameters<DemoGateway['forkChat']>) => {
+      forks += 1;
+      return fork(...args);
+    };
+    demo.canFork = () => false;
+    await expect(store.editAsNewChat(id, userItem(store, id, 'two'), 'two, edited')).rejects.toThrow(/can’t copy this chat.*new chat/);
+    expect(forks).toBe(0);
+    // The first message has nothing before it to copy, so it still starts a plain new chat.
+    const fresh = await store.editAsNewChat(id, userItem(store, id, 'one'), 'one, edited');
+    expect(fresh.sessionId).not.toBe(id);
+    expect(forks).toBe(0);
+  });
+
   it('refuses while a reply is running, and refuses an empty edit', async () => {
     const demo = new DemoGateway({ stepMs: 0 });
     const store = new ChatStore(demo);
@@ -148,5 +168,36 @@ describe('ChatStore branch from here and regenerate as a new chat (D96)', () => 
     await until(() => !store.get(fork.sessionId).busy && store.get(fork.sessionId).items.some((i) => i.kind === 'assistant' && i.text.includes('demo mode')));
     await new Promise((r) => setTimeout(r, 10));
     expect(sent).toEqual([fork.sessionId]);
+  });
+});
+
+describe('ChatStore hands the gateway the stored row to copy through (D124)', () => {
+  /** Spy on forkChat's arguments and answer each locate with a fixed address. */
+  function spied(demo: DemoGateway) {
+    const calls: unknown[][] = [];
+    const fork = demo.forkChat.bind(demo);
+    demo.forkChat = (async (...args: Parameters<DemoGateway['forkChat']>) => {
+      calls.push(args);
+      return fork(...args);
+    }) as DemoGateway['forkChat'];
+    demo.locateReply = async () => ({ through: 4, before: 2, promptText: 'three', throughRowId: 104, beforeRowId: 102 });
+    demo.locateTurn = async () => ({ count: 2, rowId: 103, beforeRowId: 102 });
+    return calls;
+  }
+
+  it('branch passes the reply’s row, regenerate and edit the row before the message', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const calls = spied(demo);
+    const store = new ChatStore(demo);
+    const id = await chatWithTurns(demo);
+    await store.load(id);
+    await store.branchFrom(id, replyItem(store, id, 'r2'));
+    await store.regenerateAsNewChat(id, replyItem(store, id, 'r3'));
+    await store.editAsNewChat(id, userItem(store, id, 'two'), 'two, edited');
+    expect(calls.map((c) => c.slice(1))).toEqual([
+      [4, 104],
+      [2, 102],
+      [2, 102],
+    ]);
   });
 });

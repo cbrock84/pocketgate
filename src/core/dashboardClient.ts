@@ -22,6 +22,18 @@
 
 import { locateReply, locateTurn, parseTranscriptRows, type EditTarget, type ReplyAddress, type ReplyTarget, type TranscriptRow, type TurnAddress } from './editResend';
 import { parseApprovalPolicy, type ApprovalPolicy } from './approvalPolicy';
+import {
+  branchMutateParams,
+  branchReceipt,
+  branchRefusalText,
+  newBranchRequestId,
+  NO_ROW_TO_COPY,
+  refusalFences,
+  refusalReason,
+  refusalStopsBranching,
+  snapshotFences,
+  type BranchFences,
+} from './gatewayBranch';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import { joinFolder, usableFolder, parseFileText, parseListing, type FileContent, type FolderEntry } from './chatFiles';
 import { parseTodos } from './todos';
@@ -314,6 +326,10 @@ export class DashboardClient implements Gateway {
   private readonly gatewayPrompts = new Map<string, { sessionId: string; generation: number; kind: 'approval' | 'clarify' }>();
   /** Runtime id to its current execution generation. Only gateway sessions report one. */
   private readonly generations = new Map<string, number>();
+  /** Runtime id to the session revision its last resume or branch receipt reported: `session.mutate`'s fence (D124). */
+  private readonly revisions = new Map<string, number>();
+  /** Stored ids whose gateway refused a branch in a way a second try would meet again (D124). */
+  private readonly noBranch = new Set<string>();
   /** Each chat's working folder, as Hermes reported it when this socket resumed the chat. "@" lists only there. */
   private readonly sessionCwds = new Map<string, { cwd: string; socket: RpcSocket }>();
   /**
@@ -785,9 +801,8 @@ export class DashboardClient implements Gateway {
   }
 
   canFork(sessionId: string): boolean {
-    // Gateway sessions refuse session.branch (see forkChat). Unknown until the chat is resumed; forkChat says so then.
-    const known = this.runtimeIds.get(sessionId);
-    return !(known && this.generations.has(known));
+    // Legacy sessions fork with session.branch, gateway sessions with session.mutate (D124).
+    return !this.noBranch.has(sessionId);
   }
 
   /** The display transcript with compacted turns, oldest first: what session.branch counts over. */
@@ -806,15 +821,12 @@ export class DashboardClient implements Gateway {
     return rows;
   }
 
-  async forkChat(sessionId: string, count: number): Promise<{ sessionId: string; title: string }> {
+  async forkChat(sessionId: string, count: number, throughRowId: number | null = null): Promise<{ sessionId: string; title: string }> {
     const socket = await this.connection();
     // Resuming here is what the next send would do anyway: the person has asked to act on this chat.
     const runtimeId = await this.runtime(socket, sessionId);
-    if (this.generations.has(runtimeId)) {
-      // Gateway sessions (Hermes 1.0's default) branch through session.mutate, which needs the
-      // session's revision; not built until it can be tried on a live 1.0 gateway.
-      throw new HermesError('A new chat from here isn’t available on this gateway’s session setup yet. Copy the message into a new chat instead.');
-    }
+    // Gateway sessions (Hermes 1.0's default) refuse session.branch: they branch through session.mutate.
+    if (this.generations.has(runtimeId)) return this.branchGatewaySession(socket, sessionId, runtimeId, throughRowId);
     const body = obj(await socket.call('session.branch', { session_id: runtimeId, count }));
     const stored = str(body.stored_session_id);
     const runtime = str(body.session_id);
@@ -822,6 +834,81 @@ export class DashboardClient implements Gateway {
     this.runtimeIds.set(stored, runtime);
     this.noteCwd(stored, socket, body);
     return { sessionId: stored, title: str(body.title) ?? 'Edited chat' };
+  }
+
+  /**
+   * Branch a gateway-mode session through a stored row with `session.mutate` (D124; wire in
+   * src/core/gatewayBranch.ts). Fenced by the revision and generation of the last resume; a stale
+   * refusal carries fresh ones, so it is retried once with them and the same request id.
+   */
+  private async branchGatewaySession(
+    socket: RpcSocket,
+    storedId: string,
+    runtimeId: string,
+    throughRowId: number | null,
+  ): Promise<{ sessionId: string; title: string }> {
+    // Null only for a row Hermes would refuse: none, or not a positive whole number. Said before
+    // any fence lookup, so a compressed row costs no extra resume and gets its own sentence.
+    if (throughRowId === null) throw new HermesError(NO_ROW_TO_COPY);
+    let fences = this.fences(runtimeId);
+    if (!fences) {
+      runtimeId = await this.runtime(socket, storedId, true);
+      fences = this.fences(runtimeId);
+    }
+    if (!fences) throw new HermesError('Your gateway didn’t say which version of this chat it holds, so it can’t copy it safely. Pull down to reload the chat, then try again.');
+    const requestId = newBranchRequestId();
+    let body: unknown;
+    for (let attempt = 0; ; attempt++) {
+      // Null for a row id that is not a positive whole number, or a fence that is not whole.
+      const params = branchMutateParams(runtimeId, requestId, fences, throughRowId);
+      if (!params) throw new HermesError(NO_ROW_TO_COPY);
+      try {
+        body = await socket.call('session.mutate', params);
+        break;
+      } catch (e) {
+        if (!(e instanceof RpcError)) throw e;
+        const reason = e.code === -32601 ? 'unknown_method' : refusalReason(e.data, e.message);
+        const fresh = attempt === 0 ? refusalFences(e.data) : null;
+        if (fresh) {
+          fences = fresh;
+          this.noteFences(runtimeId, fresh);
+          continue;
+        }
+        if (refusalStopsBranching(reason)) this.noBranch.add(storedId);
+        throw new HermesError(branchRefusalText(reason));
+      }
+    }
+    const child = branchReceipt(body);
+    if (!child) throw new HermesError('The gateway did not say which chat it made. Pull to refresh the chat list.');
+    const receipt = obj(body);
+    if (typeof receipt.revision === 'number' && Number.isInteger(receipt.revision)) this.revisions.set(runtimeId, receipt.revision);
+    // Hermes attached the new chat to this socket. A resume reads its title, folder and fences, as a send would.
+    let title = 'Branched chat';
+    try {
+      const resumed = obj(await socket.call('session.resume', { session_id: child, omit_messages: true }));
+      this.noteCwd(child, socket, resumed);
+      const id = str(resumed.session_id) ?? child;
+      this.runtimeIds.set(child, id);
+      this.noteSnapshot(socket, id, resumed);
+      title = str(obj(resumed.info).title) ?? title;
+    } catch {
+      // Any failure here (a refusal, a timeout, a dropped connection) still leaves the chat made:
+      // opening it beats an error the person would answer by tapping again into a duplicate.
+      // Nothing is cached for it, so the next call resumes it and learns whether it is a gateway session
+      // (a cached id with no generation would send a later Branch down the legacy path).
+    }
+    return { sessionId: child, title };
+  }
+
+  private fences(runtimeId: string): BranchFences | null {
+    const revision = this.revisions.get(runtimeId);
+    const generation = this.generations.get(runtimeId);
+    return revision === undefined || generation === undefined ? null : { revision, generation };
+  }
+
+  private noteFences(runtimeId: string, fences: BranchFences): void {
+    this.revisions.set(runtimeId, fences.revision);
+    this.generations.set(runtimeId, fences.generation);
   }
 
   async canReplace(sessionId: string): Promise<boolean> {
@@ -1437,6 +1524,8 @@ export class DashboardClient implements Gateway {
     this.snapshots.set(runtimeId, socket);
     if (resumed.auto_continue && typeof resumed.auto_continue === 'object') this.continuing.set(runtimeId, Date.now());
     this.noteGeneration(runtimeId, resumed.execution_generation);
+    const fences = snapshotFences(resumed);
+    if (fences) this.revisions.set(runtimeId, fences.revision);
     if (typeof resumed.queue_held === 'boolean') this.holdsQueue.add(runtimeId);
   }
 
