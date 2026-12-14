@@ -35,6 +35,32 @@ export function activityMarker(s: Pick<SessionSummary, 'lastActive' | 'messageCo
   return `${s.lastActive ?? ''}:${s.messageCount ?? ''}`;
 }
 
+/**
+ * How long a read of the saved marks may take before it counts as read with no marks. A read that never answers
+ * (storage stuck) would otherwise hold the rows that wait on it (a watched gateway's, `chatsAcross`) forever.
+ */
+export const MARKS_READ_TIMEOUT_MS = 2000;
+
+interface SettleTimers {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+/**
+ * Settles when `read` does (answered or failed: it never rejects), or after `ms`, whichever comes first; the
+ * timer is cleared once it is not needed. What `read` answers later is left to its own handlers.
+ */
+export function settleWithin(read: Promise<unknown>, ms: number, timers: SettleTimers = globalThis as unknown as SettleTimers): Promise<void> {
+  return new Promise<void>((resolve) => {
+    const timer = timers.setTimeout(resolve, ms);
+    const done = () => {
+      timers.clearTimeout(timer);
+      resolve();
+    };
+    read.then(done, done);
+  });
+}
+
 export const MAX_MUTE_SECONDS = 24 * 3600;
 
 export type MuteChoice = '1h' | '8h' | 'morning';
@@ -90,10 +116,15 @@ export class ChatMarks {
       },
       () => undefined,
     );
-    this.loaded = Promise.all([done, pins]).then(() => undefined);
+    // A read that never answers counts as read with no marks after `MARKS_READ_TIMEOUT_MS`; if it answers later,
+    // its marks are merged as above (and `onChange` says so), never lost.
+    this.loaded = settleWithin(Promise.all([done, pins]), MARKS_READ_TIMEOUT_MS);
   }
 
-  /** Settles once the saved Done marks and pins are read (or could not be: then there are none). */
+  /**
+   * Settles once the saved Done marks and pins are read (or could not be, or did not answer within
+   * `MARKS_READ_TIMEOUT_MS`: then there are none until they do). Never rejects.
+   */
   readonly loaded: Promise<void>;
 
   isPinned = (sessionId: string): boolean => this.pins.includes(sessionId);

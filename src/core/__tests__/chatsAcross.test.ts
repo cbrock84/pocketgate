@@ -244,6 +244,26 @@ describe('the header pill', () => {
     expect(hostPill('all', marks, home)).toEqual({ text: 'All gateways', label: 'Showing All gateways. Using Home' });
     expect(hostPill({ gatewayId: 'h' }, marks, home)).toEqual({ text: 'Home', label: 'Showing Home. Using Home' });
   });
+
+  it('a long filter name is cut, so the gateway in use still shows; the label keeps both names whole', () => {
+    const long = new Map([...marks, ['x', { gatewayId: 'x', text: 'Workstation in the basement', neutral: false }]]);
+    expect(hostPill({ gatewayId: 'x' }, long, home)).toEqual({ text: 'Workstation i… · using Home', label: 'Showing Workstation in the basement. Using Home' });
+    // Cut by what draws as one character: a flag is never split.
+    const flags = new Map([...marks, ['f', { gatewayId: 'f', text: '🇬🇧🇬🇧🇬🇧🇬🇧🇬🇧🇬🇧🇬🇧🇬🇧🇬🇧🇬🇧🇬🇧🇬🇧🇬🇧🇬🇧🇬🇧', neutral: false }]]);
+    expect(hostPill({ gatewayId: 'f' }, flags, home).text).toBe(`${'🇬🇧'.repeat(13)}… · using Home`);
+    // Short enough, as it is.
+    expect(hostPill({ gatewayId: 'l' }, marks, home).text).toBe('Lab · using Home');
+  });
+
+  it('an unnamed gateway in use reads "in use here", never "using This gateway"', () => {
+    const self = { gatewayId: 'u', text: 'This gateway', neutral: true };
+    const withSelf = new Map([['u', self], ['l', marks.get('l')!]]);
+    expect(hostPill({ gatewayId: 'l' }, withSelf, self)).toEqual({ text: 'Lab · in use here', label: 'Showing Lab. This gateway is in use here' });
+  });
+
+  it('a filter naming a gateway no longer saved reads as every gateway, with nothing about the one in use', () => {
+    expect(hostPill({ gatewayId: 'gone' }, marks, home)).toEqual({ text: 'All gateways', label: 'Showing All gateways. Using Home' });
+  });
 });
 
 describe('the Needs you quick action', () => {
@@ -261,7 +281,6 @@ describe('the Needs you quick action', () => {
 describe('empty states with two or more gateways saved', () => {
   const ready = (o: Partial<WatchReport> = {}): WatchReport => ({ state: 'ready', waiting: [], chats: [], working: [], stopped: false, ...o });
   it('another gateway’s filter says why its list is empty, by its report', () => {
-    expect(otherGatewayEmpty('Lab', undefined, true, 0)).toBe('No chats from Lab to show yet.');
     expect(otherGatewayEmpty('Lab', { state: 'checking', waiting: null, stopped: false }, true, 0)).toBe('No chats from Lab to show yet.');
     expect(otherGatewayEmpty('Lab', ready(), false, 0)).toBe('No chats from Lab to show yet.');
     expect(otherGatewayEmpty('Lab', ready(), true, 0)).toBe('No chats from Lab.');
@@ -269,6 +288,16 @@ describe('empty states with two or more gateways saved', () => {
     // Never "to show yet" beside "Lab: sign in again" or "Lab: can’t reach".
     expect(otherGatewayEmpty('Lab', { state: 'signedOut', waiting: null, stopped: true }, true, 0)).toBe('Sign in to Lab again to see its chats.');
     expect(otherGatewayEmpty('Lab', { state: 'unreachable', waiting: null, stopped: false }, true, 0)).toBe('Lab’s chats show here once it answers.');
+  });
+
+  it('a gateway saved but not watched says so, and how to see its chats, never "yet"', () => {
+    // No report: it is not among the gateways watched (more saved than are watched at once).
+    expect(otherGatewayEmpty('Lab', undefined, true, 0)).toBe('Lab isn’t watched; switch to it to see its chats.');
+    expect(otherGatewayEmpty('Lab', undefined, false, 0)).toBe('Lab isn’t watched; switch to it to see its chats.');
+  });
+
+  it('a watch given up as out of reach says when it is tried again, never "once it answers"', () => {
+    expect(otherGatewayEmpty('Lab', { state: 'unreachable', waiting: null, stopped: true }, true, 0)).toBe('Couldn’t reach Lab. It’s checked again when you come back to the app.');
   });
 
   it('a failed listing of the gateway in use still offers Try again when other gateways’ rows fill the list', () => {

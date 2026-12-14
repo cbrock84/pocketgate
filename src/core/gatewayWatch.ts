@@ -90,10 +90,12 @@ export interface WatchReport {
 
 /**
  * Whether a check that failed (not signed out) keeps the last report on screen: only the first failure in a row
- * after a ready report, and never one that stops the watch.
+ * after a ready report this watcher published itself, from a check that answered in this run (`ownReady`), and
+ * never one that stops the watch. Rows carried over from an earlier watch (`previous`) were checked by that watch,
+ * up to minutes ago: a failure before this one has answered is not a blip after a good check, and drops them.
  */
-export function holdsReady(last: WatchReport, failuresInRow: number, stopped: boolean): boolean {
-  return last.state === 'ready' && failuresInRow === 1 && !stopped;
+export function holdsReady(last: WatchReport, failuresInRow: number, stopped: boolean, ownReady: boolean): boolean {
+  return ownReady && last.state === 'ready' && failuresInRow === 1 && !stopped;
 }
 
 /** Whether a failed check means the gateway no longer accepts this app's sign-in or key. */
@@ -141,6 +143,8 @@ export class GatewayWatcher {
   private cancelled = false;
   private checking = false;
   private failures = 0;
+  /** A check of this watcher's own has answered: the ready report on screen is its own, not carried over. */
+  private ownReady = false;
   private checkedAt: number | null;
   /** Which check is current: one timed out or given up on is no longer, and what it answers later is ignored. */
   private checkId = 0;
@@ -278,6 +282,7 @@ export class GatewayWatcher {
       }
       this.endCheck();
       this.failures = 0;
+      this.ownReady = true;
       this.checkedAt = this.now();
       client.rest?.();
       this.publish({ state: 'ready', waiting, chats: sessions.map(watchedChat), working, stopped: false });
@@ -301,8 +306,8 @@ export class GatewayWatcher {
     const stopped = this.failures >= this.maxFailures;
     // One failed check keeps the last ready list on screen (a blip on the network, a dashboard slow to answer
     // once): its rows and Needs you rows stay until the next check, which backs off as any failure. The second
-    // failure in a row drops them.
-    if (holdsReady(this.state, this.failures, stopped)) this.publish(this.state);
+    // failure in a row drops them, and so does the first when those rows were carried over from an earlier watch.
+    if (holdsReady(this.state, this.failures, stopped, this.ownReady)) this.publish(this.state);
     else this.publish({ state: 'unreachable', waiting: null, stopped });
     if (!stopped) this.schedule(backoff(this.everyMs, this.failures));
   }
@@ -475,8 +480,10 @@ export function watchedOpen(book: GatewayBook, gatewayId: string, sessionId: str
 
 /**
  * Whether a switch that failed takes back the chat it handed over (the Chats list's `open` and `scope` params):
- * only while they are still its own. A later tap on another row set its own, and they are left for that switch.
+ * only while the latest handover, recorded when its tap was made, is still its own. A later tap on another row
+ * recorded its own, and the params are left for that switch. The route's params are not compared: they change only
+ * at the next render, so a second tap made before then would not be seen there yet.
  */
-export function failedSwitchClears(params: { open?: string; scope?: string }, target: { sessionId: string; scope: string }): boolean {
-  return params.open === target.sessionId && params.scope === target.scope;
+export function failedSwitchClears(latest: { sessionId: string; scope: string } | null, target: { sessionId: string; scope: string }): boolean {
+  return latest !== null && latest.sessionId === target.sessionId && latest.scope === target.scope;
 }

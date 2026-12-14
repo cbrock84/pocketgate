@@ -134,9 +134,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const twoPane = mode === 'twoPane';
   const appearance = useAppearance();
   const params = useLocalSearchParams<{ open?: string; title?: string; scope?: string }>();
-  // The params as they are now, for a switch that fails after a later tap set them again.
-  const paramsRef = useRef(params);
-  paramsRef.current = params;
+  // The latest chat handed over to another gateway's list, recorded when its tap was made (the params change only
+  // at the next render), so a switch that fails takes back its own handover and never a later tap's.
+  const handoverRef = useRef<{ sessionId: string; scope: string } | null>(null);
   // A chat handed over from the full-screen route names the gateway it belongs to. The route's params outlive a
   // switch (D102), so a chat id from another gateway, or another address, is never opened, or sent to, here.
   const handedOver = handedOverChat(params, scope);
@@ -539,15 +539,22 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const openOnGateway = (gatewayId: string, sessionId: string, title: string | null) => {
     if (rowTap(gatewayId, openId, sheetPaneRef.current !== null) === 'ignore') {
       haptic.error();
-      AccessibilityInfo.announceForAccessibility('Answer the approval first, or choose Decide later.');
+      // Said on screen too, under the header, not only to VoiceOver. The line is a live region on Android, which
+      // reads it there; iOS has no live regions, so VoiceOver is told.
+      setQuickNote('Answer the approval first, or choose Decide later.');
+      if (Platform.OS === 'ios') AccessibilityInfo.announceForAccessibility('Answer the approval first, or choose Decide later.');
       return;
     }
     const target = watchedOpen(book, gatewayId, sessionId);
     if (!target) return;
+    handoverRef.current = target;
     router.setParams({ open: target.sessionId, title: title ?? '', scope: target.scope });
     switchTo(target.gatewayId).catch(() => {
-      // Only this tap's handover is taken back: a later tap may have set its own while this switch was failing.
-      if (failedSwitchClears(paramsRef.current, target)) router.setParams({ open: undefined, title: undefined, scope: undefined });
+      // Only this tap's handover is taken back: a later tap may have recorded its own while this switch was failing.
+      if (failedSwitchClears(handoverRef.current, target)) {
+        handoverRef.current = null;
+        router.setParams({ open: undefined, title: undefined, scope: undefined });
+      }
       Alert.alert('Not switched', 'Couldn’t open that gateway. Unlock this device and try again.');
     });
   };

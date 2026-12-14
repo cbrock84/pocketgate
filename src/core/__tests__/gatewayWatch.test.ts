@@ -8,6 +8,7 @@ import { GatewaySwitch, type OpenGateway } from '../gatewaySwitch';
 import {
   failedSwitchClears,
   GatewayWatcher,
+  holdsReady,
   pruneWatched,
   releasesWatch,
   retryGivenUp,
@@ -100,7 +101,7 @@ const settle = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 };
 
-function watch(client: WatchClient, opts: { active?: () => boolean; now?: () => number; lastCheckAt?: number | null; previous?: WatchReport | null } = {}) {
+function watch(client: WatchClient, opts: { active?: () => boolean; now?: () => number; lastCheckAt?: number | null; previous?: WatchReport | null; maxFailures?: number } = {}) {
   const t = fakeTimers();
   const reports: WatchReport[] = [];
   const times: (number | null)[] = [];
@@ -115,6 +116,7 @@ function watch(client: WatchClient, opts: { active?: () => boolean; now?: () => 
     now: opts.now,
     lastCheckAt: opts.lastCheckAt,
     previous: opts.previous,
+    maxFailures: opts.maxFailures,
   });
   return { w, t, reports, times, last: () => reports[reports.length - 1] };
 }
@@ -263,6 +265,30 @@ describe('GatewayWatcher: a gateway watched beside the one in use', () => {
     t.fire();
     await settle();
     expect(last()?.state).toBe('ready');
+  });
+
+  it('a failure that stops the watch is never held, even the first (one try allowed): out of reach, stopped', async () => {
+    let fail = false;
+    const { client } = fakeClient({ list: () => (fail ? Promise.reject(new HermesError('Could not reach the gateway.')) : Promise.resolve([chat('s1', 1)])) });
+    const { w, t, last } = watch(client, { maxFailures: 1 });
+    w.start();
+    await settle();
+    expect(last()?.state).toBe('ready');
+    fail = true;
+    t.fire();
+    await settle();
+    expect(last()).toEqual({ state: 'unreachable', waiting: null, stopped: true });
+    expect(t.pending).toHaveLength(0);
+  });
+
+  it('holdsReady: only the first failure after a ready report this watch made itself, and never one that stops it', () => {
+    const ready: WatchReport = { state: 'ready', waiting: [], chats: [], working: [], stopped: false };
+    expect(holdsReady(ready, 1, false, true)).toBe(true);
+    expect(holdsReady(ready, 2, false, true)).toBe(false);
+    expect(holdsReady(ready, 1, true, true)).toBe(false);
+    // Rows carried over from an earlier watch, not from a check this one made: never held.
+    expect(holdsReady(ready, 1, false, false)).toBe(false);
+    expect(holdsReady({ state: 'checking', waiting: null, stopped: false }, 1, false, true)).toBe(false);
   });
 
   it('a sign-in that expired is never held: signed out at once, with no list kept', async () => {
@@ -506,6 +532,33 @@ describe('back in front: no check sooner than the interval, and the last rows ke
     await settle();
     expect(reports.map((r) => r.state)).toEqual(['ready', 'ready']);
     expect(reports.some((r) => r.state === 'checking')).toBe(false);
+  });
+
+  it('started again with its last rows, and its first check fails: out of reach at once, the old rows never held', async () => {
+    const previous: WatchReport = { state: 'ready', waiting: [{ sessionId: 'old', itemId: 'waiting', kind: 'waiting', title: 'Old', lastActive: 1 }], chats: [chat('old', 1)], working: [], stopped: false };
+    const { client } = fakeClient({ list: () => Promise.reject(new HermesError('Could not reach the gateway.')) });
+    const { w, t, reports, last } = watch(client, { previous });
+    w.start();
+    await settle();
+    expect(reports[0]).toEqual(previous);
+    // Those rows were checked by the last watch, up to minutes ago: one failure here is not a blip after a good check.
+    expect(last()).toEqual({ state: 'unreachable', waiting: null, stopped: false });
+    expect(t.pending.map((p) => p.ms)).toEqual([2 * WATCH_EVERY_MS]);
+  });
+
+  it('started again with its last rows: once its own check answers, one failure after it is held as any blip', async () => {
+    const previous: WatchReport = { state: 'ready', waiting: [], chats: [chat('old', 1)], working: [], stopped: false };
+    let fail = false;
+    const { client } = fakeClient({ list: () => (fail ? Promise.reject(new HermesError('Could not reach the gateway.')) : Promise.resolve([chat('s1', 1)])) });
+    const { w, t, last } = watch(client, { previous });
+    w.start();
+    await settle();
+    const own = last()!;
+    expect(own.chats?.map((c) => c.id)).toEqual(['s1']);
+    fail = true;
+    t.fire();
+    await settle();
+    expect(last()).toEqual(own);
   });
 
   it('only a ready report carries over: a watch started after a stop shows "checking" until it answers', () => {
@@ -880,12 +933,16 @@ describe('watchedOpen: a tap on a watched row', () => {
 
   it('a switch that fails takes back only its own handover, never one a later tap made', () => {
     const target = { gatewayId: labId, sessionId: 's9', scope: 'lab-scope' };
-    expect(failedSwitchClears({ open: 's9', scope: 'lab-scope' }, target)).toBe(true);
-    // A later tap on another gateway's row, or another chat on the same gateway, owns the params now.
-    expect(failedSwitchClears({ open: 'v1', scope: 'vps-scope' }, target)).toBe(false);
-    expect(failedSwitchClears({ open: 's8', scope: 'lab-scope' }, target)).toBe(false);
-    // Already cleared: nothing to take back.
-    expect(failedSwitchClears({}, target)).toBe(false);
+    // The latest handover, recorded when the tap was made (not the route's params, which lag a render behind).
+    expect(failedSwitchClears(target, target)).toBe(true);
+    expect(failedSwitchClears({ sessionId: 's9', scope: 'lab-scope' }, target)).toBe(true);
+    // A later tap on another gateway's row, or another chat on the same gateway, owns the handover now.
+    expect(failedSwitchClears({ sessionId: 'v1', scope: 'vps-scope' }, target)).toBe(false);
+    expect(failedSwitchClears({ sessionId: 's8', scope: 'lab-scope' }, target)).toBe(false);
+    // The same chat id on another gateway (another scope) is another chat.
+    expect(failedSwitchClears({ sessionId: 's9', scope: 'vps-scope' }, target)).toBe(false);
+    // Already taken back: nothing to clear.
+    expect(failedSwitchClears(null, target)).toBe(false);
   });
 });
 

@@ -16,6 +16,7 @@
 import { chatGroups, type ChatFilter, type GroupInput, type TabFilter } from './chatFilters';
 import type { SessionSummary } from './gateway';
 import type { WatchReport } from './gatewayWatch';
+import { cutText } from './textCut';
 import { hostMarks, keepHost, mergeChats, rowKey, type GatewayChats, type HostFilter, type HostMark, type MergedRow } from './multiGateway';
 
 /** A watched gateway's marks on this phone: its pins, Done marks and read marks, each its own. */
@@ -193,14 +194,21 @@ export function rowTap(gatewayId: string, openId: string | null, sheetUp: boolea
   return sheetUp ? 'ignore' : 'switch';
 }
 
+/** How many characters of another gateway's name the pill shows beside the gateway in use, so that part stays in view. */
+export const PILL_NAME_MAX = 14;
+
 /**
  * The header pill: the gateway filter, and, when it shows another gateway than the one in use, the one in use as
- * well ("Lab · using Home"), since the pill's dot is its connection and New chat starts there. The label says both.
+ * well ("Lab · using Home"), since the pill's dot is its connection and New chat starts there. There the filter's
+ * name is cut to `PILL_NAME_MAX` characters, so a long one never pushes the gateway in use out of the pill; an
+ * unnamed gateway in use reads "in use here", never "using This gateway". The label says both, whole.
  */
 export function hostPill(host: HostFilter, marks: ReadonlyMap<string, HostMark>, openMark: HostMark): { text: string; label: string } {
   const shown = hostFilterLabel(host, marks);
   const other = host !== 'all' && host.gatewayId !== openMark.gatewayId && marks.has(host.gatewayId);
-  return { text: other ? `${shown} · using ${openMark.text}` : shown, label: `Showing ${shown}. Using ${openMark.text}` };
+  const using = openMark.neutral ? 'in use here' : `using ${openMark.text}`;
+  const label = openMark.neutral ? `Showing ${shown}. ${openMark.text} is in use here` : `Showing ${shown}. Using ${openMark.text}`;
+  return { text: other ? `${cutText(shown, PILL_NAME_MAX)} · ${using}` : shown, label };
 }
 
 /**
@@ -212,14 +220,17 @@ export function needsQuickHost(host: HostFilter, openId: string): HostFilter {
 }
 
 /**
- * The empty list under another gateway's filter, by its watch report: not checked yet (or its marks not read)
- * reads "to show yet"; signed out or out of reach says what brings its chats back, never "yet" beside the quiet
- * line that says it cannot be checked; ready and empty says so, "else" when its chats are all under Needs you.
+ * The empty list under another gateway's filter, by its watch report: no report at all means it is saved but not
+ * watched (more are saved than are watched at once), and says how to see its chats; not checked yet (or its marks
+ * not read) reads "to show yet"; signed out or out of reach says what brings its chats back, never "yet" beside the
+ * quiet line that says it cannot be checked, and a watch given up as out of reach says it is tried again when the
+ * person comes back to the app (`retryGivenUp`); ready and empty says so, "else" when its chats are all under Needs you.
  */
 export function otherGatewayEmpty(mark: string, report: WatchReport | undefined, marksRead: boolean, waitingShown: number): string {
-  if (report?.state === 'signedOut') return `Sign in to ${mark} again to see its chats.`;
-  if (report?.state === 'unreachable') return `${mark}’s chats show here once it answers.`;
-  if (report?.state !== 'ready' || !marksRead) return `No chats from ${mark} to show yet.`;
+  if (!report) return `${mark} isn’t watched; switch to it to see its chats.`;
+  if (report.state === 'signedOut') return `Sign in to ${mark} again to see its chats.`;
+  if (report.state === 'unreachable') return report.stopped ? `Couldn’t reach ${mark}. It’s checked again when you come back to the app.` : `${mark}’s chats show here once it answers.`;
+  if (report.state !== 'ready' || !marksRead) return `No chats from ${mark} to show yet.`;
   return waitingShown > 0 ? `Nothing else from ${mark}.` : `No chats from ${mark}.`;
 }
 

@@ -10,7 +10,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { ChatMarks } from '../core/chatMarks';
+import { ChatMarks, MARKS_READ_TIMEOUT_MS, settleWithin } from '../core/chatMarks';
 import { markReadIn, savedUnread, type SavedSeen } from '../core/chatSeen';
 import type { PhoneMarks } from '../core/chatsAcross';
 import type { SessionSummary } from '../core/gateway';
@@ -21,7 +21,7 @@ interface Entry {
   marks: ChatMarks;
   seen: SavedSeen | null;
   unread: (s: SessionSummary) => boolean;
-  /** Both its pins and Done marks and its read marks have been read (or could not be). */
+  /** Both its pins and Done marks and its read marks have been read (or could not be, or did not answer in time). */
   read: boolean;
   alive: boolean;
 }
@@ -60,11 +60,15 @@ export function useWatchedMarks(gatewayIds: readonly string[]): WatchedMarks {
             if (!entry.alive) return;
             entry.seen = saved;
             entry.unread = savedUnread(saved);
+            // Read marks that answered after the rows were let through still apply.
+            if (entry.read) bump();
           },
           () => undefined,
         );
-      // Its rows wait for both reads (`chatsAcross` holds a gateway with no marks), so a Done chat never flashes.
-      void Promise.all([entry.marks.loaded, seen]).then(() => {
+      // Its rows wait for both reads (`chatsAcross` holds a gateway with no marks), so a Done chat never flashes;
+      // a read that never answers lets them through after `MARKS_READ_TIMEOUT_MS`, with no marks (`settleWithin`
+      // never rejects, so `read` is always set).
+      void settleWithin(Promise.all([entry.marks.loaded, seen]), MARKS_READ_TIMEOUT_MS).then(() => {
         entry.read = true;
         bump();
       });
