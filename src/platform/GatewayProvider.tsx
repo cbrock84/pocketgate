@@ -4,7 +4,7 @@ import { usePathname } from 'expo-router';
 import { AppState, Platform } from 'react-native';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 
-import { approvalHost, type HostName } from '../core/approvalHost';
+import { approvalHost, ownerForScope, type HostName, type ScopedOwner } from '../core/approvalHost';
 import { initialBookRead, offerStartOver, readFailed, readStarted, readSucceeded, type BookRead } from '../core/bookRead';
 import { seenStoreUnlessDemo } from '../core/chatSeen';
 import { ChatStore } from '../core/chatStore';
@@ -25,6 +25,8 @@ import {
   GATEWAY_LIMIT_MESSAGE,
   chatScope,
   leave,
+  nameTakenBy,
+  NameTakenError,
   renameGateway,
   setAlertId,
   setAccess as setAccessOf,
@@ -114,7 +116,11 @@ type GatewayState =
    * Try again has failed too (src/core/bookRead.ts).
    */
   | { status: 'locked'; reading: boolean; canStartOver: boolean }
-  | { status: 'ready'; profile: Profile; gateway: Gateway; chats: ChatStore };
+  /**
+   * `open` is the very object the switch published: its saved entry (the name) and its chat store, together,
+   * so an approval is named from the gateway whose store holds it (D111).
+   */
+  | { status: 'ready'; profile: Profile; gateway: Gateway; chats: ChatStore; open: OpenGateway };
 
 interface GatewayContextValue {
   state: GatewayState;
@@ -179,7 +185,7 @@ const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));
 function stateOf(open: OpenOne | null): GatewayState {
   if (!open) return { status: 'signedOut' };
   const profile: Profile = open.target === 'demo' ? { mode: 'demo' } : { mode: 'hermes', gateway: open.target };
-  return { status: 'ready', profile, gateway: open.gateway, chats: open.chats } satisfies Ready;
+  return { status: 'ready', profile, gateway: open.gateway, chats: open.chats, open } satisfies Ready;
 }
 
 export function GatewayProvider({ children }: { children: ReactNode }) {
@@ -305,10 +311,18 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
           if (!canSaveGateway(b, input)) throw new Error(GATEWAY_LIMIT_MESSAGE);
           const taken = addressTakenBy(b, input);
           if (taken) throw new Error(addressTakenMessage(taken));
+          const named = nameTakenBy(b, input);
+          if (named) throw new NameTakenError(named);
           return saveGateway(b, input);
         }),
       switchTo: (id) => commit((b) => switchGateway(b, id)),
-      rename: (id, name) => commit((b) => renameGateway(b, id, name)),
+      rename: (id, name) =>
+        commit((b) => {
+          // Checked when this change's turn comes (D113): two gateways never end up with names that look the same.
+          const named = nameTakenBy(b, { id, name });
+          if (named) throw new NameTakenError(named);
+          return renameGateway(b, id, name);
+        }),
       setAccess: (id, access) => commit((b) => setAccessOf(b, id, access)),
       rememberAlertId: (id, alertId) => commit((b) => (b.gateways.find((x) => x.id === id)?.alertId === alertId ? b : setAlertId(b, id, alertId))),
       forget: async (id) => {
@@ -388,10 +402,23 @@ export function useGatewayScope(): string | null {
 /**
  * The gateway an approval from `owner` (the chat store it came from) will run on, by saved name, never its
  * address (D111). Null when `owner` is not the open gateway's store: an approval from a gateway that has been
- * closed is named after no one, and is not shown.
+ * closed is named after no one, and is not shown. The name and the store compared against are the same
+ * published object (`state.open`), so they cannot come from two different gateways.
  */
 export function useApprovalHost(owner: ChatStore | null): HostName | null {
   const { state } = useGatewayContext();
   if (state.status !== 'ready') return null;
-  return approvalHost(owner, { target: state.profile.mode === 'demo' ? 'demo' : state.profile.gateway, chats: state.chats });
+  return approvalHost(owner, state.open);
+}
+
+/**
+ * The chat store a screen's approvals belong to: the one open when it mounted, kept while the same gateway
+ * (id and address) stays in use, and kept as it was once another gateway opens, so `useApprovalHost` names
+ * no one there rather than the new gateway (D111, `ownerForScope`). Pass `useChats()`.
+ */
+export function useApprovalOwner(live: ChatStore): ChatStore {
+  const scope = useGatewayScope();
+  const pinned = useRef<ScopedOwner<ChatStore> | null>(null);
+  pinned.current = ownerForScope(pinned.current, scope, live);
+  return pinned.current.owner;
 }

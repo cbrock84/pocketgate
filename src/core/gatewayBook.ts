@@ -1,4 +1,7 @@
 import { isEmptyAccess, parseAccess, sameAccess, type GatewayAccess } from './gatewayAccess';
+import { nameKey } from './gatewayNames';
+
+export { nameKey } from './gatewayNames';
 
 /**
  * The saved gateways (D10) and which one is in use.
@@ -50,8 +53,8 @@ export const MAX_GATEWAYS = 4;
 export const GATEWAY_LIMIT_MESSAGE = `Pocketgate keeps up to ${MAX_GATEWAYS} gateways. Remove one in Settings to add another.`;
 
 /** The saved entry a save would replace: the same id, or else the same address. */
-function entryFor(book: GatewayBook, input: { id?: string; baseUrl: string }): SavedGateway | undefined {
-  return book.gateways.find((g) => g.id === input.id) ?? book.gateways.find((g) => g.baseUrl === input.baseUrl);
+function entryFor(book: GatewayBook, input: { id?: string; baseUrl?: string }): SavedGateway | undefined {
+  return book.gateways.find((g) => g.id === input.id) ?? (input.baseUrl === undefined ? undefined : book.gateways.find((g) => g.baseUrl === input.baseUrl));
 }
 
 /**
@@ -79,6 +82,36 @@ export function addressTakenMessage(existing: SavedGateway): string {
   return `${existing.name} already uses this address. Edit ${existing.name} instead, or remove it in Settings first.`;
 }
 
+/**
+ * Another saved gateway whose name looks the same as `name` (D113): equal
+ * after NFKC, case folding, hidden characters and spacing, and with Cyrillic
+ * and Greek look-alikes read as the Latin letters they pass for (`nameKey`).
+ * An approval names the gateway it runs on, so two gateways must never share
+ * a name that looks the same. The entry being saved or renamed (the same id,
+ * or for a save the same address) is never a clash with itself. An empty name
+ * is the gateway's address, which is never refused here: the address rule
+ * already decides that one.
+ */
+export function nameTakenBy(book: GatewayBook, input: { id?: string; baseUrl?: string; name: string }): SavedGateway | undefined {
+  if (input.name.trim() === '') return undefined;
+  const target = entryFor(book, input);
+  const key = nameKey(input.name);
+  return book.gateways.find((g) => g.id !== target?.id && nameKey(g.name) === key);
+}
+
+/** Shown when a save or rename would give a gateway a name another one already has, or one that looks the same. */
+export function nameTakenMessage(existing: SavedGateway): string {
+  return `Another gateway is already called ${existing.name}, or a name that looks the same. Choose a different name so you can tell them apart.`;
+}
+
+/** A save or rename refused because the name looks like another gateway's; the message says so calmly. */
+export class NameTakenError extends Error {
+  constructor(readonly existing: SavedGateway) {
+    super(nameTakenMessage(existing));
+    this.name = 'NameTakenError';
+  }
+}
+
 /** Whether "Add a gateway" can lead anywhere. */
 export function bookIsFull(book: GatewayBook): boolean {
   return book.gateways.length >= MAX_GATEWAYS;
@@ -99,12 +132,13 @@ export function activeGateway(book: GatewayBook): SavedGateway | null {
 
 /**
  * Save a gateway and switch to it. The same address replaces its old entry,
- * keeping its id. A new entry past the cap, or an edit that would give a
- * second entry an address already saved, changes nothing (check
- * `canSaveGateway` and `addressTakenBy` first to say why).
+ * keeping its id. A new entry past the cap, an edit that would give a second
+ * entry an address already saved, or a name that looks like another saved
+ * gateway's, changes nothing (check `canSaveGateway`, `addressTakenBy` and
+ * `nameTakenBy` first to say why).
  */
 export function saveGateway(book: GatewayBook, input: Omit<SavedGateway, 'id'> & { id?: string }): GatewayBook {
-  if (!canSaveGateway(book, input) || addressTakenBy(book, input)) return book;
+  if (!canSaveGateway(book, input) || addressTakenBy(book, input) || nameTakenBy(book, input)) return book;
   const existing = entryFor(book, input);
   const name = input.name.trim() || existing?.name || hostOf(input.baseUrl);
   const alertId = input.alertId ?? existing?.alertId;
@@ -151,9 +185,10 @@ export function setAccess(book: GatewayBook, id: string, access: GatewayAccess |
   };
 }
 
+/** Rename a saved gateway. A blank name, or one that looks like another gateway's (`nameTakenBy`), changes nothing. */
 export function renameGateway(book: GatewayBook, id: string, name: string): GatewayBook {
   const trimmed = name.trim();
-  if (trimmed === '') return book;
+  if (trimmed === '' || nameTakenBy(book, { id, name: trimmed })) return book;
   return { ...book, gateways: book.gateways.map((g) => (g.id === id ? { ...g, name: trimmed } : g)) };
 }
 

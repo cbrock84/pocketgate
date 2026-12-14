@@ -25,3 +25,8 @@ export function revealHidden(raw: string): RevealedText {
   });
   return { text, hidden };
 }
+
+/** `raw` with every character `revealHidden` would mark removed, for comparing what two texts look like. */
+export function withoutHidden(raw: string): string {
+  return raw.replace(HIDDEN, '');
+}

@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { rubberBand, sheetShouldDismiss } from '../core/gesture';
 import { CARD_SHEET_WIDTH } from '../core/layout';
+import { hostWhileShown } from '../core/approvalHost';
 import { folderRow, type ApprovalFolder, type FolderRow } from '../core/chatFiles';
 import { revealHidden } from '../core/hiddenText';
 import { useKeyCommands } from '../platform/keyCommands';
@@ -97,6 +98,11 @@ export function ApprovalSheet({ approval, sending, host, folder, home, onChoose,
     lastRow.current = row;
   }
   const row = lastRow.current;
+  // The Gateway row leaves with the approval it named: while the sheet slides away it keeps the last name,
+  // so a switch during the exit never puts the new gateway's name over the old gateway's command (D111).
+  const lastHost = useRef(host);
+  lastHost.current = hostWhileShown(lastHost.current, host, visible);
+  const shownHost = lastHost.current;
 
   useEffect(() => {
     if (approval) setShown(approval);
@@ -232,7 +238,7 @@ export function ApprovalSheet({ approval, sending, host, folder, home, onChoose,
           <View style={styles.facts}>
             <Fact label="What" value={shown.description ? revealHidden(shown.description).text : 'Run a shell command on your gateway'} />
             {/* One line, even for a long name or a rename while open, so the Allow hold below never moves. */}
-            <Fact label="Gateway" value={host} oneLine />
+            <Fact label="Gateway" value={shownHost} oneLine />
             {row?.kind === 'known' ? <Fact label="Folder" value={row.text} spoken={row.full} mono /> : null}
             {row?.kind === 'loading' ? <Fact label="Folder" value="…" a11yLabel="Folder loading" muted mono /> : null}
             {row?.kind === 'not-reported' ? <Fact label="Folder" value="Not reported" muted mono /> : null}

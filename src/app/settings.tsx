@@ -6,7 +6,7 @@ import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Te
 
 import { APPEARANCE_CHOICES } from '../core/appearance';
 import type { CheckStep } from '../core/gateway';
-import { bookIsFull, GATEWAY_LIMIT_MESSAGE, gatewayScope, hostOf, type SavedGateway } from '../core/gatewayBook';
+import { bookIsFull, GATEWAY_LIMIT_MESSAGE, gatewayScope, hostOf, nameTakenBy, NameTakenError, nameTakenMessage, type SavedGateway } from '../core/gatewayBook';
 import { READABLE_WIDTH } from '../core/layout';
 import { writeReviewUrl } from '../core/reviewPrompt';
 import { noteRateOpened } from '../platform/reviewPrompt';
@@ -107,7 +107,14 @@ export default function Settings() {
       title: 'Rename gateway',
       message: 'Only the name on this device changes.',
       value: g.name,
-      onSave: (name) => void rename(g.id, name).catch(() => Alert.alert('Not renamed', `${g.name} keeps its name. Unlock this device and try again.`)),
+      onSave: (name) => {
+        // D113: two gateways never get names that look the same, since every approval names its gateway.
+        const named = nameTakenBy(book, { id: g.id, name });
+        if (named) return Alert.alert('Not renamed', nameTakenMessage(named));
+        void rename(g.id, name).catch((e: unknown) =>
+          Alert.alert('Not renamed', e instanceof NameTakenError ? e.message : `${g.name} keeps its name. Unlock this device and try again.`),
+        );
+      },
     });
 
   return (

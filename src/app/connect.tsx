@@ -8,7 +8,7 @@ import { signIn, type DashboardTokens } from '../core/dashboardAuth';
 import { isConnectLink, prefillFromLink } from '../core/connectLink';
 import { detectTransport } from '../core/detect';
 import { accessFromDraft, draftAt, editDraft, emptyDraft, type AccessDraft, type GatewayAccess } from '../core/gatewayAccess';
-import { addressTakenBy, addressTakenMessage, canSaveGateway, GATEWAY_LIMIT_MESSAGE, type SavedGateway } from '../core/gatewayBook';
+import { addressTakenBy, addressTakenMessage, canSaveGateway, GATEWAY_LIMIT_MESSAGE, nameTakenBy, nameTakenMessage, type SavedGateway } from '../core/gatewayBook';
 import { hasPairingParams, outsideLinkNotice, parsePairing, reviewPairing, type Pairing } from '../core/pairing';
 import { normalizeBaseUrl } from '../core/url';
 import { fetchFor, gatewayFor, pkce, useGatewayContext } from '../platform/GatewayProvider';
@@ -132,6 +132,9 @@ export default function Connect() {
       // Another saved gateway's code scanned on this one's edit screen would leave two entries at one address.
       const taken = addressTakenBy(book, { id: editing?.id, baseUrl: p.baseUrl });
       if (taken) return setMessage(addressTakenMessage(taken));
+      // D113: a name that looks like another gateway's is refused before a code is spent on it.
+      const named = nameTakenBy(book, { id: editing?.id, baseUrl: p.baseUrl, name: p.name });
+      if (named) return setMessage(nameTakenMessage(named));
       const chosen = accessFor(p.baseUrl);
       if (!chosen.ok) return setMessage(chosen.message);
       const access = chosen.access;
@@ -256,6 +259,8 @@ export default function Connect() {
     if (!canSaveGateway(book, { id: editing?.id, baseUrl: check.baseUrl })) return setMessage(GATEWAY_LIMIT_MESSAGE);
     const taken = addressTakenBy(book, { id: editing?.id, baseUrl: check.baseUrl });
     if (taken) return setMessage(addressTakenMessage(taken));
+    const named = nameTakenBy(book, { id: editing?.id, baseUrl: check.baseUrl, name });
+    if (named) return setMessage(nameTakenMessage(named));
     if (needsSignIn && (username.trim() === '' || password === '')) return setMessage('Enter the username and password.');
     const chosen = accessFor(check.baseUrl);
     if (!chosen.ok) return setMessage(chosen.message);

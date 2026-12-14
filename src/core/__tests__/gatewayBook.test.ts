@@ -12,6 +12,10 @@ import {
   GATEWAY_LIMIT_MESSAGE,
   leave,
   MAX_GATEWAYS,
+  nameKey,
+  nameTakenBy,
+  NameTakenError,
+  nameTakenMessage,
   parseBook,
   renameGateway,
   sameConnection,
@@ -165,6 +169,57 @@ describe('one address, one saved gateway', () => {
     expect(addressTakenBy(both, { id: homeId, baseUrl: 'https://moved.example' })).toBeUndefined();
     const moved = saveGateway(both, { ...home, id: homeId, baseUrl: 'https://moved.example' });
     expect(new Set(moved.gateways.map((g) => g.baseUrl)).size).toBe(2);
+  });
+});
+
+describe('one name, one saved gateway: no two names that look the same', () => {
+  const both = saveGateway(saveGateway(emptyBook, home), { ...vps, name: 'VPS' });
+  const [homeId, vpsId] = both.gateways.map((g) => g.id) as [string, string];
+
+  it('refuses a new gateway named like a saved one, ignoring case, width and spacing', () => {
+    for (const name of ['Home', 'home', ' HOME ', '\uff28\uff4f\uff4d\uff45', 'Home\u200b']) {
+      const input = { name, baseUrl: 'https://third.example', secret: 'k3', transport: 'api' as const };
+      expect(nameTakenBy(both, input)?.id, JSON.stringify(name)).toBe(homeId);
+      expect(saveGateway(both, input), JSON.stringify(name)).toBe(both);
+    }
+  });
+
+  it('refuses a name that only looks the same: Cyrillic or Greek letters in place of Latin ones', () => {
+    // Cyrillic о and Greek ο in place of the Latin o; Cyrillic Н for H; Greek Ρ, Cyrillic Р and Cyrillic Ѕ in "VPS".
+    for (const name of ['H\u043eme', 'H\u03bfme', '\u041dome', 'V\u03a1\u0405', 'V\u0420\u0405']) {
+      const input = { name, baseUrl: 'https://third.example', secret: 'k3', transport: 'api' as const };
+      expect(nameTakenBy(both, input), JSON.stringify(name)).toBeDefined();
+      expect(saveGateway(both, input), JSON.stringify(name)).toBe(both);
+    }
+    expect(nameKey('H\u043eme')).toBe(nameKey('home'));
+  });
+
+  it('refuses a rename to another gateway’s name, and keeps every name as it was', () => {
+    expect(nameTakenBy(both, { id: vpsId, name: 'home' })?.id).toBe(homeId);
+    expect(renameGateway(both, vpsId, 'home')).toBe(both);
+    expect(renameGateway(both, vpsId, 'H\u043eme')).toBe(both);
+  });
+
+  it('a gateway may keep its own name, change its case, or take a name nobody has', () => {
+    expect(nameTakenBy(both, { id: homeId, name: 'HOME' })).toBeUndefined();
+    expect(renameGateway(both, homeId, 'HOME').gateways[0]!.name).toBe('HOME');
+    expect(renameGateway(both, vpsId, 'Office').gateways[1]!.name).toBe('Office');
+    // Signing in again at the same address with the same name replaces that entry: not a clash.
+    expect(nameTakenBy(both, { ...home })).toBeUndefined();
+    expect(saveGateway(both, { ...home, secret: 'k1-new' }).gateways[0]!.secret).toBe('k1-new');
+  });
+
+  it('a gateway saved without a name is named by its address, which is never refused', () => {
+    expect(nameTakenBy(both, { name: '', baseUrl: 'https://other.example' })).toBeUndefined();
+  });
+
+  it('says so calmly, naming the gateway that has the name', () => {
+    expect(nameTakenMessage(both.gateways[0]!)).toBe(
+      'Another gateway is already called Home, or a name that looks the same. Choose a different name so you can tell them apart.',
+    );
+    const error = new NameTakenError(both.gateways[0]!);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toBe(nameTakenMessage(both.gateways[0]!));
   });
 });
 

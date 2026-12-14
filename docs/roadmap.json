@@ -105,7 +105,7 @@
       "items": [
         { "title": "Keep up to four gateways connected at once", "status": "in-progress" },
         { "title": "One Needs you list and one Chats list across hosts, each row marked with its host", "status": "planned" },
-        { "title": "Every approval names the host it will run on", "status": "done" },
+        { "title": "Every approval names the host it will run on (for the gateway in use; once several gateways are connected at once, each approval will name its own)", "status": "done" },
         { "title": "Profiles on each host, and all profiles' chats together", "status": "planned" },
         { "title": "Unread and Active filters; chat rows show tool and file counts", "status": "in-progress" },
         { "title": "Two chats side by side on iPad", "status": "planned" },

@@ -468,13 +468,51 @@ _HOST = re.compile(r"^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*[a-z0-9]$", re.ASCII)
 _LABEL_PORT = re.compile(r"^[a-z][a-z0-9-]*:[0-9]{1,5}$", re.ASCII)
 # Every character a host name, IP address or port cannot hold.
 _NOT_HOST_CHAR = re.compile(r"[^a-z0-9.:%\[\]-]+", re.ASCII)
+# A URL scheme and its colon, // or not, followed by more (http:box); "Work: http" is not one.
+_SCHEME = re.compile(
+    r"(?:^|[^a-z0-9+.-])(?:https?|wss?|ftps?|sftp|ssh|file|smb|afp|nfs|vnc|rdp|telnet|mailto):[^ \t\n\r\f\v]", re.ASCII
+)
+_SPACES = re.compile(r"[ \t\n\r\f\v]+", re.ASCII)
+# Characters that draw as a dot on the line or raised, read as one (NFKC already folds the one dot leader and
+# the small and fullwidth full stops). The same list as DOT_LIKE in src/core/hostAlerts.ts.
+_DOT_LIKE = re.compile("[\u00b7\u0387\u0589\u06d4\u0701\u0702\u2027\u2219\u22c5\u2e31\u2e33\u30fb\u3002\uff61\ua4f8\ua60e]")
 
 
 def _fold_for_address(text: str) -> str:
-    """NFKC, fullwidth ASCII folded to ASCII, the ideographic full stops read as dots, lower case."""
+    """NFKC, fullwidth ASCII folded to ASCII, dot look-alikes read as dots, lower case."""
     t = unicodedata.normalize("NFKC", text)
     t = "".join(chr(ord(c) - 0xFEE0) if "\uff01" <= c <= "\uff5e" else c for c in t)
-    return t.replace("\u3002", ".").replace("\uff61", ".").lower()
+    return _DOT_LIKE.sub(".", t).lower()
+
+
+def _host_letters(t: str) -> str:
+    """A letter, digit or mark outside ASCII stands for a letter, so an internationalized host reads as one."""
+    return "".join("x" if ord(c) > 127 and unicodedata.category(c)[0] in "LNM" else c for c in t)
+
+
+def _spaced_ipv4(t: str) -> bool:
+    """Exactly four numbers of up to 255 in a row, apart only by spaces (192 168 1 5); five or more is not."""
+    run = 0
+    for word in _SPACES.split(t) + [""]:
+        if re.fullmatch(r"[0-9]{1,3}", word, re.ASCII) and int(word) <= 255:
+            run += 1
+            continue
+        if run == 4:
+            return True
+        run = 0
+    return False
+
+
+def _slash_path(t: str) -> bool:
+    """A path of at least two parts of two or more host characters, one with a letter (tailnet/box); 24/7 is not."""
+    for piece in re.split(r"[^a-z0-9./-]+", t, flags=re.ASCII):
+        if "/" not in piece:
+            continue
+        parts = [p.strip(".-") for p in piece.split("/")]
+        parts = [p for p in parts if p]
+        if len(parts) >= 2 and all(len(p) >= 2 for p in parts) and any(re.search(r"[a-z]", p) for p in parts):
+            return True
+    return False
 
 
 def _token_is_address(token: str) -> bool:
@@ -496,24 +534,32 @@ def _token_is_address(token: str) -> bool:
 
 
 def looks_like_address(text: str) -> bool:
-    """Whether a label reads as an address: a URL, user@host, an IP, localhost, a dotted host name or a
-    name with a port such as nas:8642 (D99, D105).
+    """Whether a label reads as an address: a URL, user@host, a scheme with or without // (http:box), an IP
+    address dotted or spaced (192 168 1 5), localhost, a dotted host name in any script (пример.рф), a name
+    with a port such as nas:8642, or a slash path such as tailnet/box (D99, D105).
 
     Alerts pass through ntfy or Pushover and Apple and show on the Lock Screen, so such a label is left
-    out of them. The text is NFKC-normalized and fullwidth forms folded first, then split on every
-    character a host name cannot hold, and each piece is tested, so punctuation cannot hide a host. The
-    app applies the same rule (looksLikeAddress, src/core/hostAlerts.ts) before it saves a label, and also
-    refuses its gateway's own host; both are tested against plugins/hermes/tests/address_vectors.json.
-    This is the host's own check for labels set by hand.
+    out of them. The text is NFKC-normalized, fullwidth forms folded and dot look-alikes (U+2027, the middle
+    dot, the ideographic full stop) read as dots first; for the host tests a letter, digit or mark outside
+    ASCII stands for a letter. It is then split on every character a host name cannot hold, and each piece
+    is tested, so punctuation cannot hide a host. The app applies the same rule (looksLikeAddress,
+    src/core/hostAlerts.ts) before it saves a label, and also refuses its gateway's own host; both are
+    tested against plugins/hermes/tests/address_vectors.json. This is the host's own check for labels set
+    by hand.
     """
     t = _fold_for_address(text).strip()
     if not t:
         return False
     if "://" in t or "@" in t:
         return True
-    if _IPV4_IN_TEXT.search(t):
+    if _SCHEME.search(t):
         return True
-    return any(_token_is_address(token) for token in _NOT_HOST_CHAR.split(t))
+    if _IPV4_IN_TEXT.search(t) or _spaced_ipv4(t):
+        return True
+    h = _host_letters(t)
+    if any(_token_is_address(token) for token in _NOT_HOST_CHAR.split(h)):
+        return True
+    return _slash_path(h)
 
 
 def compose(payload: dict, s: Settings, chat_title: str = "") -> Alert:

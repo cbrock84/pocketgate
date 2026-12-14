@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { approvalHost, DEMO_HOST_NAME, gatewayNameForApproval, HOST_NAME_MAX, NEUTRAL_HOST_NAME } from '../approvalHost';
-import { emptyBook, forgetGateway, renameGateway, saveGateway, switchGateway, type GatewayBook } from '../gatewayBook';
+import { approvalHost, DEMO_HOST_NAME, gatewayNameForApproval, HOST_NAME_MAX, hostWhileShown, mixedScript, NEUTRAL_HOST_NAME, ownerForScope, type ScopedOwner } from '../approvalHost';
+import { chatScope, emptyBook, forgetGateway, renameGateway, saveGateway, switchGateway, type GatewayBook } from '../gatewayBook';
 import { GatewaySwitch, type OpenGateway } from '../gatewaySwitch';
 import addressVectors from '../../../plugins/hermes/tests/address_vectors.json';
 
@@ -57,6 +57,45 @@ describe('gatewayNameForApproval: the saved name, never an address', () => {
     expect(gatewayNameForApproval({ name: '   ', baseUrl: 'https://h.example.com' })).toEqual({ text: NEUTRAL_HOST_NAME, neutral: true });
   });
 
+  it('reserved labels are never shown as a saved name, in any case', () => {
+    for (const name of ['This gateway', 'this GATEWAY', '  This  gateway ', 'Demo (no gateway)', 'DEMO (NO GATEWAY)', 'Тhis gateway']) {
+      expect(gatewayNameForApproval({ name, baseUrl: 'https://h.example.com' }), name).toEqual({ text: NEUTRAL_HOST_NAME, neutral: true });
+    }
+  });
+
+  it('a name with a tab, a newline or another control character is not shown', () => {
+    for (const name of ['Home\tLab', 'Home\nLab', 'Home\rLab', 'Home\u0007']) {
+      expect(gatewayNameForApproval({ name, baseUrl: 'https://h.example.com' }).neutral, JSON.stringify(name)).toBe(true);
+    }
+  });
+
+  it('a name mixing Latin with Cyrillic or Greek letters reads "This gateway"', () => {
+    // "Home" with a Cyrillic о, and with a Greek ο: each looks exactly like "Home".
+    for (const name of ['H\u043eme', 'H\u03bfme', 'Lab \u0414\u043e\u043c']) {
+      expect(gatewayNameForApproval({ name, baseUrl: 'https://h.example.com' }), name).toEqual({ text: NEUTRAL_HOST_NAME, neutral: true });
+    }
+    // One script, or Latin beside a script with no Latin look-alikes, is shown.
+    for (const name of ['\u0414\u043e\u043c', '\u03a3\u03c0\u03af\u03c4\u03b9', 'Home \u5bb6', 'Caf\u00e9 2']) {
+      expect(gatewayNameForApproval({ name, baseUrl: 'https://h.example.com' }).neutral, name).toBe(false);
+    }
+    expect(mixedScript('H\u043eme')).toBe(true);
+    expect(mixedScript('Home')).toBe(false);
+  });
+
+  it('a long name is cut by characters a person sees, never through an emoji', () => {
+    const name = `${'A'.repeat(HOST_NAME_MAX - 2)}\u{1F600}\u{1F600}\u{1F600}`;
+    const shown = gatewayNameForApproval({ name, baseUrl: 'https://h.example.com' }).text;
+    expect(shown).toBe(`${'A'.repeat(HOST_NAME_MAX - 2)}\u{1F600}…`);
+    // No lone surrogate is left behind.
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(shown)).toBe(false);
+    // Forty emoji fit in forty: counted as characters, not UTF-16 units.
+    expect(gatewayNameForApproval({ name: '\u{1F600}'.repeat(HOST_NAME_MAX), baseUrl: 'https://h.example.com' }).text).toBe('\u{1F600}'.repeat(HOST_NAME_MAX));
+    // A flag is two code points but one character to a person: kept whole or left out, never split.
+    const flag = '\u{1F1EF}\u{1F1F5}';
+    const withFlag = gatewayNameForApproval({ name: `${'B'.repeat(HOST_NAME_MAX - 2)}${flag}${flag}${flag}`, baseUrl: 'https://h.example.com' }).text;
+    expect(withFlag).toBe(`${'B'.repeat(HOST_NAME_MAX - 2)}${flag}…`);
+  });
+
   it('a long name is cut to one line', () => {
     const long = 'A'.repeat(HOST_NAME_MAX + 10);
     const shown = gatewayNameForApproval({ name: long, baseUrl: 'https://h.example.com' });
@@ -71,7 +110,7 @@ interface Opened extends OpenGateway {
   chats: { dispose(): void };
 }
 
-function rig(initial: GatewayBook) {
+function rig(initial: GatewayBook, onPublish: (open: Opened | null) => void = () => undefined) {
   const sw = new GatewaySwitch<Opened>(
     {
       save: () => Promise.resolve(),
@@ -82,7 +121,7 @@ function rig(initial: GatewayBook) {
         const g = book.gateways.find((x) => x.id === book.activeId);
         return g ? { target: g, gateway: {}, chats: { dispose: () => undefined } } : null;
       },
-      publish: () => undefined,
+      publish: (_book, open) => onPublish(open),
     },
     emptyBook,
   );
@@ -150,9 +189,70 @@ describe('approvalHost: the name comes from the gateway that owns the open conne
     expect(approvalHost(sw.open!.chats, sw.open)).toEqual({ text: DEMO_HOST_NAME, neutral: false });
   });
 
+  it('names and stores are published together: the owner taken from one publish is named only while that gateway is open', async () => {
+    const published: (Opened | null)[] = [];
+    const sw = rig(switchGateway(two, homeId), (open) => published.push(open));
+    const first = published.at(-1)!;
+    // The provider hands each published open gateway to approvalHost as it is (`state.open`).
+    expect(approvalHost(first.chats, published.at(-1)!)).toEqual({ text: 'Home', neutral: false });
+    await sw.commit((b) => renameGateway(b, homeId, 'House'));
+    // A rename publishes a new target with the same store: the name follows, the owner still matches.
+    expect(published.at(-1)!.chats).toBe(first.chats);
+    expect(approvalHost(first.chats, published.at(-1)!)).toEqual({ text: 'House', neutral: false });
+    await sw.commit((b) => switchGateway(b, vpsId));
+    expect(approvalHost(first.chats, published.at(-1)!)).toBeNull();
+  });
+
   it('with one gateway saved, the approval still names it', () => {
     const one = saveGateway(emptyBook, { name: 'Home', baseUrl: 'https://home.ts.net', secret: 'k1', transport: 'api' });
     const sw = rig(one);
     expect(approvalHost(sw.open!.chats, sw.open)).toEqual({ text: 'Home', neutral: false });
+  });
+});
+
+describe('ownerForScope: a chat pane keeps the store of the gateway it was opened for', () => {
+  it('the same gateway keeps naming its approvals, even reopened on a new store', async () => {
+    const sw = rig(switchGateway(two, homeId));
+    let pin: ScopedOwner<object> = ownerForScope(null, chatScope(sw.saved), sw.open!.chats);
+    expect(approvalHost(pin.owner, sw.open)).toEqual({ text: 'Home', neutral: false });
+    await sw.commit((b) => renameGateway(b, homeId, 'House'));
+    pin = ownerForScope(pin, chatScope(sw.saved), sw.open!.chats);
+    expect(approvalHost(pin.owner, sw.open)).toEqual({ text: 'House', neutral: false });
+    // The same gateway and address on a fresh store (its connection reopened): the pane follows it.
+    const fresh = { dispose: () => undefined };
+    pin = ownerForScope(pin, chatScope(sw.saved), fresh);
+    expect(pin.owner).toBe(fresh);
+  });
+
+  it('a pane still on screen after a switch keeps the old store, so its approval is named after no one and not shown', async () => {
+    const sw = rig(switchGateway(two, homeId));
+    let pin: ScopedOwner<object> = ownerForScope(null, chatScope(sw.saved), sw.open!.chats);
+    const fromHome = pin.owner;
+    await sw.commit((b) => switchGateway(b, vpsId));
+    pin = ownerForScope(pin, chatScope(sw.saved), sw.open!.chats);
+    expect(pin.owner).toBe(fromHome);
+    expect(approvalHost(pin.owner, sw.open)).toBeNull();
+    // Still not, however many renders follow.
+    pin = ownerForScope(pin, chatScope(sw.saved), sw.open!.chats);
+    expect(approvalHost(pin.owner, sw.open)).toBeNull();
+  });
+
+  it('a forget that opens the next gateway leaves the pane unnamed', async () => {
+    const sw = rig(switchGateway(two, homeId));
+    let pin: ScopedOwner<object> = ownerForScope(null, chatScope(sw.saved), sw.open!.chats);
+    await sw.commit((b) => forgetGateway(b, homeId));
+    pin = ownerForScope(pin, chatScope(sw.saved), sw.open!.chats);
+    expect(approvalHost(pin.owner, sw.open)).toBeNull();
+  });
+});
+
+describe('hostWhileShown: the sheet keeps the name it opened with while it slides away', () => {
+  it('follows the live name while the approval is on screen (a rename shows at once)', () => {
+    expect(hostWhileShown('Home', 'House', true)).toBe('House');
+  });
+
+  it('keeps the last name while the sheet leaves, even once the live one is another gateway’s or none', () => {
+    expect(hostWhileShown('Home', 'VPS', false)).toBe('Home');
+    expect(hostWhileShown('Home', '', false)).toBe('Home');
   });
 });

@@ -9,7 +9,9 @@
  */
 
 import type { GatewayBook } from './gatewayBook';
+import { hasControlCharacter, reservedName } from './gatewayNames';
 import { revealHidden } from './hiddenText';
+import { firstCharacters } from './textCut';
 import { hostName } from './tailnet';
 
 export type AlertService = 'ntfy' | 'pushover' | '';
@@ -231,27 +233,35 @@ export function changeFrom(before: HostAlertsView, form: {
 
 /**
  * Whether text reads as an address (D99, D105): a URL, an email-style
- * user@host, an IP address, `localhost`, a dotted host name such as
- * `box.tail1234.ts.net`, a name with a port such as `nas:8642`, or this
- * gateway's own host. Alerts pass through ntfy or Pushover and Apple and show
- * on the Lock Screen, so a name that reads as one is never put in them.
+ * user@host, a scheme with or without `//` (`http:box`), an IP address, dotted
+ * or spaced (`192 168 1 5`), `localhost`, a dotted host name such as
+ * `box.tail1234.ts.net` in any script (`пример.рф`), a name with a port such
+ * as `nas:8642`, a slash path such as `tailnet/box`, or this gateway's own
+ * host. Alerts pass through ntfy or Pushover and Apple and show on the Lock
+ * Screen, so a name that reads as one is never put in them.
  *
- * The text is NFKC-normalized and fullwidth forms folded first (so `box．ts．net`
- * and fullwidth digits read as what they look like), then split on every
- * character a host name cannot hold, and each piece is tested, so no
- * punctuation (`<box.ts.net>`, `box.ts.net,home`, `Home:box.ts.net`) hides one.
- * The host plugin applies the same rule (`looks_like_address` in
- * plugins/hermes/pocketgate/pocketgate_alerts.py); both are tested against
- * plugins/hermes/tests/address_vectors.json.
+ * The text is NFKC-normalized and fullwidth forms folded first, and every dot
+ * look-alike (`box．ts．net`, `box‧ts‧net`, `box·ts·net`) read as a dot, so
+ * each reads as what it looks like. For the host tests, a letter, digit or mark
+ * outside ASCII stands for a letter, so an internationalized host is caught
+ * like an ASCII one. The text is split on every character a host name cannot
+ * hold, and each piece is tested, so no punctuation (`<box.ts.net>`,
+ * `box.ts.net,home`, `Home:box.ts.net`) hides one. The host plugin applies the
+ * same rule (`looks_like_address` in plugins/hermes/pocketgate/pocketgate_alerts.py);
+ * both are tested against plugins/hermes/tests/address_vectors.json.
  */
 export function looksLikeAddress(text: string, baseUrl?: string): boolean {
   const t = foldForAddress(text).trim();
   if (t === '') return false;
   if (t.includes('://') || t.includes('@')) return true;
-  if (IPV4_IN_TEXT.test(t)) return true;
-  for (const token of t.split(/[^a-z0-9.:%[\]-]+/)) {
+  if (SCHEME.test(t)) return true;
+  if (IPV4_IN_TEXT.test(t) || spacedIpv4(t)) return true;
+  // Letters, digits and marks of every script read as host characters.
+  const h = t.replace(/[^\u0000-\u007f]/gu, (c) => (/[\p{L}\p{N}\p{M}]/u.test(c) ? 'x' : c));
+  for (const token of h.split(/[^a-z0-9.:%[\]-]+/)) {
     if (tokenIsAddress(token)) return true;
   }
+  if (slashPath(h)) return true;
   if (baseUrl) {
     const host = hostName(baseUrl);
     if (host !== '' && t.includes(host)) return true;
@@ -259,7 +269,17 @@ export function looksLikeAddress(text: string, baseUrl?: string): boolean {
   return false;
 }
 
-/** NFKC, fullwidth ASCII folded to ASCII, the ideographic full stops read as dots, lower case. */
+/**
+ * Characters that draw as a dot on the line or raised, read as one: the
+ * ideographic, halfwidth and Armenian, Arabic and Syriac full stops, the
+ * middle dot and its Greek, katakana and word-separator forms, the
+ * hyphenation point (U+2027), the bullet and dot operators, and the Vai and
+ * Lisu full stops. NFKC already folds the one dot leader and the small and
+ * fullwidth full stops.
+ */
+const DOT_LIKE = /[\u00b7\u0387\u0589\u06d4\u0701\u0702\u2027\u2219\u22c5\u2e31\u2e33\u30fb\u3002\uff61\ua4f8\ua60e]/gu;
+
+/** NFKC, fullwidth ASCII folded to ASCII, dot look-alikes read as dots, lower case. */
 function foldForAddress(text: string): string {
   let t = text;
   try {
@@ -269,7 +289,7 @@ function foldForAddress(text: string): string {
   }
   return t
     .replace(/[\uff01-\uff5e]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
-    .replace(/[\u3002\uff61]/g, '.')
+    .replace(DOT_LIKE, '.')
     .toLowerCase();
 }
 
@@ -279,6 +299,36 @@ const IPV4 = /^[0-9]{1,3}(?:\.[0-9]{1,3}){3}$/;
 const IPV6 = /^\[?[0-9a-f:.]+(?:%[a-z0-9]+)?\]?(?::[0-9]+)?$/;
 const HOST = /^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*[a-z0-9]$/;
 const LABEL_PORT = /^[a-z][a-z0-9-]*:[0-9]{1,5}$/;
+/** A URL scheme and its colon, `//` or not, followed by more (`http:box`); "Work: http" is not one. */
+const SCHEME = /(?:^|[^a-z0-9+.-])(?:https?|wss?|ftps?|sftp|ssh|file|smb|afp|nfs|vnc|rdp|telnet|mailto):[^ \t\n\r\f\v]/;
+const SPACES = /[ \t\n\r\f\v]+/;
+
+/** Exactly four numbers of up to 255 in a row, apart only by spaces (`192 168 1 5`); five or more is not an address. */
+function spacedIpv4(t: string): boolean {
+  let run = 0;
+  for (const word of [...t.split(SPACES), '']) {
+    if (/^[0-9]{1,3}$/.test(word) && Number(word) <= 255) {
+      run += 1;
+      continue;
+    }
+    if (run === 4) return true;
+    run = 0;
+  }
+  return false;
+}
+
+/** A path of at least two parts of two or more host characters, one with a letter (`tailnet/box`); `24/7` is not. */
+function slashPath(t: string): boolean {
+  for (const piece of t.split(/[^a-z0-9./-]+/)) {
+    if (!piece.includes('/')) continue;
+    const parts = piece
+      .split('/')
+      .map((p) => p.replace(/^[.-]+|[.-]+$/g, ''))
+      .filter((p) => p !== '');
+    if (parts.length >= 2 && parts.every((p) => p.length >= 2) && parts.some((p) => /[a-z]/.test(p))) return true;
+  }
+  return false;
+}
 
 function tokenIsAddress(token: string): boolean {
   const w = token.replace(/^[.-]+|[.-]+$/g, '');
@@ -295,16 +345,28 @@ function tokenIsAddress(token: string): boolean {
 }
 
 /**
- * Whether a gateway's saved name must not be shown as its name (D105, D111): it
- * reads as an address (`looksLikeAddress`, including this gateway's own host) or
- * holds hidden characters. Alerts send nothing then; approvals say "This gateway".
+ * Why a gateway's saved name must not be shown as its name (D105, D111), or
+ * null: `address` when it reads as one (`looksLikeAddress`, including this
+ * gateway's own host); `unfit` when it holds hidden or control characters (a
+ * tab or line break included), or is one of the labels shown in place of a
+ * name ("This gateway", "Demo (no gateway)", in any case).
  */
+export function nameProblem(name: string, baseUrl: string): 'address' | 'unfit' | null {
+  if (looksLikeAddress(name, baseUrl)) return 'address';
+  if (revealHidden(name).hidden > 0 || hasControlCharacter(name) || reservedName(name)) return 'unfit';
+  return null;
+}
+
+/** Whether a gateway's saved name must not be shown as its name (`nameProblem`). Alerts send nothing then; approvals say "This gateway". */
 export function nameUnfitToShow(name: string, baseUrl: string): boolean {
-  return looksLikeAddress(name, baseUrl) || revealHidden(name).hidden > 0;
+  return nameProblem(name, baseUrl) !== null;
 }
 
 export const ALERT_NAME_IS_ADDRESS =
   'This gateway’s name reads as an address. Rename it in Settings to name it in alerts: alerts never show a gateway’s address.';
+
+export const ALERT_NAME_UNFIT =
+  'This gateway’s name has hidden characters or line breaks, or is a label Pocketgate uses itself. Rename it in Settings to name it in alerts.';
 
 /**
  * The gateway label the host plugin puts in alerts: this gateway's saved name,
@@ -313,6 +375,8 @@ export const ALERT_NAME_IS_ADDRESS =
  */
 export function alertLabelFor(gateway: { name: string; baseUrl: string }, on: boolean): { label: string; problem: string | null } {
   const name = gateway.name.trim();
-  const problem = nameUnfitToShow(name, gateway.baseUrl) ? ALERT_NAME_IS_ADDRESS : null;
-  return { label: on && !problem ? name.slice(0, 40) : '', problem };
+  const kind = nameProblem(name, gateway.baseUrl);
+  const problem = kind === 'address' ? ALERT_NAME_IS_ADDRESS : kind === 'unfit' ? ALERT_NAME_UNFIT : null;
+  // Cut by characters, so an emoji at the end is kept whole or left out, never split.
+  return { label: on && !problem ? firstCharacters(name, 40) : '', problem };
 }

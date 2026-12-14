@@ -42,7 +42,7 @@ import { confirmAllow } from '../platform/allowLock';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { dictationAvailable, useDictation } from '../platform/dictation';
 import { useKeyCommands } from '../platform/keyCommands';
-import { useApprovalHost, useChats, useGateway } from '../platform/GatewayProvider';
+import { useApprovalHost, useApprovalOwner, useChats, useGateway } from '../platform/GatewayProvider';
 import { FileLinksContext, type FileLinks } from './fileLinks';
 import { ApprovalSheet } from './ApprovalSheet';
 import { Button } from './Button';
@@ -117,9 +117,10 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle }: Pr
     [chatFolder, gateway, id],
   );
   const chats = useChats();
-  // The gateway every approval in this chat runs on, from the store the approvals come from (D111): never
-  // read from an approval, and null once that store is no longer the open gateway's.
-  const host = useApprovalHost(chats);
+  // The gateway every approval in this chat runs on (D111): the pane keeps the store of the gateway it was
+  // opened for, so once another gateway is in use (a full-screen chat outlives a switch) this is null, and no
+  // approval is named or shown. Never read from an approval.
+  const host = useApprovalHost(useApprovalOwner(chats));
   const screenReader = useScreenReader();
   const [draft, setDraftState] = useState(() => chats.draft(id));
   const draftRef = useRef(draft);

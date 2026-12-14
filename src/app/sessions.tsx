@@ -23,7 +23,7 @@ import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
 import { setListHidden, useListHidden } from '../platform/listHidden';
 import { onPendingQuick, takePendingQuick } from '../platform/quickActions';
-import { useApprovalHost, useChats, useGateway, useGatewayContext, useGatewayScope } from '../platform/GatewayProvider';
+import { useApprovalHost, useApprovalOwner, useChats, useGateway, useGatewayContext, useGatewayScope } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { ChatPane } from '../ui/ChatPane';
 import { GateGlyph } from '../ui/GateGlyph';
@@ -71,8 +71,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const gateway = useGateway();
   const updates = useUpdateNotices(gateway);
   const chats = useChats();
-  // Everything under Needs you waits on the gateway in use: the section names it, by saved name only (D111).
-  const needsHost = useApprovalHost(chats);
+  // Everything under Needs you waits on the gateway in use: the section names it, by saved name only (D111),
+  // and only while the store this screen was opened with is the open gateway's.
+  const needsHost = useApprovalHost(useApprovalOwner(chats));
   const focused = useIsFocused();
   const { mode } = useLayout();
   const twoPane = mode === 'twoPane';
