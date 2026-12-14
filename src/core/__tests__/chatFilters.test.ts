@@ -40,6 +40,11 @@ describe('chat list filters (1.3)', () => {
     expect(g.done).toEqual([]);
   });
 
+  it('Unread leaves out a Done chat even if its read mark has gone (dropped past the bound, or never saved)', () => {
+    const g = chatGroups({ ...input, unread: (s) => ['b', 'e'].includes(s.id) }, 'unread');
+    expect(ids(g.rest)).toEqual(['b']);
+  });
+
   it('Working shows chats with a run going, even one marked Done before it started', () => {
     const g = chatGroups(input, 'working');
     expect(ids(g.pinned)).toEqual(['p2']);

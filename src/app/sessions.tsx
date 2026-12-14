@@ -172,19 +172,35 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     };
   }, [query, canSearch, gateway]);
 
-  const load = useCallback(async () => {
-    try {
-      const list = await gateway.listSessions();
-      setSessions(list);
-      chats.marks.prune(list);
-      chats.seen.noteList(list);
-      setError(null);
-      // The chats most likely opened next read ahead, in memory only and never resuming a run (1.2.x).
-      chats.prefetch(prefetchOrder(list, chats.marks.pinnedIds()));
-    } catch (e) {
-      setError((e as Error).message);
-    }
+  // One listing at a time: returning from a chat both refocuses this list and asks for a listing (D109).
+  const listing = useRef<Promise<boolean> | null>(null);
+  const load = useCallback((): Promise<boolean> => {
+    if (listing.current) return listing.current;
+    const run = (async () => {
+      try {
+        const list = await gateway.listSessions();
+        setSessions(list);
+        chats.marks.prune(list);
+        chats.seen.noteList(list);
+        setError(null);
+        // The chats most likely opened next read ahead, in memory only and never resuming a run (1.2.x).
+        chats.prefetch(prefetchOrder(list, chats.marks.pinnedIds()));
+        return true;
+      } catch (e) {
+        setError((e as Error).message);
+        return false;
+      }
+    })();
+    listing.current = run;
+    void run.then(() => {
+      if (listing.current === run) listing.current = null;
+    });
+    return run;
   }, [gateway, chats]);
+
+  // Closing a chat (a phone going back, or another chat taking the pane) lists again, so Unread takes the
+  // closed chat as it ended up, and nothing that arrives later (D109).
+  useEffect(() => chats.seen.listWith(load), [chats, load]);
 
   useFocusEffect(
     useCallback(() => {

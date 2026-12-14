@@ -156,7 +156,9 @@ type OpenOne = OpenGateway & { gateway: Gateway; chats: ChatStore };
 function openFor(book: GatewayBook, renew: (id: string, tokens: DashboardTokens, heldBy: ReadonlySet<string>) => void): OpenOne | null {
   if (book.demo) {
     const gateway = new DemoGateway();
-    return { target: 'demo', gateway, chats: new ChatStore(gateway, draftStoreFor('demo'), marksStoreFor('demo'), seenStoreFor('demo')) };
+    // No saved read marks: the demo makes its chats anew, dated now, on every launch, so saved marks would call
+    // every chat unread from the second launch (D109). Unread works in memory for the session.
+    return { target: 'demo', gateway, chats: new ChatStore(gateway, draftStoreFor('demo'), marksStoreFor('demo')) };
   }
   const saved = activeGateway(book);
   if (!saved) return null;
