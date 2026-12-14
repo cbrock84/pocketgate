@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { rubberBand, sheetShouldDismiss } from '../core/gesture';
 import { CARD_SHEET_WIDTH } from '../core/layout';
+import { folderRow, type ApprovalFolder, type FolderRow } from '../core/chatFiles';
 import { revealHidden } from '../core/hiddenText';
 import { useKeyCommands } from '../platform/keyCommands';
 import { haptic } from './haptics';
@@ -21,6 +22,13 @@ interface Props {
   sending: boolean;
   /** The gateway host, for the "Where" row. */
   where: string;
+  /**
+   * The chat's working folder for this approval (1.3): still being read, read, or not reported. Only a
+   * folder read for this very approval reaches here; an unknown one is never replaced by a guess.
+   */
+  folder?: ApprovalFolder | null;
+  /** The gateway's home, when it reported one, so the row can say "~". */
+  home?: string | null;
   onChoose(choice: ApprovalChoice): void;
   /** Hide the sheet; the run keeps waiting and the transcript offers Review. */
   onDismiss(): void;
@@ -35,7 +43,7 @@ interface Props {
  * nothing but Allow ever approves. The sheet follows the finger, can be caught
  * while it moves, and keeps the finger's speed when let go (D29).
  */
-export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }: Props) {
+export function ApprovalSheet({ approval, sending, where, folder, home, onChoose, onDismiss }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -74,6 +82,18 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
   }, [approvalKey]);
 
   useKeyCommands([{ input: 'escape', title: 'Decide later', run: onDismiss }], visible);
+
+  // The Folder row keeps its height from the moment it appears until the sheet closes, so the
+  // Allow hold below it never moves while a finger may be on it. It never waits on the folder:
+  // the hold works from the first frame. While the sheet leaves, the last row stays as it was.
+  const reservedFor = useRef<string | null>(null);
+  const lastRow = useRef<FolderRow | null>(null);
+  if (visible) {
+    const row = folderRow(folder ?? { state: 'unknown' }, reservedFor.current === approvalKey, { home });
+    reservedFor.current = row ? approvalKey : null;
+    lastRow.current = row;
+  }
+  const row = lastRow.current;
 
   useEffect(() => {
     if (approval) setShown(approval);
@@ -209,6 +229,10 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
           <View style={styles.facts}>
             <Fact label="What" value={shown.description ? revealHidden(shown.description).text : 'Run a shell command on your gateway'} />
             <Fact label="Where" value={where} />
+            {row?.kind === 'known' ? <Fact label="Folder" value={row.text} spoken={row.full} mono /> : null}
+            {row?.kind === 'loading' ? <Fact label="Folder" value="…" a11yLabel="Folder loading" muted mono /> : null}
+            {row?.kind === 'not-reported' ? <Fact label="Folder" value="Not reported" muted mono /> : null}
+            {row?.kind === 'error' ? <Fact label="Folder" value="Couldn’t read" muted mono /> : null}
             <Fact label="Scope" value="This once. Asked again next time." last />
           </View>
 
@@ -228,12 +252,24 @@ export function ApprovalSheet({ approval, sending, where, onChoose, onDismiss }:
   );
 }
 
-function Fact({ label, value, last }: { label: string; value: string; last?: boolean }) {
+function Fact({
+  label,
+  value,
+  spoken,
+  mono: code,
+  muted,
+  a11yLabel,
+  last,
+}: { label: string; value: string; spoken?: string; mono?: boolean; muted?: boolean; a11yLabel?: string; last?: boolean }) {
   const styles = useStyles();
   return (
-    <View style={[styles.fact, !last && styles.factDivider]}>
+    // One stop for VoiceOver; `spoken` carries what a shortened value leaves out, such as a folder's full path.
+    // A muted placeholder sits in the same one-line mono slot as the value it stands for, so filling it moves nothing.
+    <View accessible accessibilityLabel={a11yLabel ?? `${label}: ${spoken ?? value}`} style={[styles.fact, !last && styles.factDivider]}>
       <Text style={styles.factLabel}>{label}</Text>
-      <Text style={styles.factValue}>{value}</Text>
+      <Text numberOfLines={code ? 1 : undefined} ellipsizeMode="middle" style={[styles.factValue, code && styles.factCode, muted && styles.factMuted]}>
+        {value}
+      </Text>
     </View>
   );
 }
@@ -275,6 +311,8 @@ const useStyles = themed((t) =>
   factDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.border },
   factLabel: { minWidth: 56, fontFamily: font.semibold, fontSize: 14, color: t.muted },
   factValue: { flex: 1, minWidth: 160, fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: t.text },
+  factCode: { ...mono, fontSize: 13 },
+  factMuted: { color: t.muted },
   actions: { gap: 10, marginTop: 2 },
   sending: { textAlign: 'center', fontFamily: font.medium, fontSize: 14, color: t.muted },
   }),

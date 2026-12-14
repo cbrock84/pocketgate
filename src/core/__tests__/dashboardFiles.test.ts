@@ -30,6 +30,21 @@ describe('dashboard files (1.2)', () => {
     expect(await client(new FakeServer(), withCwd('C:\\work')).chatFolder('s1')).toBe('C:\\work');
   });
 
+  it('falls back to the folder Hermes named only while that socket is still the open one', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', info: { cwd: '/srv/app' } });
+    server.handlers['config.set'] = () => ({ key: 'reasoning', value: 'low' });
+    // The stored session names no folder, so only the resume's folder is left.
+    const c = client(server, withCwd(''));
+    await c.setEffort('s1', 'low');
+    expect(await c.chatFolder('s1')).toBe('/srv/app');
+    server.last.serverClose();
+    // Closed: a restarted Hermes may be somewhere else entirely.
+    expect(await c.chatFolder('s1')).toBeNull();
+    await c.getEffort('s1'); // opens a fresh socket that has not named a folder for this chat
+    expect(await c.chatFolder('s1')).toBeNull();
+  });
+
   it('accepts a data URL with parameters', async () => {
     const c = client(new FakeServer(), withCwd('/srv/app', { '/api/fs/read-data-url': { dataUrl: 'data:text/plain;charset=utf-8;base64,aGk=' } }));
     expect(await c.fileDataUrl('s1', 'a.txt')).toBe('data:text/plain;charset=utf-8;base64,aGk=');

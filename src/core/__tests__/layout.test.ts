@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { chatPaneWidth, isNearBottom, stillFollowing, layoutFor, readableInset, SIDEBAR_WIDTH, TWO_PANE_MIN_WIDTH } from '../layout';
+import {
+  canHideList,
+  chatPaneWidth,
+  isNearBottom,
+  listShown,
+  parseListHidden,
+  serializeListHidden,
+  stillFollowing,
+  layoutFor,
+  readableInset,
+  SIDEBAR_WIDTH,
+  TWO_PANE_MIN_WIDTH,
+} from '../layout';
 
 describe('layoutFor', () => {
   it('keys off window width only', () => {
@@ -12,6 +24,41 @@ describe('layoutFor', () => {
   it('gives the chat pane what the sidebar leaves', () => {
     expect(chatPaneWidth(1024)).toBe(1024 - SIDEBAR_WIDTH);
     expect(chatPaneWidth(500)).toBe(500);
+  });
+
+  it('gives the chat pane the whole window once the list is hidden', () => {
+    expect(chatPaneWidth(1024, true)).toBe(1024);
+    expect(chatPaneWidth(500, true)).toBe(500);
+  });
+});
+
+describe('hiding the Chats list (1.3)', () => {
+  it('hides the list only on a wide window with a chat open', () => {
+    expect(listShown('twoPane', true, true)).toBe(false);
+    expect(listShown('twoPane', false, true)).toBe(true);
+  });
+
+  it('brings the list back when no chat is open, so there is always a way to pick one', () => {
+    expect(listShown('twoPane', true, false)).toBe(true);
+  });
+
+  it('never hides the list on a narrow window, where the list is the whole screen', () => {
+    expect(listShown('compact', true, true)).toBe(true);
+    expect(listShown('compact', true, false)).toBe(true);
+  });
+
+  it('offers the toggle only beside an open chat on a wide window', () => {
+    expect(canHideList('twoPane', true)).toBe(true);
+    expect(canHideList('twoPane', false)).toBe(false);
+    expect(canHideList('compact', true)).toBe(false);
+  });
+
+  it('remembers the choice per device and reads anything else as shown', () => {
+    expect(parseListHidden(serializeListHidden(true))).toBe(true);
+    expect(parseListHidden(serializeListHidden(false))).toBe(false);
+    expect(parseListHidden(null)).toBe(false);
+    expect(parseListHidden('')).toBe(false);
+    expect(parseListHidden('true')).toBe(false);
   });
 });
 

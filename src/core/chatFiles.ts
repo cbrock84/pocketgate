@@ -9,6 +9,7 @@
  */
 
 import { insideFolder } from './atPaths';
+import { revealHidden } from './hiddenText';
 
 export interface FolderEntry {
   name: string;
@@ -38,6 +39,156 @@ export function usableFolder(cwd: string | null | undefined): string | null {
   const parts = c.slice(posix ? 1 : 3).split(/[\\/]+/).filter(Boolean);
   if (parts.length === 0 || parts.some((p) => p === '.' || p === '..' || /[\u0000-\u001f]/.test(p))) return null;
   return c;
+}
+
+/**
+ * Longest folder line on an approval before its middle is cut. An estimate, not
+ * a measurement: about what fits beside the label on a small phone (iPhone SE)
+ * in the mono face at default text size. The row also sets numberOfLines and a
+ * middle ellipsis as a backstop for larger text or narrower screens.
+ */
+export const FOLDER_LABEL_MAX = 32;
+
+/**
+ * The chat's folder as an approval shows it (1.3): the start and the end of the
+ * path, with the middle cut when it is long, and home as "~" only when the
+ * gateway reported its home. `full` is the whole path, for VoiceOver. Null when
+ * the folder is unknown or not a usable folder: the line is left out rather
+ * than showing a guess.
+ */
+export function folderLabel(
+  path: string | null | undefined,
+  opts: { home?: string | null; max?: number } = {},
+): { text: string; full: string } | null {
+  const full = usableFolder(path);
+  if (!full) return null;
+  // Bidi controls and zero-width characters can make one folder read as another:
+  // an approval leaves the line out rather than showing them, raw or as markers.
+  if (revealHidden(full).hidden > 0) return null;
+  let text = full;
+  const home = opts.home ? usableFolder(opts.home)?.replace(/[\\/]+$/, '') : null;
+  if (home) {
+    if (text.replace(/[\\/]+$/, '') === home) text = '~';
+    else if (text.startsWith(home) && /[\\/]/.test(text.charAt(home.length))) text = `~${text.slice(home.length)}`;
+  }
+  return { text: cutMiddle(text, opts.max ?? FOLDER_LABEL_MAX), full };
+}
+
+/**
+ * One reading of the chat's folder, tagged with what it was read for: the
+ * gateway (compared by identity), the chat, and the approval on screen when the
+ * request went out. `path` is null when the gateway answered with no folder, did
+ * not answer in time, or the request failed; `failed` marks the last.
+ */
+export interface FolderReading {
+  gatewayKey: unknown;
+  sessionId: string;
+  approvalId: string | null;
+  path: string | null;
+  failed?: true;
+}
+
+/** What an approval knows about its folder: still being read, read, not reported, or the read failed. */
+export type ApprovalFolder = { state: 'loading' } | { state: 'known'; path: string } | { state: 'unknown' } | { state: 'error' };
+
+/** How long the Folder row waits for the gateway before it says "Not reported". */
+export const FOLDER_READ_TIMEOUT_MS = 4000;
+
+export interface TimeoutTimers {
+  setTimeout(fn: () => void, ms: number): unknown;
+  clearTimeout(handle: unknown): void;
+}
+
+/**
+ * Read the chat's folder for one approval and report each reading tagged with
+ * `key`. Past the deadline it reports "no folder", so the row never shows "…"
+ * forever; an answer that comes later still replaces it. A failed read is
+ * reported as failed. Returns a cancel: nothing is reported after it.
+ */
+export function readApprovalFolder(
+  key: Omit<FolderReading, 'path' | 'failed'>,
+  read: () => Promise<string | null>,
+  /** `answered` is true when the gateway answered, false for the deadline and for a failed read. */
+  report: (reading: FolderReading, answered: boolean) => void,
+  timers: TimeoutTimers,
+  timeoutMs: number = FOLDER_READ_TIMEOUT_MS,
+): () => void {
+  let live = true;
+  let deadline: unknown = timers.setTimeout(() => {
+    deadline = undefined;
+    if (live) report({ ...key, path: null }, false);
+  }, timeoutMs);
+  const settle = (reading: FolderReading, answered: boolean) => {
+    if (deadline !== undefined) timers.clearTimeout(deadline);
+    deadline = undefined;
+    if (live) report(reading, answered);
+  };
+  read().then(
+    (path) => settle({ ...key, path }, true),
+    () => settle({ ...key, path: null, failed: true }, false),
+  );
+  return () => {
+    live = false;
+    if (deadline !== undefined) timers.clearTimeout(deadline);
+    deadline = undefined;
+  };
+}
+
+/**
+ * The folder for the approval on screen (1.3). A reading counts only when it
+ * was made for this gateway, this chat and this approval: a folder read for an
+ * earlier approval, or for another chat, is never shown on this one, since a
+ * resumed run can be working somewhere else.
+ */
+export function folderForApproval(
+  reading: FolderReading | null,
+  on: { gatewayKey: unknown; sessionId: string; approvalId: string },
+): ApprovalFolder {
+  if (!reading || reading.gatewayKey !== on.gatewayKey || reading.sessionId !== on.sessionId || reading.approvalId !== on.approvalId) {
+    return { state: 'loading' };
+  }
+  if (reading.failed) return { state: 'error' };
+  return reading.path === null ? { state: 'unknown' } : { state: 'known', path: reading.path };
+}
+
+/** The approval sheet's Folder row. */
+export type FolderRow = { kind: 'loading' } | { kind: 'known'; text: string; full: string } | { kind: 'not-reported' } | { kind: 'error' };
+
+/**
+ * The Folder row for an approval, or null to leave it out. Once the row has
+ * taken space on this approval (`reserved`), it keeps it, saying "Not reported"
+ * when the folder turns out unknown and "Couldn't read" when the read failed,
+ * so the Allow hold below never moves under a finger that may be on it.
+ */
+export function folderRow(folder: ApprovalFolder, reserved: boolean, opts: { home?: string | null } = {}): FolderRow | null {
+  if (folder.state === 'loading') return { kind: 'loading' };
+  if (folder.state === 'error') return reserved ? { kind: 'error' } : null;
+  const label = folder.state === 'known' ? folderLabel(folder.path, opts) : null;
+  if (label) return { kind: 'known', ...label };
+  return reserved ? { kind: 'not-reported' } : null;
+}
+
+/** "/home/…/payments/src": keeps the first segment and as many final ones as fit. */
+function cutMiddle(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const sep = text.includes('\\') && !text.includes('/') ? '\\' : '/';
+  const parts = text.split(sep);
+  const posix = parts[0] === '';
+  const head = posix ? `${sep}${parts[1] ?? ''}` : (parts[0] ?? '');
+  const first = posix ? 2 : 1;
+  const lead = `${head}${sep}…${sep}`;
+  const tail: string[] = [];
+  for (let i = parts.length - 1; i >= first; i--) {
+    if (lead.length + [parts[i], ...tail].join(sep).length > max) break;
+    tail.unshift(parts[i]!);
+  }
+  if (tail.length > 0) return lead + tail.join(sep);
+  // The folder's own name is longer than the space: keep its end, which is what tells folders apart.
+  const last = parts[parts.length - 1] ?? '';
+  const room = max - head.length - 2;
+  if (room > 0) return `${head}${sep}…${last.slice(-room)}`;
+  const keep = max - 1;
+  return `${text.slice(0, Math.ceil(keep / 2))}…${text.slice(text.length - Math.floor(keep / 2))}`;
 }
 
 /** The chat folder with a relative path appended, or null when the path would leave the folder. */

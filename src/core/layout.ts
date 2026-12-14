@@ -30,9 +30,35 @@ export function readableInset(paneWidth: number, basePadding: number, max: numbe
   return Math.max(basePadding, Math.floor((paneWidth - max) / 2));
 }
 
-/** Width of the chat pane next to the sidebar, or the whole window in compact mode. */
-export function chatPaneWidth(windowWidth: number): number {
-  return layoutFor(windowWidth) === 'twoPane' ? windowWidth - SIDEBAR_WIDTH : windowWidth;
+/** Width of the chat pane next to the sidebar, or the whole window in compact mode or with the list hidden. */
+export function chatPaneWidth(windowWidth: number, listHidden = false): number {
+  return layoutFor(windowWidth) === 'twoPane' && !listHidden ? windowWidth - SIDEBAR_WIDTH : windowWidth;
+}
+
+/**
+ * Whether the Chats list shows beside the chat (1.3 "Hide the chat list").
+ * `hidden` is the person's remembered choice. It applies only on a wide window
+ * with a chat open: with nothing open the list is the only way to pick a chat,
+ * so it comes back, and on a narrow window the list is the whole screen.
+ */
+export function listShown(mode: LayoutMode, hidden: boolean, chatOpen: boolean): boolean {
+  if (mode === 'compact') return true;
+  return !(hidden && chatOpen);
+}
+
+/** Whether the chat's title bar offers the show/hide list button. */
+export function canHideList(mode: LayoutMode, chatOpen: boolean): boolean {
+  return mode === 'twoPane' && chatOpen;
+}
+
+/** The stored form of the hide-list choice, kept per device. */
+export function serializeListHidden(hidden: boolean): string {
+  return hidden ? 'hidden' : 'shown';
+}
+
+/** Anything unreadable reads as shown: a lost setting must never hide the way to your chats. */
+export function parseListHidden(raw: string | null | undefined): boolean {
+  return raw === 'hidden';
 }
 
 /** How far from the bottom still counts as "following" a streaming reply. */

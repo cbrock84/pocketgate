@@ -2,7 +2,7 @@ import { MenuView } from '@react-native-menu/menu';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, findNodeHandle, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Animated, findNodeHandle, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { prefetchOrder } from '../core/transcriptCache';
@@ -12,12 +12,13 @@ import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { ChatStatus } from '../core/chatStore';
 import type { SessionSummary } from '../core/gateway';
 import { revealHidden } from '../core/hiddenText';
-import { SIDEBAR_WIDTH } from '../core/layout';
+import { canHideList, listShown, SIDEBAR_WIDTH } from '../core/layout';
 import { rowPreview } from '../core/rowPreview';
 import { UpdateNoticeLine, useUpdateNotices } from '../ui/UpdateNotices';
 import { sessionRowLabel } from '../core/uiRules';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
+import { setListHidden, useListHidden } from '../platform/listHidden';
 import { onPendingQuick, takePendingQuick } from '../platform/quickActions';
 import { useChats, useGateway, useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
@@ -28,6 +29,7 @@ import { ComposeIcon } from '../ui/Icons';
 import { useTextPrompt } from '../ui/TextPrompt';
 import { closeSwipeRows, SwipeRow, swipeJustHappened } from '../ui/SwipeRow';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
+import { settleSpring, useReduceMotion } from '../ui/motion';
 import { useHover } from '../ui/useHover';
 import { useLayout } from '../ui/useLayout';
 
@@ -63,6 +65,24 @@ export default function Sessions() {
   const params = useLocalSearchParams<{ open?: string; title?: string }>();
   const [selected, setSelected] = useState<Selection | null>(params.open ? { id: params.open, title: params.title ?? '' } : null);
   const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
+  // Hide the Chats list beside an open chat (1.3): remembered per device, and back whenever no chat is open.
+  const listHidden = useListHidden();
+  const showList = listShown(mode, listHidden, selected !== null);
+  const offerListToggle = canHideList(mode, selected !== null);
+  const toggleList = useCallback(() => setListHidden(!showList), [showList]);
+  const reduceMotion = useReduceMotion();
+  const sidebarWidth = useRef(new Animated.Value(showList ? SIDEBAR_WIDTH : 0)).current;
+  useEffect(() => {
+    const toValue = showList ? SIDEBAR_WIDTH : 0;
+    if (reduceMotion) {
+      sidebarWidth.setValue(toValue);
+      return;
+    }
+    // Width is a layout property, so this runs on the JS side; the spring settles without overshoot.
+    const anim = Animated.spring(sidebarWidth, { toValue, ...settleSpring, overshootClamping: true, useNativeDriver: false });
+    anim.start();
+    return () => anim.stop();
+  }, [showList, reduceMotion, sidebarWidth]);
   const composeRef = useRef<ComponentRef<typeof Pressable>>(null);
 
   // A full-screen chat handed over after the window widened.
@@ -217,7 +237,19 @@ export default function Sessions() {
   useKeyCommands(
     [
       { input: 'n', modifiers: ['cmd'], title: 'New chat', run: () => void newChat() },
-      { input: 'f', modifiers: ['cmd'], title: 'Search chats', run: () => searchRef.current?.focus() },
+      {
+        input: 'f',
+        modifiers: ['cmd'],
+        title: 'Search chats',
+        run: () => {
+          // Searching needs the list: bring it back first.
+          if (!showList) setListHidden(false);
+          searchRef.current?.focus();
+        },
+      },
+      ...(offerListToggle
+        ? [{ input: 'l', modifiers: ['cmd' as const, 'shift' as const], title: showList ? 'Hide chat list' : 'Show chat list', run: toggleList }]
+        : []),
       { input: ',', modifiers: ['cmd'], title: 'Settings', run: () => router.push('/settings') },
       { input: 'r', modifiers: ['cmd'], title: 'Refresh', run: () => void load() },
     ],
@@ -534,10 +566,23 @@ export default function Sessions() {
       />
       {twoPane ? (
         <View style={styles.split}>
-          {listPane}
+          <Animated.View
+            style={[styles.sidebarClip, { width: sidebarWidth }]}
+            pointerEvents={showList ? 'auto' : 'none'}
+            accessibilityElementsHidden={!showList}
+            importantForAccessibility={showList ? 'auto' : 'no-hide-descendants'}
+          >
+            {listPane}
+          </Animated.View>
           <View style={styles.detail}>
             {selected ? (
-              <ChatPane id={selected.id} title={titleOf(selected.id) || selected.title || 'Chat'} showTitleBar onOpenChat={openChat} />
+              <ChatPane
+                id={selected.id}
+                title={titleOf(selected.id) || selected.title || 'Chat'}
+                showTitleBar
+                onOpenChat={openChat}
+                listToggle={offerListToggle ? { hidden: !showList, onToggle: toggleList } : undefined}
+              />
             ) : (
               <View style={styles.detailEmpty}>
                 <GateGlyph size={64} />
@@ -802,6 +847,7 @@ const useStyles = themed((t) =>
   emptyBody: { fontSize: 15, lineHeight: 22, color: t.muted, textAlign: 'center', maxWidth: 360 },
   split: { flex: 1, flexDirection: 'row' },
   sidebar: { width: SIDEBAR_WIDTH, backgroundColor: t.bg, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: t.divider },
+  sidebarClip: { overflow: 'hidden' },
   detail: { flex: 1 },
   detailEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8, padding: 32 },
   error: { fontSize: 14, lineHeight: 20, color: t.error },

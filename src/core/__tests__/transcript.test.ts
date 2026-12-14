@@ -126,3 +126,29 @@ describe('historyToItems', () => {
     expect(tool?.kind === 'tool' && tool.result?.length).toBe(501);
   });
 });
+
+describe('item ids across a history reload', () => {
+  const approval = (requestId: string): ChatAction => ({
+    type: 'approval.request',
+    approval: { runId: 'r1', requestId, choices: ['once', 'deny'] },
+  });
+
+  it('never gives a later approval the id of an earlier one', () => {
+    // A live chat: two notes, then an approval the person sets aside (ChatPane keeps its id in `dismissed`).
+    const live = run([{ type: 'local.send', text: 'a' }, { type: 'local.note', text: 'b' }, approval('q1')]);
+    const first = live.items.at(-1)!;
+    expect(first.kind).toBe('approval');
+    // The stored transcript has fewer rows than the app has handed out ids.
+    const stored = historyToItems([
+      { id: '1', role: 'user', content: 'a' },
+      { id: '2', role: 'assistant', content: 'ok' },
+    ]);
+    const reloaded = chatReducer(live, { type: 'local.history', items: stored });
+    const next = chatReducer(reloaded, approval('q2')).items.at(-1)!;
+    expect(next.kind).toBe('approval');
+    expect(next.id).not.toBe(first.id);
+    // So a set of dismissed ids, which only ever holds ids already handed out, cannot hide it.
+    const dismissed = new Set([first.id]);
+    expect(dismissed.has(next.id)).toBe(false);
+  });
+});
