@@ -19,6 +19,15 @@ describe('revealHidden', () => {
     expect(r.text).toBe('a⟨U+200B⟩b⟨U+2066⟩c⟨U+FEFF⟩d⟨U+001B⟩e⟨U+E0041⟩f');
   });
 
+  it('marks spaces that are not U+0020', () => {
+    for (const ch of ['\u00a0', '\u1680', '\u2003', '\u202f', '\u205f', '\u3000', '\u034f', '\u17b4']) {
+      const r = revealHidden(`rm -rf /${ch}tmp`);
+      expect(r.hidden).toBe(1);
+      expect(r.text).not.toContain(ch);
+    }
+    expect(revealHidden('ok \u2764\ufe0f').hidden).toBe(0);
+  });
+
   it('marks blank-looking fillers that render as a space but are not one', () => {
     // Hangul fillers and the blank Braille pattern draw nothing, so `rm -rf /\u3164tmp` reads as `rm -rf / tmp`.
     for (const ch of ['\u115F', '\u1160', '\u2800', '\u3164', '\uFFA0']) {
