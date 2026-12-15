@@ -12,6 +12,17 @@ export interface ReleaseNotes {
 /** Newest first. Keep each version to six short items at most. */
 export const RELEASE_NOTES: ReleaseNotes[] = [
   {
+    version: '1.3.0',
+    items: [
+      'Save up to four gateways, switch at the top of Chats, and see chats from all of them in one list.',
+      'Pin chats, and filter by Unread, Working or a project folder.',
+      'Two chats side by side on iPad, and hide the chat list for more room.',
+      'Branch from any agent reply into a new chat, quote a message, and paste long text as a file.',
+      'Full-screen pictures, PDFs and small videos in Files.',
+      'Connect through Cloudflare Access or another sign-in proxy.',
+    ],
+  },
+  {
     version: '1.2.0',
     items: [
       'Tables, checklists, diagrams and formulas in replies are drawn in the app.',
