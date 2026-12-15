@@ -37,6 +37,7 @@ import {
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import { joinFolder, usableFolder, parseFileText, parseListing, type FileContent, type FolderEntry } from './chatFiles';
 import { parseTodos } from './todos';
+import { readableAnswer } from './questions';
 import { parseEffort, type Effort, type EffortReading } from './modelPicker';
 import { parseContextUsage, type ContextUsage } from './contextUsage';
 import { checkDashboard } from './diagnostics';
@@ -196,7 +197,8 @@ export function singleAnswer(prompt: PromptRequest, answer: PromptAnswer): strin
   }
   const given = questions.map((q) => answer.answers[q.qid] ?? null);
   if (given.every((a) => a === null || a.trim() === '')) return '';
-  return questions.map((q, i) => `${q.question}\n${given[i]?.trim() || '(no answer)'}`).join('\n\n');
+  // A multi-select part is sent alone as a JSON list (clarifyValue); inside this text it reads as words.
+  return questions.map((q, i) => `${q.question}\n${readableAnswer(q, given[i]?.trim() ?? '') || '(no answer)'}`).join('\n\n');
 }
 
 /** A server request other than an approval, as the card the chat shows. */
@@ -1128,19 +1130,23 @@ export class DashboardClient implements Gateway {
     socket.respond(approval.requestId, { choice });
   }
 
-  async answerPrompt(prompt: PromptRequest, answer: PromptAnswer): Promise<void> {
+  async answerPrompt(prompt: PromptRequest, answer: PromptAnswer): Promise<'expired' | void> {
     const socket = await this.connection();
     const gatewayPrompt = this.gatewayPrompts.get(prompt.requestId);
     if (gatewayPrompt?.kind === 'clarify') {
-      // One `answer` per prompt id: several picked choices go back as one line, several questions as one
-      // answer with each after its question (singleAnswer). An empty answer is the documented skip.
-      await socket.call('clarify.respond', {
-        session_id: gatewayPrompt.sessionId,
-        execution_generation: gatewayPrompt.generation,
-        prompt_id: prompt.requestId,
-        answer: singleAnswer(prompt, answer),
-      });
+      // One `answer` per prompt id: picks on a pick-any question go as a JSON list (clarifyValue), several
+      // questions as one answer with each after its question (singleAnswer). An empty answer is the documented skip.
+      const result = obj(
+        await socket.call('clarify.respond', {
+          session_id: gatewayPrompt.sessionId,
+          execution_generation: gatewayPrompt.generation,
+          prompt_id: prompt.requestId,
+          answer: singleAnswer(prompt, answer),
+        }),
+      );
       this.gatewayPrompts.delete(prompt.requestId);
+      // The wait ran out, or another viewer answered, before this answer arrived (session_pending_controls.py:104).
+      if (result.status === 'already_resolved') return 'expired';
       return;
     }
     const legacy = this.eventPrompts.get(prompt.requestId);
@@ -1568,6 +1574,9 @@ export class DashboardClient implements Gateway {
     }
     const prompt = promptOf({ id: promptId, method: 'clarify', params: { ...payload, session_id: sessionId } });
     if (prompt.questions?.length === 1 && payload.multi_select === true) prompt.questions[0]!.multi = true;
+    // How long the gateway waits before the agent carries on without an answer (dashboard turns only).
+    const wait = payload.timeout_s;
+    if (typeof wait === 'number' && Number.isFinite(wait) && wait > 0) prompt.waitSeconds = wait;
     onEvent({ type: 'prompt.request', prompt });
   }
 

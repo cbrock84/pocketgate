@@ -221,8 +221,11 @@ export interface Gateway {
   searchSessions?(query: string): Promise<SessionSummary[]>;
   /** Host stats, usage, scheduled jobs and status for the Server tab (D43). Dashboard and demo only. */
   readonly server?: ServerSource;
-  /** Answer a question, a secret or sudo request, or skip a prompt the app cannot draw. */
-  answerPrompt?(prompt: PromptRequest, answer: PromptAnswer): Promise<void>;
+  /**
+   * Answer a question, a secret or sudo request, or skip a prompt the app cannot draw. Resolves to
+   * 'expired' when the gateway says it had already stopped waiting, so the answer never reached the agent.
+   */
+  answerPrompt?(prompt: PromptRequest, answer: PromptAnswer): Promise<'expired' | void>;
   /** Sessions the server is running now. Lets a reopened app find runs that wait on the person. */
   liveSessions?(): Promise<LiveSession[]>;
   /** Watch a run this app did not start (or lost when it was closed). Ends at once when nothing is running. */

@@ -48,6 +48,7 @@ import { FileLinksContext, type FileLinks } from './fileLinks';
 import { ApprovalSheet } from './ApprovalSheet';
 import { Button } from './Button';
 import { ChatItemView } from './ChatItemView';
+import { questionNumber } from '../core/questions';
 import { ActiveChatsSheet, ContextSheet, StatusSlotBar } from './ChatStatus';
 import { haptic } from './haptics';
 import { CloseIcon, MicIcon, PlusIcon, SidebarIcon, SplitIcon, StopIcon, SwapIcon } from './Icons';
@@ -927,6 +928,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
                 onRegenerate={choices?.regenerate ? (itemId) => newChatFrom(itemId, 'regenerate') : undefined}
                 onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
                 focusSignal={promptFocus && promptFocus.id === item.id ? promptFocus.signal : undefined}
+                questionNumber={item.kind === 'prompt' ? questionNumber(state.items, item.id) : undefined}
                 host={host?.text}
                 onReview={review}
               />
@@ -951,7 +953,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
           <View accessibilityLiveRegion="polite" style={styles.dock}>
             <View style={styles.dockDot} />
             <Text numberOfLines={1} style={styles.dockText}>
-              The agent asked you something
+              Your agent is paused on a question
             </Text>
             <Button label="Answer" variant="amber" compact onPress={goToPrompt} accessibilityLabel="Answer: go to the agent’s question" />
           </View>

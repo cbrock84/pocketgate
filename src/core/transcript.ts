@@ -10,6 +10,9 @@ import type { TodoState } from './todos';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptRequest } from './events';
 import type { HistoryMessage } from './gateway';
 
+/** The notice left when an answer reached the gateway after it had stopped waiting for one. */
+export const PROMPT_EXPIRED_NOTICE = 'Your gateway stopped waiting before your answer arrived, so the agent carried on without it.';
+
 /** The notice a run ends with when the person stopped it. */
 export const STOPPED_NOTICE = 'Stopped.';
 
@@ -74,7 +77,7 @@ export type LocalAction =
   | { type: 'local.command'; text: string }
   | { type: 'local.commandOutput'; text: string }
   | { type: 'local.promptSending'; itemId: string }
-  | { type: 'local.promptResolved'; itemId: string; outcome: 'answered' | 'skipped' }
+  | { type: 'local.promptResolved'; itemId: string; outcome: 'answered' | 'skipped' | 'expired' }
   | { type: 'local.promptFailed'; itemId: string; message: string }
   | { type: 'local.history'; items: ChatItem[] }
   /** Replace from here: drop this item and everything after it, before the edit is sent. */
@@ -321,7 +324,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         const reverted = { ...state, items: replaceAt(state.items, index, { ...item, status: 'pending' as const }) };
         return notice(reverted, action.message, 'error');
       }
-      return { ...state, items: replaceAt(state.items, index, { ...item, status: action.outcome }) };
+      const resolved = { ...state, items: replaceAt(state.items, index, { ...item, status: action.outcome }) };
+      return action.outcome === 'expired' ? notice(resolved, PROMPT_EXPIRED_NOTICE, 'info') : resolved;
     }
 
     case 'local.approvalSending':
