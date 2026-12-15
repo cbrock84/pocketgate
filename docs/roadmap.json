@@ -87,7 +87,7 @@
         { "title": "PDF previews in Files on iPhone and iPad", "status": "done" },
         { "title": "Small video previews in Files", "status": "done" },
         { "title": "Compress now from the context ring on dashboard gateways (held back until Pocketgate follows the new chat id Hermes gives a compressed chat)", "status": "planned" },
-        { "title": "Questions that wait for you while the agent keeps working, with short forms when it needs several answers", "status": "planned" },
+        { "title": "Questions that say what really happens: the agent pauses until you answer, and the card says how long your gateway waits when it says; picking several choices reaches the agent as separate answers; questions asked together are one short form, and questions a Hermes 1.0 gateway asks one at a time are numbered: built, waiting on one try against a live 1.0 gateway", "status": "in-progress" },
         { "title": "Full-screen image viewer", "status": "done" },
         { "title": "Quote a message; a long paste becomes an attachment", "status": "done" },
         { "title": "Branch from a reply and regenerate it as a new chat on Hermes 1.0 gateway sessions: built, waiting on one try against a live 1.0 gateway (other dashboard sessions done; archiving a chat is its Done mark; pins done)", "status": "in-progress" },
@@ -112,9 +112,8 @@
         { "title": "Two chats side by side on iPad", "status": "in-progress" },
         { "title": "Hide the chat list on iPad", "status": "done" },
         { "title": "Settings grouped into sections", "status": "done" },
-        { "title": "More ways to sign in: single sign-on, Cloudflare Access tokens and proxy headers", "status": "in-progress" },
+        { "title": "More ways to sign in: Cloudflare Access service tokens and sign-in proxy headers", "status": "done" },
         { "title": "Sign-in links that open Pocketgate ready to connect", "status": "done" },
-        { "title": "Pocketgate on Mac, from the iPad app", "status": "planned" },
         { "title": "Every approval shows the chat's folder", "status": "done" },
         { "title": "Change a chat's working folder after a confirm, from Chat options (not yet on Hermes 1.0 gateway sessions)", "status": "done" }
       ]
@@ -193,6 +192,8 @@
         { "title": "Workstreams: a bot starts work in the background, stays free to talk, and reports back", "status": "planned" },
         { "title": "Apple Watch and CarPlay; Wear OS and Android Auto", "status": "planned" },
         { "title": "Android extras: alerts delivered into Pocketgate through UnifiedPush, share into Pocketgate, widget, quick settings tile, and a turn that stays alive in the background", "status": "planned" },
+        { "title": "Pocketgate on Mac, from the iPad app", "status": "planned" },
+        { "title": "Single sign-on to your gateway", "status": "planned" },
         { "title": "Desktop app with a tray icon and Quick Ask", "status": "planned" },
         { "title": "Workbench: Git changes, terminals and browser tabs beside the chat", "status": "planned" },
         { "title": "Create, rename, move and delete files on your host", "status": "planned" },

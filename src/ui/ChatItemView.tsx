@@ -45,12 +45,14 @@ interface Props {
   onRegenerate?(itemId: string): void;
   /** A question card brought into view by the docked bar takes focus when this changes. */
   focusSignal?: number;
+  /** Which question of its turn a question card is (D125): the second and later say so. */
+  questionNumber?: number;
 }
 
 /** SF Symbols exist on iOS only; Android menus go without icons. */
 const symbol = (name: string) => (Platform.OS === 'ios' ? name : undefined);
 
-export function ChatItemView({ row, chatId, actions = false, onReview, host, onAnswer, onEdit, editAction = false, onDraft, onQuote, onBranch, onRegenerate, focusSignal }: Props) {
+export function ChatItemView({ row, chatId, actions = false, onReview, host, onAnswer, onEdit, editAction = false, onDraft, onQuote, onBranch, onRegenerate, focusSignal, questionNumber }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const reading = useReadingMetrics();
@@ -126,7 +128,7 @@ export function ChatItemView({ row, chatId, actions = false, onReview, host, onA
     case 'reasoning':
       return <Reasoning text={row.text} streaming={row.streaming} />;
     case 'prompt':
-      return <PromptCard item={row} onAnswer={onAnswer} focusSignal={focusSignal} />;
+      return <PromptCard item={row} onAnswer={onAnswer} focusSignal={focusSignal} questionNumber={questionNumber} />;
     case 'approval': {
       const { status, approval } = row;
       const waiting = status === 'pending' || status === 'sending';

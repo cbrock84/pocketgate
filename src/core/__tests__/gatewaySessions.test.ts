@@ -78,7 +78,9 @@ describe('Hermes 1.0 gateway sessions', () => {
     await handle.done;
   });
 
-  it('answers a gateway question with several parts with all of them in its one answer', async () => {
+  // Not a shape Hermes 1.0 sends (its gateway questions carry one \`question\` each); kept so a prompt that ever
+  // carries several still sends every answer rather than the first.
+  it('answers a gateway question with several parts, if one ever comes, with all of them in its one answer', async () => {
     const server = new FakeServer();
     const calls: Record<string, unknown>[] = [];
     server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, execution_generation: 3, prompts: [] });
@@ -105,6 +107,72 @@ describe('Hermes 1.0 gateway sessions', () => {
     expect(calls).toEqual([{ session_id: 'rt-1', execution_generation: 4, prompt_id: 'pq-2', answer: 'Which branch?\nmain\n\nShip today?\nno' }]);
     server.last.event('message.complete', 'rt-1', 9, { text: 'ok', status: 'complete' });
     await handle.done;
+  });
+
+  // Hermes 1.0 asks a clarify call's questions one card at a time, the next only after the last is
+  // answered (`_clarify_callback_sync`, gateway/run_turn_runner.py:722), each with one `question`
+  // (`register_clarify`, gateway/session_pending_controls.py:41) and, on a dashboard turn, the
+  // gateway's wait as `timeout_s` (gateway/local_viewer_events.py:248).
+  it('answers questions asked one after another, each by its own prompt_id, with the wait the gateway named', async () => {
+    const server = new FakeServer();
+    const calls: Record<string, unknown>[] = [];
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, execution_generation: 3, prompts: [] });
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      sock.event('clarify.request', 'rt-1', 1, { kind: 'clarify', prompt_id: 'c1', execution_generation: 4, question: 'Which branch?', choices: ['main (Recommended)', 'dev'], multi_select: false, timeout_s: 90 });
+      return { status: 'admitted' };
+    };
+    server.handlers['clarify.respond'] = (p, sock) => {
+      calls.push(p);
+      // Settled inside the respond call, before its result (PendingControls.respond → snapshot).
+      sock.event('clarify.settled', 'rt-1', 10 + calls.length, { prompt_id: p.prompt_id, execution_generation: 4 });
+      if (calls.length === 1) {
+        sock.event('clarify.request', 'rt-1', 20, { kind: 'clarify', prompt_id: 'c2', execution_generation: 4, question: 'Which checks?', choices: ['lint', 'test', 'build'], multi_select: true, timeout_s: 90 });
+      }
+      return { status: 'resolved', prompt_id: p.prompt_id };
+    };
+    const c = client(server);
+    const { events, on } = collect();
+    const handle = c.sendMessage('s', 'go', on);
+    for (let i = 0; i < 4; i++) await tick();
+    const asked = () => events.filter((e): e is Extract<ChatEvent, { type: 'prompt.request' }> => e.type === 'prompt.request').map((e) => e.prompt);
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0]).toMatchObject({ requestId: 'c1', waitSeconds: 90, questions: [{ question: 'Which branch?', multi: false }] });
+    await c.answerPrompt!(asked()[0]!, { kind: 'clarify', answers: { q1: 'main (Recommended)' } });
+    for (let i = 0; i < 4; i++) await tick();
+    expect(asked()).toHaveLength(2);
+    expect(asked()[1]).toMatchObject({ requestId: 'c2', waitSeconds: 90, questions: [{ question: 'Which checks?', multi: true }] });
+    await c.answerPrompt!(asked()[1]!, { kind: 'clarify', answers: { q1: '["lint","build"]' } });
+    expect(calls).toEqual([
+      { session_id: 'rt-1', execution_generation: 4, prompt_id: 'c1', answer: 'main (Recommended)' },
+      { session_id: 'rt-1', execution_generation: 4, prompt_id: 'c2', answer: '["lint","build"]' },
+    ]);
+    server.last.event('message.complete', 'rt-1', 30, { text: 'ok', status: 'complete' });
+    await handle.done;
+  });
+
+  it('keeps the wait a reopened chat’s waiting question carries, and drops one that is not a positive number', async () => {
+    for (const [timeout, expected] of [
+      [300, 300],
+      [0, undefined],
+      ['90', undefined],
+      [null, undefined],
+    ] as const) {
+      const server = new FakeServer();
+      server.handlers['session.resume'] = () => ({
+        ...waitingSnapshot,
+        prompts: [{ kind: 'clarify', prompt_id: 'pq-9', execution_generation: 7, question: 'Deploy now?', choices: ['yes', 'no'], multi_select: false, ...(timeout === null ? {} : { timeout_s: timeout }) }],
+      });
+      const c = client(server);
+      const { events, on } = collect();
+      const handle = c.attach!('s', on);
+      await tick();
+      await tick();
+      const prompt = (events.find((e) => e.type === 'prompt.request') as Extract<ChatEvent, { type: 'prompt.request' }>).prompt;
+      expect(prompt.requestId).toBe('pq-9');
+      expect(prompt.waitSeconds).toBe(expected);
+      handle.abort();
+      await handle.done;
+    }
   });
 
   it('shows a prompt once when it also arrives as a server request', async () => {

@@ -348,6 +348,19 @@ describe('the single answer a one-answer prompt carries', () => {
     );
   });
 
+  it('writes a multi-select part as its picks in words, not as the list it sends alone', () => {
+    const p: PromptRequest = {
+      runId: 'rt-1',
+      requestId: 'p',
+      kind: 'clarify',
+      questions: [
+        { qid: 'a', question: 'Which branch?', choices: ['main', 'dev'], multi: false },
+        { qid: 'b', question: 'Which checks?', choices: ['lint', 'test'], multi: true },
+      ],
+    };
+    expect(singleAnswer(p, { kind: 'clarify', answers: { a: 'main', b: '["lint","test"]' } })).toBe('Which branch?\nmain\n\nWhich checks?\nlint, test');
+  });
+
   it('is empty, the documented skip, when nothing was answered or the card was skipped', () => {
     const p = prompt([['a', 'One?'], ['b', 'Two?']]);
     expect(singleAnswer(p, { kind: 'clarify', answers: { a: null, b: '  ' } })).toBe('');

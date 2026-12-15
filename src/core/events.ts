@@ -49,6 +49,11 @@ export interface PromptRequest {
   label?: string;
   /** secret: the variable the value is saved as on the server. */
   envVar?: string;
+  /**
+   * Hermes 1.0 gateway sessions (`timeout_s`): how long the gateway waits for this answer before it
+   * gives up and the agent carries on without one. Absent when the gateway did not say.
+   */
+  waitSeconds?: number;
 }
 
 export type PromptAnswer =

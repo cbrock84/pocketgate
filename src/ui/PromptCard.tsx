@@ -3,6 +3,7 @@ import { AccessibilityInfo, findNodeHandle, Platform, Pressable, StyleSheet, Tex
 
 import type { ClarifyQuestion, PromptAnswer, PromptRequest } from '../core/events';
 import { revealHidden } from '../core/hiddenText';
+import { clarifyValue, promptWaitLine } from '../core/questions';
 import type { ChatItem } from '../core/transcript';
 import { Button } from './Button';
 import { haptic } from './haptics';
@@ -15,6 +16,8 @@ interface Props {
   onAnswer(itemId: string, answer: PromptAnswer): void;
   /** Changes when the docked "Answer" bar brings this card into view: it takes focus and glows briefly. */
   focusSignal?: number;
+  /** Which question of its turn this is (D125). A gateway asks several one at a time and never says how many. */
+  questionNumber?: number;
 }
 
 const OUTCOME = { answered: 'Answered', skipped: 'Skipped', expired: 'Question expired' } as const;
@@ -38,7 +41,7 @@ function recordFor(prompt: PromptRequest, status: 'answered' | 'skipped' | 'expi
  * place: no sheet to dismiss by accident, and the question stays readable next
  * to the conversation that led to it.
  */
-export function PromptCard({ item, onAnswer, focusSignal }: Props) {
+export function PromptCard({ item, onAnswer, focusSignal, questionNumber }: Props) {
   const styles = useStyles();
   const { prompt, status } = item;
   const card = useRef<ComponentRef<typeof View>>(null);
@@ -68,7 +71,10 @@ export function PromptCard({ item, onAnswer, focusSignal }: Props) {
 
   return (
     <View ref={card} accessibilityRole="alert" style={[styles.card, glow && styles.cardGlow]}>
-      <Text style={styles.eyebrow}>Your agent is waiting for you</Text>
+      <Text style={styles.eyebrow}>
+        {prompt.kind === 'clarify' && questionNumber && questionNumber > 1 ? `Your agent’s question ${questionNumber}` : 'Your agent is waiting for you'}
+      </Text>
+      <Text style={styles.hint}>{promptWaitLine(prompt)}</Text>
       {prompt.kind === 'clarify' ? (
         <Questions questions={prompt.questions ?? []} sending={sending} onAnswer={answer} />
       ) : prompt.kind === 'secret' || prompt.kind === 'sudo' ? (
@@ -99,12 +105,8 @@ function Questions({
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [typed, setTyped] = useState<Record<string, string>>({});
 
-  const valueOf = (q: ClarifyQuestion): string | null => {
-    const text = typed[q.qid]?.trim();
-    if (text) return text;
-    const chosen = picked[q.qid] ?? [];
-    return chosen.length > 0 ? chosen.join(', ') : null;
-  };
+  // Several picks go as a list Hermes reads as separate answers, not one joined line (clarifyValue, D125).
+  const valueOf = (q: ClarifyQuestion): string | null => clarifyValue(q, picked[q.qid] ?? [], typed[q.qid] ?? '');
   const submit = (override?: Record<string, string>) => {
     const answers: Record<string, string | null> = {};
     for (const q of questions) answers[q.qid] = override?.[q.qid] ?? valueOf(q);
@@ -139,6 +141,7 @@ function Questions({
 
   return (
     <>
+      {questions.length > 1 ? <Text style={styles.hint}>{`${questions.length} questions. Answer each, then send them together.`}</Text> : null}
       {questions.map((q) => {
         const chosen = picked[q.qid] ?? [];
         return (
@@ -177,7 +180,7 @@ function Questions({
         );
       })}
       <View style={styles.actions}>
-        <Button label="Send answer" variant="amber" compact busy={sending} disabled={!ready} onPress={() => submit()} style={styles.grow} />
+        <Button label={questions.length > 1 ? 'Send answers' : 'Send answer'} variant="amber" compact busy={sending} disabled={!ready} onPress={() => submit()} style={styles.grow} />
         <Button label="Skip" variant="secondary" compact disabled={sending} onPress={() => onAnswer({ kind: 'skip' })} />
       </View>
     </>

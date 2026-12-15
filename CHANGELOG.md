@@ -39,6 +39,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 
 ### Changed
 - Editing a message and sending it as a new chat now works on Hermes 1.0 gateway sessions too, instead of saying it isn't available, except from a part of the chat your gateway has compressed.
+- A question from your agent now says the agent is paused until you answer, and, when your gateway says, how long it waits before the agent carries on without an answer. When the agent asks several questions one after another, the second and later are numbered. The bar above the message box reads Your agent is paused on a question.
 - New chat is a compose button at the top of the Chats list, beside the ••• menu, instead of a wide button at the bottom.
 - Settings is grouped into sections: Gateways, Connection, Alerts, Appearance & Reading, Privacy & Security, Help & Feedback, and About. Every setting works as before.
 - Pocketgate keeps up to four gateways. Gateways you saved before this update all stay, even past four; adding another needs one removed first.
@@ -50,7 +51,8 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 ### Fixed
 - Tapping an approval alert from a gateway you have since switched away from asks to switch back before opening the chat, instead of looking for that chat on the gateway in use.
 - Opening Pocketgate before unlocking your device since it restarted no longer shows the start screen as if nothing were saved. It now asks you to unlock the device and loads your gateways when you come back, and nothing can be saved until it has, so connecting or trying the demo can no longer replace your saved gateways.
-- Answering a question with several parts sends every answer on dashboard gateways, including Hermes 1.0 gateway sessions. Before, only the first answer reached your agent.
+- Answering a question with several parts sends every answer on dashboard gateways that ask them together. Before, only the first answer reached your agent. Hermes 1.0 gateway sessions ask several questions one at a time instead, and each one is answered on its own card.
+- Picking several choices on a pick-any question now reaches your agent as separate choices. Before, they arrived joined into one line, which the agent read as a single answer.
 
 ## [1.2.0] - 2026-12-12
 
