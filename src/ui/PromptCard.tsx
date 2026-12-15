@@ -67,6 +67,7 @@ export function PromptCard({ item, onAnswer, focusSignal, questionNumber }: Prop
     return <Text style={styles.record}>{recordFor(prompt, status)}</Text>;
   }
   const sending = status === 'sending';
+  const waitLine = promptWaitLine(prompt);
   const answer = (a: PromptAnswer) => onAnswer(item.id, a);
 
   return (
@@ -74,7 +75,7 @@ export function PromptCard({ item, onAnswer, focusSignal, questionNumber }: Prop
       <Text style={styles.eyebrow}>
         {prompt.kind === 'clarify' && questionNumber && questionNumber > 1 ? `Your agent’s question ${questionNumber}` : 'Your agent is waiting for you'}
       </Text>
-      <Text style={styles.hint}>{promptWaitLine(prompt)}</Text>
+      {waitLine ? <Text style={styles.hint}>{waitLine}</Text> : null}
       {prompt.kind === 'clarify' ? (
         <Questions questions={prompt.questions ?? []} sending={sending} onAnswer={answer} />
       ) : prompt.kind === 'secret' || prompt.kind === 'sudo' ? (

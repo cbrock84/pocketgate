@@ -50,6 +50,26 @@ describe('Hermes 1.0 gateway sessions', () => {
     expect(events).toContainEqual({ type: 'prompt.cancelled', requestIds: ['pr-1'] });
   });
 
+  it('reports a question the gateway stopped waiting on before the answer arrived as expired', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, execution_generation: 3, prompts: [] });
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      sock.event('clarify.request', 'rt-1', 1, { kind: 'clarify', prompt_id: 'pq-9', execution_generation: 4, question: 'Which?', choices: ['a', 'b'], multi_select: false });
+      return { status: 'admitted' };
+    };
+    // session_pending_controls.py:104: the wait ran out (or another viewer answered) before this answer.
+    server.handlers['clarify.respond'] = () => ({ status: 'already_resolved', prompt_id: 'pq-9' });
+    const c = client(server);
+    const { events, on } = collect();
+    const handle = c.sendMessage('s', 'go', on);
+    for (let i = 0; i < 4; i++) await tick();
+    const prompt = (events.find((e) => e.type === 'prompt.request') as Extract<ChatEvent, { type: 'prompt.request' }>).prompt;
+    expect(await c.answerPrompt!(prompt, { kind: 'clarify', answers: { q1: 'b' } })).toBe('expired');
+    server.handlers['clarify.respond'] = () => ({ status: 'resolved', prompt_id: 'pq-9' });
+    server.last.event('message.complete', 'rt-1', 9, { text: 'ok', status: 'complete' });
+    await handle.done;
+  });
+
   it('answers a live prompt_id approval and question with the generation the event carried', async () => {
     const server = new FakeServer();
     const calls: [string, Record<string, unknown>][] = [];

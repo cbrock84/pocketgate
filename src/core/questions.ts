@@ -54,9 +54,11 @@ export function waitWords(seconds: number): string {
 /**
  * What a waiting question card says about the run. Hermes pauses the agent on a question; nothing on
  * the wire lets it carry on meanwhile, so the line never says it does. The wait is named only when
- * the gateway sent it.
+ * the gateway sent it. Only a question has this wait (`agent.clarify_timeout`); a secret, sudo or
+ * unknown request gets no line rather than one that describes a different wait. null then.
  */
-export function promptWaitLine(prompt: PromptRequest): string {
+export function promptWaitLine(prompt: PromptRequest): string | null {
+  if (prompt.kind !== 'clarify') return null;
   const wait = prompt.waitSeconds;
   if (typeof wait === 'number' && Number.isFinite(wait) && wait > 0) {
     return `Your agent is paused until you answer. Your gateway waits up to ${waitWords(wait)}, then the agent carries on without an answer.`;

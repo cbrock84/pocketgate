@@ -1130,19 +1130,23 @@ export class DashboardClient implements Gateway {
     socket.respond(approval.requestId, { choice });
   }
 
-  async answerPrompt(prompt: PromptRequest, answer: PromptAnswer): Promise<void> {
+  async answerPrompt(prompt: PromptRequest, answer: PromptAnswer): Promise<'expired' | void> {
     const socket = await this.connection();
     const gatewayPrompt = this.gatewayPrompts.get(prompt.requestId);
     if (gatewayPrompt?.kind === 'clarify') {
-      // One `answer` per prompt id: several picked choices go back as one line, several questions as one
-      // answer with each after its question (singleAnswer). An empty answer is the documented skip.
-      await socket.call('clarify.respond', {
-        session_id: gatewayPrompt.sessionId,
-        execution_generation: gatewayPrompt.generation,
-        prompt_id: prompt.requestId,
-        answer: singleAnswer(prompt, answer),
-      });
+      // One `answer` per prompt id: picks on a pick-any question go as a JSON list (clarifyValue), several
+      // questions as one answer with each after its question (singleAnswer). An empty answer is the documented skip.
+      const result = obj(
+        await socket.call('clarify.respond', {
+          session_id: gatewayPrompt.sessionId,
+          execution_generation: gatewayPrompt.generation,
+          prompt_id: prompt.requestId,
+          answer: singleAnswer(prompt, answer),
+        }),
+      );
       this.gatewayPrompts.delete(prompt.requestId);
+      // The wait ran out, or another viewer answered, before this answer arrived (session_pending_controls.py:104).
+      if (result.status === 'already_resolved') return 'expired';
       return;
     }
     const legacy = this.eventPrompts.get(prompt.requestId);

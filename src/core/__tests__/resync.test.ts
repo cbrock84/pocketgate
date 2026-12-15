@@ -157,6 +157,20 @@ describe('answering prompts and sending files', () => {
     expect(JSON.stringify(store.get('s1').items)).not.toContain('abc');
   });
 
+  it('marks a question expired, with a notice, when the gateway had already stopped waiting', async () => {
+    const { gateway, streams } = fakeGateway({ answerPrompt: async () => 'expired' });
+    const store = new ChatStore(gateway);
+    store.send('s1', 'deploy');
+    const question: PromptRequest = { runId: 'rt', requestId: 'pq-1', kind: 'clarify', questions: [{ qid: 'q1', question: 'Which?', choices: [], multi: false }] };
+    streams[0]!.emit({ type: 'prompt.request', prompt: question });
+    const [pending] = store.pendingPrompts();
+    await store.answer('s1', pending!.itemId, { kind: 'clarify', answers: { q1: 'main' } });
+    const items = store.get('s1').items;
+    expect(items.find((i) => i.kind === 'prompt')).toMatchObject({ status: 'expired' });
+    expect(items.at(-1)).toMatchObject({ kind: 'notice', tone: 'info', text: expect.stringContaining('stopped waiting') });
+    expect(store.pendingPrompts()).toEqual([]);
+  });
+
   it('sends picked files with the next message only', async () => {
     const { gateway, streams } = fakeGateway();
     const store = new ChatStore(gateway);

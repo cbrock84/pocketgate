@@ -1007,8 +1007,9 @@ export class ChatStore {
     if (!this.gateway.answerPrompt) return;
     this.dispatch(sessionId, { type: 'local.promptSending', itemId });
     try {
-      await this.gateway.answerPrompt(item.prompt, answer);
-      this.dispatch(sessionId, { type: 'local.promptResolved', itemId, outcome: answer.kind === 'skip' ? 'skipped' : 'answered' });
+      const result = await this.gateway.answerPrompt(item.prompt, answer);
+      const outcome = result === 'expired' ? 'expired' : answer.kind === 'skip' ? 'skipped' : 'answered';
+      this.dispatch(sessionId, { type: 'local.promptResolved', itemId, outcome });
     } catch (e) {
       this.dispatch(sessionId, { type: 'local.promptFailed', itemId, message: (e as Error).message });
     }

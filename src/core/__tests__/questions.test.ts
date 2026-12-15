@@ -91,6 +91,12 @@ describe('promptWaitLine', () => {
   it('ignores a wait that is not a positive number of seconds', () => {
     expect(promptWaitLine({ ...base, waitSeconds: 0 })).toBe(promptWaitLine(base));
   });
+
+  it('has no line for a secret, sudo or unknown request: the wait it describes is the question wait', () => {
+    for (const kind of ['secret', 'sudo', 'unsupported'] as const) {
+      expect(promptWaitLine({ runId: 'r', requestId: 'p', kind, waitSeconds: 90 })).toBeNull();
+    }
+  });
 });
 
 describe('questionNumber', () => {

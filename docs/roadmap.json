@@ -1,6 +1,6 @@
 {
   "$comment": "Feeds https://chrisbrockllc.com/pocketgate/roadmap. Milestone status: shipped | in-progress | planned | exploring. Item status: done | in-progress | planned. A milestone is shown as shipped automatically once its version is live in the App Store or dated in CHANGELOG.md. Only list work that has been decided; label anything undecided as exploring.",
-  "updated": "2026-12-14",
+  "updated": "2026-12-15",
   "milestones": [
     {
       "version": "1.0",
@@ -112,7 +112,7 @@
         { "title": "Two chats side by side on iPad", "status": "in-progress" },
         { "title": "Hide the chat list on iPad", "status": "done" },
         { "title": "Settings grouped into sections", "status": "done" },
-        { "title": "More ways to sign in: Cloudflare Access service tokens and sign-in proxy headers", "status": "done" },
+        { "title": "More ways to sign in: Cloudflare Access service tokens and sign-in proxy headers: built, waiting on one try against a real Cloudflare Access application", "status": "in-progress" },
         { "title": "Sign-in links that open Pocketgate ready to connect", "status": "done" },
         { "title": "Every approval shows the chat's folder", "status": "done" },
         { "title": "Change a chat's working folder after a confirm, from Chat options (not yet on Hermes 1.0 gateway sessions)", "status": "done" }
