@@ -93,7 +93,7 @@ function JobView({ jobs, jobRef, demo, gatewayName }: { jobs: CronJobsSource; jo
   if (!j) return <ServerPage onRefresh={reload}><Notice title="Job not found" body="It is no longer on the gateway. It may have been deleted or finished its last run." /></ServerPage>;
 
   const controls = jobControls(j);
-  const paused = j.health === 'paused';
+  const paused = !j.enabled;
   // An older Hermes (D141): the runs route or the one-job route is missing, and with them every change.
   const readOnly = jobReadOnly(j, runs.status === 'ok' && runs.value === null);
   const offered = (a: JobAction) => !readOnly && !hidden.has(a);

@@ -189,9 +189,11 @@ export function isTerminal(job: Pick<CronJobDetail, 'state' | 'raw'>): boolean {
  * one (400 "Cannot activate terminal cron job …"). Its name, prompt and
  * delivery still save.
  */
-export function jobControls(job: Pick<CronJobDetail, 'health' | 'state' | 'raw'>): JobControls {
+export function jobControls(job: Pick<CronJobDetail, 'enabled' | 'state' | 'raw'>): JobControls {
   if (isTerminal(job)) return { run: false, pause: false, resume: false, scheduleSwitch: false, schedule: false };
-  const paused = job.health === 'paused';
+  // From the activation flags, not health: a recurring job in "error" with
+  // enabled false reads as Failed but is off, and Hermes lets it resume.
+  const paused = !job.enabled;
   return { run: true, pause: !paused, resume: paused, scheduleSwitch: true, schedule: true };
 }
 

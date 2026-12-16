@@ -125,6 +125,12 @@ describe('a job in state "error"', () => {
     expect(recurring().health).toBe('failed');
     expect(jobControls(recurring())).toEqual({ run: true, pause: true, resume: false, scheduleSwitch: true, schedule: true });
   });
+
+  it('on a recurring job that is off reads as failed but offers Resume, not Pause', () => {
+    const off = parseJob({ ...RECORD, enabled: false, state: 'error', last_error: 'croniter missing' })!;
+    expect(off.health).toBe('failed');
+    expect(jobControls(off)).toEqual({ run: true, pause: false, resume: true, scheduleSwitch: true, schedule: true });
+  });
 });
 
 describe('the job screen and editor wording', () => {
