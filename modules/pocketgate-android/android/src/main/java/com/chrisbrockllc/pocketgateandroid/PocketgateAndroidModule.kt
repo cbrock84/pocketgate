@@ -45,15 +45,17 @@ class PocketgateAndroidModule : Module() {
     }
 
     Function("setNeedsYouSnapshot") { count: Int, asOf: Double ->
-      val ctx = context ?: return@Function
+      val ctx = context ?: return@Function null
       Snapshot.write(ctx, count.coerceAtLeast(0), asOf.toLong())
       NeedsYouWidget.updateAll(ctx)
+      null
     }
 
     Function("clearNeedsYouSnapshot") {
-      val ctx = context ?: return@Function
+      val ctx = context ?: return@Function null
       Snapshot.clear(ctx)
       NeedsYouWidget.updateAll(ctx)
+      null
     }
   }
 
