@@ -78,6 +78,24 @@ import {
   parseUsage,
   type ServerSource,
 } from './serverStats';
+import {
+  ControlUnavailable,
+  createBody,
+  parseCancel,
+  parseDeliveryTargets,
+  parseJob,
+  parseJobList,
+  parseJobRuns,
+  profileQuery,
+  jobNotFound,
+  NOT_JSON,
+  notJsonPage,
+  routeMissing,
+  UPDATABLE_FIELDS,
+  type CronJobDetail,
+  type CronJobsSource,
+  type JobRef,
+} from './cronJobs';
 import { BLOCKED_COMMANDS, parseCatalog, parseDirective, parseRoutes, resolveRoute, splitCommand, type CommandResult, type CommandRoutes, type SlashCommand } from './slashCommands';
 import { RpcError, RpcRefused, RpcSocket, type OpenSocket, type RpcEvent, type ServerRequest } from './rpcSocket';
 
@@ -96,6 +114,8 @@ export interface DashboardClientOptions {
   timers?: { readyMs: number; callMs: number };
 }
 
+/** A job call answered 404 "Job not found". */
+const JOB_GONE = 'This job is no longer on the gateway. Pull to refresh the list.';
 /** A call on a client closed by a gateway switch or sign-out. */
 const DISPOSED_MESSAGE = 'This gateway was closed. Open it again from Settings.';
 const DEFAULT_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000] as const;
@@ -400,7 +420,9 @@ export class DashboardClient implements Gateway {
       let detail: string | undefined;
       try {
         const b = obj(JSON.parse(text));
-        detail = str(b.detail) ?? str(obj(b.error).message);
+        // FastAPI's validation refusals (422) carry a list of {msg}; the first says what is wrong.
+        const first = Array.isArray(b.detail) ? str(obj(b.detail[0]).msg) : undefined;
+        detail = str(b.detail) ?? first ?? str(obj(b.error).message);
       } catch {
         // Not JSON.
       }
@@ -410,7 +432,9 @@ export class DashboardClient implements Gateway {
     try {
       return JSON.parse(text);
     } catch {
-      throw new HermesError(`${method} ${path} returned a response that is not JSON. Is this a Hermes dashboard?`);
+      // Kept apart from a refusal: an older Hermes answers an unknown /api/* GET with its web
+      // app's page and 200 (routeMissing, D141).
+      throw new HermesError(`${method} ${path} returned a response that is not JSON. Is this a Hermes dashboard?`, res.status, NOT_JSON);
     }
   }
 
@@ -429,15 +453,96 @@ export class DashboardClient implements Gateway {
   /**
    * GET-only reads for the Server tab (D43). A 404 means this Hermes, or the proxy in
    * front of it, does not serve that path: the card is hidden rather than shown as an error.
+   * So does a page that is not JSON with a 2xx status: an older Hermes serves its web app's
+   * page for any path it has no route for (D141).
    */
   private async optional<T>(path: string, parse: (body: unknown) => T): Promise<T | null> {
     try {
       return parse(await this.request('GET', path));
     } catch (e) {
-      if (e instanceof HermesError && e.status === 404) return null;
+      if (e instanceof HermesError && (e.status === 404 || notJsonPage(e.status, e.code))) return null;
       throw e;
     }
   }
+
+  /**
+   * A scheduled-job call. A route this Hermes lacks (404 unknown path, 405 no such method) becomes
+   * ControlUnavailable so the screen hides that control; a missing job says so in plain words.
+   */
+  private async cronCall<T>(action: ConstructorParameters<typeof ControlUnavailable>[0], method: string, path: string, body: unknown, parse: (b: unknown) => T): Promise<T> {
+    try {
+      return parse(await this.request(method, path, body));
+    } catch (e) {
+      if (e instanceof HermesError && routeMissing(e.status, e.message, e.code)) throw new ControlUnavailable(action);
+      if (e instanceof HermesError && jobNotFound(e.status, e.message)) throw new HermesError(JOB_GONE, 404);
+      throw e;
+    }
+  }
+
+  private jobPath(ref: JobRef, tail = ''): string {
+    return `/api/cron/jobs/${encodeURIComponent(ref.id)}${tail}${profileQuery(ref.profile)}`;
+  }
+
+  private returnedJob(body: unknown): CronJobDetail {
+    const job = parseJob(body);
+    if (!job) throw new HermesError('The gateway made the change but did not send the job back. Pull to refresh.');
+    return job;
+  }
+
+  /** Scheduled jobs (1.4). Wire shapes: hermes_cli/web_routers/cron.py at v1.0.0; see cronJobs.ts. */
+  readonly cronJobs: CronJobsSource = {
+    list: () => this.optional('/api/cron/jobs', parseJobList),
+    get: async (ref) => {
+      try {
+        return parseJob(await this.request('GET', this.jobPath(ref)));
+      } catch (e) {
+        if (!(e instanceof HermesError)) throw e;
+        if (routeMissing(e.status, e.message, e.code)) {
+          // An older Hermes lists jobs but has no route for one: the list carries the whole record.
+          const all = (await this.optional('/api/cron/jobs', parseJobList)) ?? [];
+          const found = all.find((j) => j.id === ref.id);
+          return found ? { ...found, listedOnly: true } : null;
+        }
+        // Only a missing job is "gone": a missing profile keeps the gateway's own words.
+        if (jobNotFound(e.status, e.message)) return null;
+        throw e;
+      }
+    },
+    runs: (ref, limit = 20) =>
+      this.cronCall('runs', 'GET', `/api/cron/jobs/${encodeURIComponent(ref.id)}/runs?limit=${Math.min(100, Math.max(1, Math.round(limit)))}${profileQuery(ref.profile, '&')}`, undefined, parseJobRuns),
+    deliveryTargets: async (profile) => {
+      try {
+        return parseDeliveryTargets(await this.request('GET', `/api/cron/delivery-targets${profileQuery(profile)}`));
+      } catch (e) {
+        if (e instanceof HermesError && routeMissing(e.status, e.message, e.code)) return null;
+        throw e;
+      }
+    },
+    // delivery-targets sits beside the write routes in Hermes 1.0's web_routers/cron.py and is the cheapest
+    // of them to read. That an older Hermes lacks all of them together is assumed: 0.23.6 was not read.
+    offersChanges: async () => {
+      try {
+        await this.request('GET', '/api/cron/delivery-targets');
+        return true;
+      } catch (e) {
+        return !(e instanceof HermesError && routeMissing(e.status, e.message, e.code));
+      }
+    },
+    create: (draft, profile) => this.cronCall('create', 'POST', `/api/cron/jobs${profileQuery(profile)}`, createBody(draft), (b) => this.returnedJob(b)),
+    update: (ref, updates) => {
+      // Only the cronjob tool's own fields ever go out: Hermes refuses anything else, and bookkeeping must never be sent.
+      const stray = Object.keys(updates).filter((k) => !UPDATABLE_FIELDS.has(k));
+      if (stray.length > 0) return Promise.reject(new HermesError(`Pocketgate won’t send ${stray.join(', ')} to the gateway.`));
+      return this.cronCall('save', 'PUT', this.jobPath(ref), { updates }, (b) => this.returnedJob(b));
+    },
+    pause: (ref) => this.cronCall('pause', 'POST', this.jobPath(ref, '/pause'), {}, (b) => this.returnedJob(b)),
+    resume: (ref) => this.cronCall('resume', 'POST', this.jobPath(ref, '/resume'), {}, (b) => this.returnedJob(b)),
+    trigger: (ref) => this.cronCall('run', 'POST', this.jobPath(ref, '/trigger'), {}, (b) => this.returnedJob(b)),
+    cancel: (ref) => this.cronCall('cancel', 'POST', this.jobPath(ref, '/cancel'), {}, parseCancel),
+    remove: async (ref) => {
+      await this.cronCall('delete', 'DELETE', this.jobPath(ref), undefined, () => undefined);
+    },
+  };
 
   readonly server: ServerSource = {
     getSystemStats: () => this.optional('/api/system/stats', parseSystemStats),
@@ -445,6 +550,7 @@ export class DashboardClient implements Gateway {
       this.optional(`/api/analytics/usage?days=${Math.min(365, Math.max(1, Math.round(days)))}`, parseUsage),
     getCronJobs: () => this.optional('/api/cron/jobs', parseCronJobs),
     getStatus: () => this.optional('/api/status', parseStatus),
+    jobs: this.cronJobs,
   };
 
   /** The Pocketgate plugin's routes (D59). Behind the same sign-in as every other dashboard call. */

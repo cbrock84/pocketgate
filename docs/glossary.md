@@ -13,7 +13,8 @@ not comments or code.
 | **Needs you** | A chat waiting on your answer or approval. | needs input, blocked, pending |
 | **Working** | A chat whose agent is running now. | live, busy, running (in labels) |
 | **Approval** | A command the agent may run only after you hold Allow. | permission, request |
-| **Task** | An item on the Hermes Kanban board (1.4). Scheduled work is a filter in Tasks, not a second noun. | job, routine, cron (in labels) |
+| **Task** | An item on the Hermes Kanban board (1.4). | job (for a Kanban item), routine |
+| **Scheduled job** | Work Hermes runs on a schedule; the Gateway screen lists them (1.4, D142). | cron, routine, automation (in labels) |
 | **Project** | The Chats filter that shows one working folder's recent chats, picked from the folders the list rows name (1.3, D118). "Folder not known" holds chats whose row named none. | workspace, folder group |
 | **All gateways** | The Chats list showing every saved gateway's chats together, each row marked with its gateway (1.3, D123). The gateway name at the top picks All gateways or one. | all hosts, everywhere, combined |
 | **Step** | One thing the agent did in a chat, such as running a command or reading a file: one tool call. Chat rows and the chat's steps chip count them (1.3, D117). | tool call, action (in labels) |

@@ -233,7 +233,7 @@ describe('demo', () => {
     const u = await g.server.getUsage(30);
     expect(u?.days).toHaveLength(30);
     expect(u?.totals.tokens).toBeGreaterThan(0);
-    expect((await g.server.getCronJobs())?.map((j) => j.health)).toEqual(['ok', 'ok', 'paused']);
+    expect((await g.server.getCronJobs())?.map((j) => j.health)).toEqual(['ok', 'ok', 'paused', 'finished']);
     expect(attentionOf(s, await g.server.getStatus(), await g.server.getCronJobs())).toBeNull();
   });
 });

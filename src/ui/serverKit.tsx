@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, AppState, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { DEMO_HOST_NAME, gatewayNameForApproval, NEUTRAL_HOST_NAME } from '../core/approvalHost';
 import { readableInset } from '../core/layout';
 import type { ServerSource } from '../core/serverStats';
 import { latestOnly, pollFailed, type Polled } from '../core/uiRules';
@@ -64,11 +65,15 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number | null, deps:
   return [state, run];
 }
 
-/** The active gateway's Server source, or null in Basic mode. */
-export function useServerSource(): { server: ServerSource | null; demo: boolean } {
+/**
+ * The active gateway's Server source, or null in Basic mode, with the gateway's saved
+ * name as confirms show it (never its address, D111).
+ */
+export function useServerSource(): { server: ServerSource | null; demo: boolean; gatewayName: string } {
   const { state } = useGatewayContext();
-  if (state.status !== 'ready') return { server: null, demo: false };
-  return { server: state.gateway.server ?? null, demo: state.profile.mode === 'demo' };
+  if (state.status !== 'ready') return { server: null, demo: false, gatewayName: NEUTRAL_HOST_NAME };
+  const gatewayName = state.open.target === 'demo' ? DEMO_HOST_NAME : gatewayNameForApproval(state.open.target).text;
+  return { server: state.gateway.server ?? null, demo: state.profile.mode === 'demo', gatewayName };
 }
 
 /** Scrolling page with pull-to-refresh, centered at a readable width. */
@@ -224,3 +229,20 @@ export const useServerStyles = themed((t) =>
   }),
 );
 const useStyles = useServerStyles;
+
+/** Read-only settings, label over value so long values wrap (a job's Advanced section). */
+export function SettingsList({ rows }: { rows: ReadonlyArray<{ key: string; label: string; value: string }> }) {
+  const styles = useStyles();
+  return (
+    <View style={{ gap: 10 }}>
+      {rows.map((r) => (
+        <View key={r.key} accessible accessibilityLabel={`${r.label}: ${r.value}`} style={{ gap: 2 }}>
+          <Text style={styles.statLabel}>{r.label}</Text>
+          <Text selectable style={[styles.statValue, { flexShrink: 0 }]}>
+            {r.value}
+          </Text>
+        </View>
+      ))}
+    </View>
+  );
+}
