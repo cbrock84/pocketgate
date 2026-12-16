@@ -44,8 +44,10 @@ export const TOOK_IT: ReadonlySet<ChatEvent['type']> = new Set<ChatEvent['type']
 export interface SentPrompt {
   /** The transcript row it shows as. */
   itemId: string;
-  /** Exactly what was sent, so Resend sends the same. */
+  /** Exactly what was sent, so Resend sends the same, and what Check looks for in the stored chat. */
   text: string;
+  /** What the person typed (a /command, not its expansion): the notice quotes it and Edit gives it back. */
+  shown: string;
   files: readonly Attachment[];
   /** Sent with the prompt and again with a resend, so a gateway that keeps it drops a copy it already has. */
   submissionId: string;
@@ -54,6 +56,10 @@ export interface SentPrompt {
   took: boolean;
   /** The send's stream has closed. */
   ended: boolean;
+  /** How it closed, when that is known: the gateway turned it down, or the person stopped it. */
+  endedBy?: 'refused' | 'stopped';
+  /** The chat showed a run after the send ended: the gateway had something to run, which reads as this prompt. */
+  ranAfter?: boolean;
   /** What the last Check found, while its notice still shows. */
   check?: 'checking' | 'missing' | 'failed';
   checkError?: string;
@@ -67,9 +73,14 @@ export interface SentPrompt {
  */
 export type DeliveryState = 'none' | 'quiet' | 'no-reply';
 
-export function deliveryState(sent: SentPrompt | undefined, busy: boolean, now: number): DeliveryState {
-  if (!sent || sent.took) return 'none';
-  if (sent.ended && !busy) return 'no-reply';
+/**
+ * `replied`: the transcript shows the agent's reply or a step after the prompt's row, which only a
+ * run of it could put there. A send that ended while the chat is busy, or after which the chat ran,
+ * is never no-reply: that run is watched, and it is the gateway's answer.
+ */
+export function deliveryState(sent: SentPrompt | undefined, busy: boolean, now: number, replied = false): DeliveryState {
+  if (!sent || sent.took || replied) return 'none';
+  if (sent.ended) return busy || sent.ranAfter ? 'none' : 'no-reply';
   // Files can take up to two minutes to upload before the prompt goes out: wait for the send to end.
   if (sent.files.length === 0 && now - sent.sentAt >= NO_REPLY_MS) return 'quiet';
   return 'none';
@@ -126,6 +137,9 @@ export function deliveryLine(state: DeliveryState, sent: SentPrompt | undefined)
   if (sent.check === 'missing') return 'Your gateway’s copy of this chat doesn’t have this message yet.';
   if (sent.check === 'failed') return `Couldn’t check: ${sent.checkError ?? 'your gateway didn’t answer.'}`;
   if (state === 'quiet') return 'No answer from your gateway yet.';
+  // A refusal is an answer, and a Stop is the person's own: neither is a message that may be lost.
+  if (sent.endedBy === 'refused') return 'Your gateway didn’t accept this message.';
+  if (sent.endedBy === 'stopped') return 'You stopped this before your gateway confirmed it.';
   return 'No reply. This message may not have reached your gateway.';
 }
 

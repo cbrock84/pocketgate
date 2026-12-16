@@ -165,15 +165,43 @@ describe('HermesClient runs transport (D9)', () => {
     return { calls, client };
   }
 
-  it('sends a prompt id as its Idempotency-Key, the same on a resend, and only then calls a resend safe (D147)', async () => {
+  const caps = (runsIdempotency: unknown) => (call: Call) =>
+    call.url.endsWith('/v1/capabilities') ? jsonRes(200, { features: { runs_idempotency: runsIdempotency } }) : undefined;
+
+  it('sends a prompt id as its Idempotency-Key, the same on a resend, and calls a resend safe once the server says it keeps the key (D147)', async () => {
     const done = () => streamRes([frame(0, { event: 'run.completed', run_id: 'r1' })]);
-    const { calls, client } = runsFake([done, done]);
+    const { calls, client } = runsFake([done, done], caps({ supported: true, durable: true, retention_seconds: 86400 }));
     expect(client.repeatSafe()).toBe(false);
     await client.sendMessage('s', 'x', () => undefined, [], { submissionId: 'pg-prompt-7' }).done;
     await client.sendMessage('s', 'x', () => undefined, [], { submissionId: 'pg-prompt-7' }).done;
     const posts = calls.filter((c) => c.init.method === 'POST');
     expect(posts.map((c) => c.init.headers['Idempotency-Key'])).toEqual(['pg-prompt-7', 'pg-prompt-7']);
+    await new Promise((r) => setTimeout(r, 0));
     expect(client.repeatSafe()).toBe(true);
+  });
+
+  it('never calls a resend safe on a server with /v1/runs that does not report runs_idempotency (QC 3)', async () => {
+    const done = () => streamRes([frame(0, { event: 'run.completed', run_id: 'r1' })]);
+    for (const extra of [caps(undefined), caps({ supported: false }), caps(true), undefined]) {
+      const { client } = runsFake([done], extra);
+      await client.sendMessage('s', 'x', () => undefined, [], { submissionId: 'pg-prompt-7' }).done;
+      await new Promise((r) => setTimeout(r, 0));
+      expect(client.repeatSafe()).toBe(false);
+    }
+  });
+
+  it('marks an HTTP refusal of the message as refused, and a dropped connection not (QC 7)', async () => {
+    const refused = runsFake([], (call) => (call.url.endsWith('/v1/runs') ? jsonRes(400, { error: { message: 'bad input' } }) : undefined));
+    const a: ChatEvent[] = [];
+    await refused.client.sendMessage('s', 'x', (e) => a.push(e)).done;
+    expect(a.find((e) => e.type === 'error')).toMatchObject({ refused: true });
+    const dropped = runsFake([], (call) => {
+      if (call.url.endsWith('/v1/runs')) throw new Error('network down');
+      return undefined;
+    });
+    const b: ChatEvent[] = [];
+    await dropped.client.sendMessage('s', 'x', (e) => b.push(e)).done;
+    expect(b.find((e) => e.type === 'error')).not.toHaveProperty('refused');
   });
 
   it('starts a run with the session id and an idempotency key, then streams its events', async () => {

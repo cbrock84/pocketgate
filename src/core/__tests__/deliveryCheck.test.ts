@@ -16,7 +16,7 @@ import {
 import type { ChatEvent } from '../events';
 import type { Attachment, Gateway, HistoryMessage, StreamHandle } from '../gateway';
 import { DemoGateway } from '../demoGateway';
-import { client, collect, FakeServer, tick } from './fakeDashboard';
+import { client, collect, FakeServer, NO_ANSWER, tick } from './fakeDashboard';
 
 interface Turn {
   text: string;
@@ -28,8 +28,11 @@ interface Turn {
 
 function scripted(history: HistoryMessage[] = [], repeatSafe = false) {
   const turns: Turn[] = [];
+  const attaches: Turn[] = [];
   const reads = { messages: 0, live: 0 };
   let stored = history;
+  /** Runs the gateway reports as live: a resync attaches to each. */
+  const live: { sessionId: string }[] = [];
   const gateway = {
     kind: 'hermes',
     getMessages: async () => {
@@ -38,9 +41,14 @@ function scripted(history: HistoryMessage[] = [], repeatSafe = false) {
     },
     liveSessions: async () => {
       reads.live += 1;
-      return [];
+      return live.splice(0);
     },
-    attach: () => ({ done: Promise.resolve(), abort: () => undefined }),
+    attach(_id: string, on: (e: ChatEvent) => void): StreamHandle {
+      let end!: () => void;
+      const done = new Promise<void>((r) => (end = r));
+      attaches.push({ text: '', files: [], emit: on, end });
+      return { done, abort: () => end() };
+    },
     sendMessage(
       _id: string,
       text: string,
@@ -57,7 +65,7 @@ function scripted(history: HistoryMessage[] = [], repeatSafe = false) {
     stopRun: async () => undefined,
     resolveApproval: async () => undefined,
   } as unknown as Gateway;
-  return { gateway, turns, reads, store: (m: HistoryMessage[]) => (stored = m) };
+  return { gateway, turns, attaches, live, reads, store: (m: HistoryMessage[]) => (stored = m) };
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -80,6 +88,7 @@ async function unanswered(history: HistoryMessage[] = [], repeatSafe = false) {
 const record = (over: Partial<SentPrompt> = {}): SentPrompt => ({
   itemId: 'i1',
   text: 'hi',
+  shown: 'hi',
   files: [],
   submissionId: 'x',
   sentAt: 0,
@@ -434,5 +443,316 @@ describe('demo mode', () => {
     expect((await demo.getMessages(chat.id)).length).toBe(after);
     expect(events.map((e) => e.type)).toEqual(['prompt.accepted', 'history.reload', 'done']);
     expect(demo.repeatSafe()).toBe(true);
+  });
+});
+
+describe('a submit whose answer was lost while the gateway ran the prompt (QC 1)', () => {
+  it('says nothing while a watched run goes on, and clears once that run shows the gateway took it', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    const { chats, live, attaches } = await (async () => {
+      const s = scripted();
+      const c = new ChatStore(s.gateway);
+      c.send('c', 'deploy the site');
+      s.turns[0]!.emit({ type: 'run.started', runId: 'rt-1' });
+      s.turns[0]!.emit({ type: 'error', message: 'Lost the connection to the dashboard.' });
+      s.turns[0]!.emit({ type: 'done' });
+      s.turns[0]!.end();
+      await vi.advanceTimersByTimeAsync(0);
+      return { ...s, chats: c };
+    })();
+    expect(chats.delivery('c').state).toBe('no-reply');
+    live.push({ sessionId: 'c' });
+    await chats.resync();
+    attaches[0]!.emit({ type: 'run.started', runId: 'rt-1' });
+    await vi.advanceTimersByTimeAsync(NO_REPLY_MS * 2);
+    // Not "No answer from your gateway yet": a run is going in this chat.
+    expect(chats.delivery('c').state).toBe('none');
+    attaches[0]!.emit({ type: 'assistant.delta', runId: 'rt-1', delta: 'Deployed.' });
+    attaches[0]!.emit({ type: 'run.terminal', runId: 'rt-1', status: 'completed' });
+    attaches[0]!.emit({ type: 'done' });
+    attaches[0]!.end();
+    await vi.advanceTimersByTimeAsync(0);
+    // No "No reply" with Resend under the reply the person can see.
+    expect(chats.delivery('c').state).toBe('none');
+    expect(chats.resendUnconfirmed('c')).toBe(false);
+  });
+
+  it('clears on any event that counts as taken from a watched run, before the chat shows it running', async () => {
+    const { chats, live, attaches } = await unanswered();
+    live.push({ sessionId: 'c' });
+    await chats.resync();
+    attaches[0]!.emit({ type: 'approval.request', approval: { runId: 'rt-1', requestId: 'p1', command: 'ls', choices: ['once', 'deny'] } } as unknown as ChatEvent);
+    expect(chats.get('c').busy).toBe(false);
+    expect(chats.delivery('c').state).toBe('none');
+  });
+
+  it('clears when the chat ran after the send ended, even with no event that counts as taken', async () => {
+    const { chats, live, attaches } = await unanswered();
+    live.push({ sessionId: 'c' });
+    await chats.resync();
+    attaches[0]!.emit({ type: 'run.started', runId: 'rt-1' });
+    attaches[0]!.emit({ type: 'done' });
+    attaches[0]!.end();
+    await flush();
+    expect(chats.delivery('c').state).toBe('none');
+  });
+
+  it('clears when a history reload finds the prompt stored on the gateway', async () => {
+    const s = scripted([{ id: '1', role: 'user', content: 'deploy the site' }]);
+    const chats = new ChatStore(s.gateway);
+    chats.send('c', 'deploy the site');
+    s.turns[0]!.emit({ type: 'run.started', runId: 'rt-1' });
+    s.turns[0]!.emit({ type: 'error', message: 'Lost the connection to the dashboard.' });
+    s.turns[0]!.emit({ type: 'history.reload' });
+    s.turns[0]!.emit({ type: 'done' });
+    s.turns[0]!.end();
+    await flush();
+    await flush();
+    expect(s.reads.messages).toBeGreaterThan(0);
+    expect(chats.delivery('c').state).toBe('none');
+  });
+
+  it('clears when opening the chat reads it back with the prompt in it', async () => {
+    const { chats, store } = await unanswered();
+    expect(chats.delivery('c').state).toBe('no-reply');
+    store([
+      { id: '1', role: 'user', content: 'deploy the site' },
+      { id: '2', role: 'assistant', content: 'Deployed.' },
+    ]);
+    await chats.load('c');
+    expect(chats.delivery('c').state).toBe('none');
+  });
+
+  it('keeps the notice when the reload does not have the prompt', async () => {
+    const { chats, store } = await unanswered();
+    store([{ id: '1', role: 'user', content: 'something earlier' }]);
+    await chats.load('c');
+    expect(chats.delivery('c').state).toBe('no-reply');
+  });
+
+  it('is none when a reply shows after the prompt’s row', async () => {
+    expect(deliveryState(record({ ended: true }), false, 1, true)).toBe('none');
+    expect(deliveryState(record({ ended: true, ranAfter: true }), false, 1)).toBe('none');
+    const { chats } = await unanswered();
+    chats.dispatch('c', { type: 'assistant.completed', content: 'Deployed.' } as ChatEvent);
+    expect(chats.delivery('c').state).toBe('none');
+  });
+});
+
+describe('the held message and a prompt with no reply (QC 5)', () => {
+  it('goes back to the message box instead of sending after a prompt the gateway never showed it took', async () => {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    chats.send('c', 'first');
+    s.turns[0]!.emit({ type: 'run.started', runId: 'r1' });
+    s.turns[0]!.emit({ type: 'connection', state: 'reconnecting' });
+    expect(chats.holdUntilReconnected('c', 'next')).toBe(true);
+    s.turns[0]!.emit({ type: 'connection', state: 'live' });
+    s.turns[0]!.emit({ type: 'done' });
+    s.turns[0]!.end();
+    await flush();
+    expect(s.turns).toHaveLength(1);
+    expect(chats.heldMessage('c')).toBeUndefined();
+    expect(chats.draft('c')).toBe('next');
+    expect(chats.delivery('c').state).toBe('no-reply');
+  });
+});
+
+describe('Edit with more files than a message takes (QC 6)', () => {
+  it('says which files were left out', async () => {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    for (const n of ['a', 'b', 'c']) chats.addFile('c', file(`${n}.txt`));
+    chats.send('c', 'read these');
+    for (const n of ['d', 'e', 'f']) chats.addFile('c', file(`${n}.txt`));
+    s.turns[0]!.emit({ type: 'done' });
+    s.turns[0]!.end();
+    await flush();
+    expect(chats.takeBackUnconfirmed('c')).toBe('read these');
+    expect(chats.files('c').map((f) => f.name)).toEqual(['a.txt', 'b.txt', 'c.txt', 'd.txt']);
+    const notes = chats.get('c').items.filter((i) => i.kind === 'notice').map((i) => (i.kind === 'notice' ? i.text : ''));
+    expect(notes.at(-1)).toMatch(/e\.txt and f\.txt/);
+    expect(notes.at(-1)).toMatch(/four/);
+  });
+
+  it('says nothing when everything fits', async () => {
+    const { chats } = await unanswered();
+    chats.takeBackUnconfirmed('c');
+    expect(chats.get('c').items.some((i) => i.kind === 'notice' && /left out/i.test(i.text))).toBe(false);
+  });
+});
+
+describe('the notice’s words (QC 7)', () => {
+  it('does not say it may not have reached the gateway after the gateway refused it', async () => {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    chats.send('c', 'hi');
+    s.turns[0]!.emit({ type: 'error', message: 'The gateway refused the message (HTTP 400).', refused: true });
+    s.turns[0]!.emit({ type: 'done' });
+    s.turns[0]!.end();
+    await flush();
+    const d = chats.delivery('c');
+    expect(d.state).toBe('no-reply');
+    expect(d.line).not.toMatch(/may not have reached/);
+    expect(d.line).toMatch(/didn’t accept/);
+  });
+
+  it('does not say it after the person’s own Stop', async () => {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    chats.send('c', 'hi');
+    await chats.stop('c');
+    await flush();
+    const d = chats.delivery('c');
+    expect(d.state).toBe('no-reply');
+    expect(d.line).not.toMatch(/may not have reached/);
+    expect(d.line).toMatch(/You stopped/);
+  });
+
+  it('quotes and gives back what the person typed for an expanded /command, and resends what was sent', async () => {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    chats.send('c', 'Review the open pull requests and summarize each.', '/review');
+    s.turns[0]!.emit({ type: 'done' });
+    s.turns[0]!.end();
+    await flush();
+    expect(chats.delivery('c').text).toBe('/review');
+    expect(chats.resendUnconfirmed('c')).toBe(true);
+    expect(s.turns[1]!.text).toBe('Review the open pull requests and summarize each.');
+    s.turns[1]!.emit({ type: 'done' });
+    s.turns[1]!.end();
+    await flush();
+    expect(chats.takeBackUnconfirmed('c')).toBe('/review');
+  });
+});
+
+describe('after a resend ends (QC 4)', () => {
+  it('asks the gateway for a run to watch, since a replayed first copy may still be running', async () => {
+    const { chats, turns, reads } = await unanswered();
+    const before = reads.live;
+    chats.resendUnconfirmed('c');
+    turns[1]!.emit({ type: 'prompt.accepted' });
+    turns[1]!.emit({ type: 'history.reload' });
+    turns[1]!.emit({ type: 'done' });
+    turns[1]!.end();
+    await flush();
+    await flush();
+    expect(reads.live).toBe(before + 1);
+    expect(turns).toHaveLength(2);
+  });
+});
+
+describe('a dashboard resend with images (QC 2)', () => {
+  const gatewayResume = () => ({ session_id: 'rt-1', running: false, execution_generation: 3, prompts: [] });
+  const image = (): Attachment => ({ kind: 'image', name: 'shot.png', mime: 'image/png', base64: 'iVBO', bytes: 4 }) as unknown as Attachment;
+
+  it('does not stage the image again on the same connection, where Hermes replays the first admission’s images', async () => {
+    const server = new FakeServer();
+    const staged: string[] = [];
+    const submitted: Record<string, unknown>[] = [];
+    server.handlers['session.resume'] = gatewayResume;
+    server.handlers['image.attach_bytes'] = (p) => {
+      staged.push(String(p.filename));
+      return { count: staged.length };
+    };
+    let answer = false;
+    server.handlers['prompt.submit'] = (p) => {
+      submitted.push(p);
+      if (!answer) {
+        answer = true;
+        return NO_ANSWER;
+      }
+      return { admission_id: 'a1', status: 'terminal', outcome: 'completed' };
+    };
+    const c = client(server);
+    const first = collect();
+    await c.sendMessage('s', 'look', first.on, [image()], { submissionId: 'pg-prompt-1' }).done;
+    expect(first.events.map((e) => e.type)).not.toContain('prompt.accepted');
+    expect(c.repeatSafe('s', 'pg-prompt-1')).toBe(true);
+    const again = collect();
+    await c.sendMessage('s', 'look', again.on, [image()], { submissionId: 'pg-prompt-1' }).done;
+    expect(staged).toEqual(['shot.png']);
+    expect(submitted.map((p) => p.submission_id)).toEqual(['pg-prompt-1', 'pg-prompt-1']);
+    expect(again.events.map((e) => e.type)).toContain('prompt.accepted');
+  });
+
+  it('on a new connection stages it again and sends no id, since a conflict would leave it staged for the next prompt', async () => {
+    const server = new FakeServer();
+    const staged: string[] = [];
+    const submitted: Record<string, unknown>[] = [];
+    server.handlers['session.resume'] = gatewayResume;
+    server.handlers['image.attach_bytes'] = (p) => {
+      staged.push(String(p.filename));
+      return { count: staged.length };
+    };
+    let answer = false;
+    server.handlers['prompt.submit'] = (p, sock) => {
+      submitted.push(p);
+      if (!answer) {
+        answer = true;
+        sock.serverClose();
+        return NO_ANSWER;
+      }
+      sock.event('message.complete', 'rt-1', 1, { text: 'ok', status: 'complete' });
+      return { admission_id: 'a2', status: 'started' };
+    };
+    const c = client(server);
+    await c.sendMessage('s', 'look', () => undefined, [image()], { submissionId: 'pg-prompt-1' }).done;
+    expect(c.repeatSafe('s', 'pg-prompt-1')).toBe(false);
+    await c.sendMessage('s', 'look', () => undefined, [image()], { submissionId: 'pg-prompt-1' }).done;
+    expect(staged).toEqual(['shot.png', 'shot.png']);
+    expect(submitted[1]).not.toHaveProperty('submission_id');
+  });
+});
+
+describe('a dashboard resend the gateway answers with a replay or a conflict (QC 4)', () => {
+  const gatewayResume = () => ({ session_id: 'rt-1', running: false, execution_generation: 3, prompts: [] });
+  const within = <T>(p: Promise<T>, ms = 1000) =>
+    Promise.race([p, new Promise<never>((_, fail) => setTimeout(() => fail(new Error('still waiting')), ms))]);
+
+  it('does not wait forever on a replay whose status is unknown', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = gatewayResume;
+    server.handlers['prompt.submit'] = () => ({ admission_id: 'a1', status: 'unknown' });
+    const { events, on } = collect();
+    await within(client(server).sendMessage('s', 'hi', on, [], { submissionId: 'pg-prompt-1' }).done);
+    expect(events.map((e) => e.type)).toEqual(['run.started', 'prompt.accepted', 'history.reload', 'done']);
+  });
+
+  it('keeps watching a replay of a first copy that is still running', async () => {
+    const server = new FakeServer();
+    server.handlers['session.resume'] = gatewayResume;
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      sock.event('message.complete', 'rt-1', 1, { text: 'done', status: 'complete' });
+      return { admission_id: 'a1', status: 'started' };
+    };
+    const { events, on } = collect();
+    await within(client(server).sendMessage('s', 'hi', on, [], { submissionId: 'pg-prompt-1' }).done);
+    expect(events.map((e) => e.type)).toContain('assistant.completed');
+  });
+});
+
+describe('a refusal is told from a lost connection (QC 7)', () => {
+  it('marks a dashboard submit the gateway answered with an error as refused', async () => {
+    const server = new FakeServer();
+    server.handlers['prompt.submit'] = () => {
+      throw Object.assign(new Error('queue full'), { code: 4029, data: { reason: 'queue_full' } });
+    };
+    const { events, on } = collect();
+    await client(server).sendMessage('s', 'hi', on).done;
+    expect(events.find((e) => e.type === 'error')).toMatchObject({ refused: true });
+  });
+
+  it('does not mark a closed connection as refused', async () => {
+    const server = new FakeServer();
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      sock.serverClose();
+      return NO_ANSWER;
+    };
+    const { events, on } = collect();
+    await client(server).sendMessage('s', 'hi', on).done;
+    const errors = events.filter((e) => e.type === 'error');
+    expect(errors.length).toBeGreaterThan(0);
+    for (const e of errors) expect(e).not.toHaveProperty('refused');
   });
 });

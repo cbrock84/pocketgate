@@ -320,7 +320,7 @@ describe('dashboard client (D11)', () => {
     const { events, on } = collect();
     await client(server).sendMessage('s', 'x', on).done;
     expect(server.sockets).toHaveLength(2);
-    expect(events).toContainEqual({ type: 'error', message: expect.stringMatching(/session token/) });
+    expect(events).toContainEqual({ type: 'error', message: expect.stringMatching(/session token/), refused: true });
   });
 
   it('reports a refused token without retrying', async () => {

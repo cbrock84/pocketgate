@@ -149,8 +149,9 @@ export interface Gateway {
   /**
    * True when this gateway is known to drop a resent prompt it already has, by the id sent with it (D147):
    * Hermes's gateway sessions (`submission_id`) and the API server's runs (`Idempotency-Key`). Absent or false: a resend may arrive twice.
+   * `submissionId`: the prompt to be resent, where that changes the answer (a dashboard prompt whose images were staged on a connection since closed).
    */
-  repeatSafe?(sessionId: string): boolean;
+  repeatSafe?(sessionId: string, submissionId?: string): boolean;
   stopRun(runId: string): Promise<void>;
   /**
    * Add a note to the running turn without stopping it (Hermes `session.steer`): the agent
