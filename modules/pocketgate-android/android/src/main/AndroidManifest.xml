@@ -1,0 +1,26 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application>
+    <!-- D135: a Quick Settings tile that only opens Needs you. It shows no state and reads nothing. -->
+    <service
+      android:name="com.chrisbrockllc.pocketgateandroid.NeedsYouTileService"
+      android:exported="true"
+      android:icon="@drawable/pocketgate_tile"
+      android:label="@string/pocketgate_tile_label"
+      android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter>
+        <action android:name="android.service.quicksettings.action.QS_TILE" />
+      </intent-filter>
+      <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="false" />
+    </service>
+    <!-- D138: the Needs-you widget. Counts only, no chat names, no actions; drawn from the app's last snapshot. -->
+    <receiver
+      android:name="com.chrisbrockllc.pocketgateandroid.NeedsYouWidget"
+      android:exported="false"
+      android:label="@string/pocketgate_widget_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/pocketgate_widget_info" />
+    </receiver>
+  </application>
+</manifest>

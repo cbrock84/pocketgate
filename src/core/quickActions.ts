@@ -9,11 +9,23 @@
  * once the gateway is ready. Nothing else in a link is read.
  */
 
-export type QuickAction = 'new-chat' | 'needs-you';
+export type QuickAction = 'new-chat' | 'needs-you' | 'new-chat-voice';
 
 export const QUICK_ACTIONS: readonly { action: QuickAction; title: string; url: string }[] = [
   { action: 'new-chat', title: 'New chat', url: 'pocketgate://quick?a=new-chat' },
   { action: 'needs-you', title: 'Needs you', url: 'pocketgate://quick?a=needs-you' },
+];
+
+/**
+ * Android 13 and later (D136): the same two plus New chat by voice, since
+ * dictation needs Android 13 (D65). Like New chat it starts nothing by itself:
+ * a link any app can open must never create a chat or turn the microphone on.
+ * It opens the Chats list with a "New chat by voice" button; that tap starts
+ * the chat and dictation together.
+ */
+export const ANDROID_V33_ACTIONS: readonly { action: QuickAction; title: string; url: string }[] = [
+  ...QUICK_ACTIONS,
+  { action: 'new-chat-voice', title: 'New chat by voice', url: 'pocketgate://quick?a=new-chat-voice' },
 ];
 
 /** The action a quick-action link asks for, or null for anything else: an unknown action, extra fields, or a list. */
@@ -21,7 +33,7 @@ export function quickActionTarget(params: Record<string, string | string[] | und
   const keys = Object.keys(params).filter((k) => params[k] !== undefined);
   if (keys.length !== 1 || keys[0] !== 'a') return null;
   const a = params.a;
-  return a === 'new-chat' || a === 'needs-you' ? a : null;
+  return a === 'new-chat' || a === 'needs-you' || a === 'new-chat-voice' ? a : null;
 }
 
 /** iOS shortcut item types (Info.plist UIApplicationShortcutItemType) and the action each stands for. */

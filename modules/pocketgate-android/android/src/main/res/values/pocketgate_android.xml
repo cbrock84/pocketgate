@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="pocketgate_tile_label" translatable="false">Needs you</string>
+  <string name="pocketgate_widget_label" translatable="false">Needs you</string>
+  <string name="pocketgate_widget_description" translatable="false">How many approvals and questions wait, as of the last time Pocketgate was open.</string>
+  <color name="pocketgate_widget_bg">#FF14112A</color>
+  <color name="pocketgate_widget_text">#FFF7F6FB</color>
+  <color name="pocketgate_widget_dim">#B3F7F6FB</color>
+</resources>

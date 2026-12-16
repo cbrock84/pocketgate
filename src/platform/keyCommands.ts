@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useRef } from 'react';
+import { isLocked } from './privacy';
 
 import { addKeyListener, keysAvailable, setCommands, type KeyModifier, type NativeKeyCommand } from '../../modules/pocketgate-keys';
 
@@ -39,6 +40,8 @@ function sync() {
 }
 
 function dispatch(id: string) {
+  // Locked (D133): on iOS the commands reach the app above any modal, so the lock cover stops them here.
+  if (isLocked()) return;
   for (let i = entries.length - 1; i >= 0; i--) {
     const match = entries[i]!.commands.find((c) => idOf(c) === id);
     if (match) {

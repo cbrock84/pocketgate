@@ -7,7 +7,7 @@ import { join, relative } from 'node:path';
 
 import { findBannedWords, findSmallTargets } from '../src/core/sourceRules.ts';
 import { PLUGIN_VERSION } from '../src/core/updates.ts';
-import { QUICK_ACTIONS, SHORTCUT_TYPES } from '../src/core/quickActions.ts';
+import { ANDROID_V33_ACTIONS, QUICK_ACTIONS, SHORTCUT_TYPES } from '../src/core/quickActions.ts';
 import { createRequire } from 'node:module';
 
 const ROOT = process.cwd();
@@ -57,6 +57,11 @@ const androidShortcuts: { id: string; label: string; url: string }[] = createReq
 const androidPairs = androidShortcuts.map((s) => `${s.id}:${s.label}:${s.url}`);
 const coreLinks = QUICK_ACTIONS.map((q) => `${q.action}:${q.title}:${q.url}`);
 if (androidPairs.join() !== coreLinks.join()) problems.push(`plugins/withQuickActions.js: Android shortcuts ${androidPairs.join(', ')} differ from src/core/quickActions.ts ${coreLinks.join(', ')}`);
+// D136: the Android 13+ list (res/xml-v33) against ANDROID_V33_ACTIONS.
+const v33: { id: string; label: string; url: string }[] = createRequire(import.meta.url)('../plugins/withQuickActions.js').SHORTCUTS_V33;
+const v33Pairs = v33.map((s) => `${s.id}:${s.label}:${s.url}`);
+const v33Core = ANDROID_V33_ACTIONS.map((q) => `${q.action}:${q.title}:${q.url}`);
+if (v33Pairs.join() !== v33Core.join()) problems.push(`plugins/withQuickActions.js: Android 13+ shortcuts ${v33Pairs.join(', ')} differ from src/core/quickActions.ts ${v33Core.join(', ')}`);
 
 if (problems.length > 0) {
   console.error(`UI check found ${problems.length} problem(s):\n${problems.join('\n')}`);
