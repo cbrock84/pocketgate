@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { createQuickHandoff, QUICK_ACTIONS, quickActionTarget, shortcutAction, SHORTCUT_TYPES } from '../quickActions';
+import { ANDROID_V33_ACTIONS, createQuickHandoff, QUICK_ACTIONS, quickActionTarget, shortcutAction, SHORTCUT_TYPES } from '../quickActions';
 
 describe('quickActionTarget', () => {
   it('reads the two actions', () => {
     expect(quickActionTarget({ a: 'new-chat' })).toBe('new-chat');
     expect(quickActionTarget({ a: 'needs-you' })).toBe('needs-you');
+    expect(quickActionTarget({ a: 'new-chat-voice' })).toBe('new-chat-voice');
   });
   it('refuses anything else: unknown actions, lists, missing or extra fields', () => {
     expect(quickActionTarget({ a: 'delete-all' })).toBeNull();
@@ -65,5 +66,15 @@ describe('createQuickHandoff', () => {
     // Clearing leaves the slot usable for the next gateway.
     h.give('needs-you');
     expect(h.take()).toBe('needs-you');
+  });
+});
+
+describe('ANDROID_V33_ACTIONS (D136)', () => {
+  it('adds only New chat by voice, after the two every phone has', () => {
+    expect(ANDROID_V33_ACTIONS.map((q) => q.action)).toEqual(['new-chat', 'needs-you', 'new-chat-voice']);
+    expect(QUICK_ACTIONS.map((q) => q.action)).toEqual(['new-chat', 'needs-you']);
+  });
+  it('is not an iOS shortcut type', () => {
+    expect(Object.values(SHORTCUT_TYPES)).not.toContain('new-chat-voice');
   });
 });

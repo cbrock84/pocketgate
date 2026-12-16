@@ -11,7 +11,9 @@ import { bookIsFull, GATEWAY_LIMIT_MESSAGE, gatewayScope, hostOf, nameTakenBy, N
 import { READABLE_WIDTH } from '../core/layout';
 import { writeReviewUrl } from '../core/reviewPrompt';
 import { noteRateOpened } from '../platform/reviewPrompt';
+import { openLink } from '../platform/openLink';
 import { ALLOW_LOCK_HINT, setAllowLock, useAllowLock } from '../platform/allowLock';
+import { HIDE_IN_RECENTS_HINT, HIDE_IN_RECENTS_OFFERED, LOCK_AWAY_HINT, setHideInRecents, setLockAway, usePrivacy } from '../platform/privacy';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { setReading, useReading } from '../platform/readingComfort';
 import { SIZE_CHOICES, SPACING_CHOICES } from '../core/readingComfort';
@@ -53,6 +55,18 @@ export default function Settings() {
         else if (r.message) Alert.alert('Not changed', r.message);
       })
       .finally(() => setLockBusy(false));
+  };
+  // D133: hide in recent apps (Android) and lock after a minute away; the lock asks the device either way, like D53.
+  const privacy = usePrivacy();
+  const [awayBusy, setAwayBusy] = useState(false);
+  const toggleLockAway = (on: boolean) => {
+    setAwayBusy(true);
+    void setLockAway(on)
+      .then((r) => {
+        if (r.ok) haptic.success();
+        else if (r.message) Alert.alert('Not changed', r.message);
+      })
+      .finally(() => setAwayBusy(false));
   };
   const profile = state.status === 'ready' ? state.profile : null;
   const activeId = profile?.mode === 'hermes' ? profile.gateway.id : null;
@@ -335,6 +349,37 @@ export default function Settings() {
               />
             </View>
           )}
+          {HIDE_IN_RECENTS_OFFERED ? (
+            <View style={styles.row}>
+              <View style={styles.rowText}>
+                <Text style={styles.value}>Hide in recent apps</Text>
+                <Text style={styles.small}>{HIDE_IN_RECENTS_HINT}</Text>
+              </View>
+              <Switch
+                accessibilityLabel="Hide in recent apps"
+                accessibilityHint={HIDE_IN_RECENTS_HINT}
+                value={privacy.hideInRecents}
+                onValueChange={(on) => void setHideInRecents(on).then((ok) => (ok ? undefined : Alert.alert('Not changed', 'The setting could not be saved. Try again.')))}
+                trackColor={{ true: t.accent, false: t.border }}
+              />
+            </View>
+          ) : null}
+          {Platform.OS === 'web' ? null : (
+            <View style={styles.row}>
+              <View style={styles.rowText}>
+                <Text style={styles.value}>Lock after a minute away</Text>
+                <Text style={styles.small}>{LOCK_AWAY_HINT}</Text>
+              </View>
+              <Switch
+                accessibilityLabel="Lock after a minute away"
+                accessibilityHint={LOCK_AWAY_HINT}
+                value={privacy.lockAway}
+                disabled={awayBusy}
+                onValueChange={toggleLockAway}
+                trackColor={{ true: t.accent, false: t.border }}
+              />
+            </View>
+          )}
           <LinkRow link={PRIVACY_LINK} first={Platform.OS === 'web'} />
         </View>
       </Section>
@@ -434,11 +479,12 @@ function Section({ title, footer, children }: { title: string; footer?: string; 
 /** A row that opens a web page. No browser, or a managed device that blocks the link: say so instead of doing nothing. */
 function LinkRow({ link, first }: { link: { label: string; url: string }; first?: boolean }) {
   const styles = useStyles();
+  const t = useTheme();
   return (
     <Pressable
       accessibilityRole="link"
       onPress={() => {
-        void Linking.openURL(link.url).then(
+        void openLink(link.url, t.scheme).then(
           () => {
             if (link.url === RATE_URL) noteRateOpened();
           },

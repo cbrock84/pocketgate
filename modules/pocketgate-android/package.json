@@ -1,0 +1,7 @@
+{
+  "name": "pocketgate-android",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Android-only home surfaces for Pocketgate: hide from recent apps, share target, Quick Settings tile and the Needs-you widget (At home on Android, D131-D138).",
+  "main": "index.ts"
+}

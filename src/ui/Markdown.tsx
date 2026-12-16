@@ -9,6 +9,7 @@ import { pageFromCode } from '../core/sealedPage';
 import { isDiagramLang } from '../core/diagramInfo';
 import { isMathLang } from '../core/markdown';
 import { pathInReply } from '../core/chatFiles';
+import { openLink } from '../platform/openLink';
 import { DiagramCard } from './DiagramCard';
 import { DiffCard } from './DiffCard';
 import { MathView } from './MathView';
@@ -287,8 +288,8 @@ function CodeBlock({ text, tail }: { text: string; tail: ReactNode }) {
  * A reply's link never opens on the tap: the person sees where it really goes
  * first (D46). The web build has the browser's own address bar and status line.
  */
-function confirmLink(review: LinkReview) {
-  const open = () => void Linking.openURL(review.href).catch(() => undefined);
+function confirmLink(review: LinkReview, scheme: 'light' | 'dark') {
+  const open = () => void openLink(review.href, scheme).catch(() => undefined);
   if (Platform.OS === 'web') return open();
   const { title, message } = linkPrompt(review);
   Alert.alert(title, message, [
@@ -365,7 +366,7 @@ function InlineView({ node }: { node: Inline }) {
           accessibilityRole={review ? 'link' : undefined}
           accessibilityHint={review ? `Asks before opening ${review.target}` : undefined}
           style={review ? { color: t.link, textDecorationLine: 'underline' } : undefined}
-          onPress={review ? () => confirmLink(review) : undefined}
+          onPress={review ? () => confirmLink(review, t.scheme) : undefined}
         >
           <Inlines nodes={node.children} />
         </Text>

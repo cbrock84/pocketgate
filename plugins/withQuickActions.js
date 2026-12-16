@@ -10,7 +10,12 @@
 // UIApplicationShortcutItems); modules/pocketgate-keys hands the chosen one to
 // JavaScript. scripts/check-ui.mts checks both lists against src/core/quickActions.ts.
 //
-// Icons are Material Design icons (edit, notifications), Apache License 2.0.
+// D136: Android 13 and later add a third, "New chat by voice" (dictation needs
+// Android 13, D65). It lives in res/xml-v33/shortcuts.xml, which the system picks
+// over res/xml on those versions, so older phones never see a shortcut that
+// cannot work.
+//
+// Icons are Material Design icons (edit, notifications, mic), Apache License 2.0.
 const { withAndroidManifest, withDangerousMod, withStringsXml, AndroidConfig } = require('expo/config-plugins');
 const fs = require('fs');
 const path = require('path');
@@ -30,10 +35,19 @@ const SHORTCUTS = [
   },
 ];
 
+const VOICE = {
+  id: 'new-chat-voice',
+  label: 'New chat by voice',
+  url: 'pocketgate://quick?a=new-chat-voice',
+  path: 'M12,14c1.66,0 2.99,-1.34 2.99,-3L15,5c0,-1.66 -1.34,-3 -3,-3S9,3.34 9,5v6c0,1.66 1.34,3 3,3zM17.3,11c0,3 -2.54,5.1 -5.3,5.1S6.7,14 6.7,11H5c0,3.41 2.72,6.23 6,6.72V21h2v-3.28c3.28,-0.48 6,-3.3 6,-6.72h-1.7z',
+};
+/** Android 13 and later (res/xml-v33): the static two plus voice. */
+const SHORTCUTS_V33 = [...SHORTCUTS, VOICE];
+
 const res = (id) => `quick_${id.replace(/-/g, '_')}`;
 
-function shortcutsXml(pkg) {
-  const items = SHORTCUTS.map(
+function shortcutsXml(pkg, list = SHORTCUTS) {
+  const items = list.map(
     (s) => `  <shortcut
     android:shortcutId="${s.id}"
     android:enabled="true"
@@ -71,7 +85,9 @@ function withShortcutFiles(config) {
       fs.mkdirSync(path.join(resDir, 'xml'), { recursive: true });
       fs.mkdirSync(path.join(resDir, 'drawable'), { recursive: true });
       fs.writeFileSync(path.join(resDir, 'xml/shortcuts.xml'), shortcutsXml(pkg));
-      for (const s of SHORTCUTS) fs.writeFileSync(path.join(resDir, `drawable/${res(s.id)}.xml`), iconXml(s.path));
+      fs.mkdirSync(path.join(resDir, 'xml-v33'), { recursive: true });
+      fs.writeFileSync(path.join(resDir, 'xml-v33/shortcuts.xml'), shortcutsXml(pkg, SHORTCUTS_V33));
+      for (const s of SHORTCUTS_V33) fs.writeFileSync(path.join(resDir, `drawable/${res(s.id)}.xml`), iconXml(s.path));
       return c;
     },
   ]);
@@ -79,7 +95,7 @@ function withShortcutFiles(config) {
 
 function withShortcutStrings(config) {
   return withStringsXml(config, (c) => {
-    for (const s of SHORTCUTS) {
+    for (const s of SHORTCUTS_V33) {
       c.modResults = AndroidConfig.Strings.setStringItem([{ $: { name: res(s.id), translatable: 'false' }, _: s.label }], c.modResults);
     }
     return c;
@@ -99,3 +115,4 @@ module.exports = function withQuickActions(config) {
   return withShortcutMeta(withShortcutStrings(withShortcutFiles(config)));
 };
 module.exports.SHORTCUTS = SHORTCUTS;
+module.exports.SHORTCUTS_V33 = SHORTCUTS_V33;
