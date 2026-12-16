@@ -120,11 +120,11 @@
     },
     {
       "version": "1.4",
-      "title": "Bots, tasks and gateway settings",
+      "title": "Agents, tasks and gateway settings",
       "status": "planned",
       "summary": "Each profile as its own agent, the work they have in hand, and your gateway's settings from your phone.",
       "items": [
-        { "title": "Bots home: each profile as a bot with its own chat", "status": "planned" },
+        { "title": "Agents home: each profile as an agent with its own chat: built, waiting on one try against a live Hermes 1.0 gateway with two profiles", "status": "in-progress" },
         { "title": "Tasks board for Hermes Kanban: see and edit tasks in one place, and a chat's tasks shown in the chat: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
         { "title": "Scheduled jobs: create and edit, review runs, run now, pause; advanced settings are shown and never lost when you edit the prompt: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
         { "title": "Alerts when a job fails or finishes, if you turn them on, and mute one job's alerts, with failed jobs and server status shown in Needs you", "status": "planned" },
@@ -142,7 +142,7 @@
         { "title": "Shrink an approval or question card to a pill to read the chat behind it; it keeps what you picked and typed, and the pill cannot allow: built, waiting on a device try", "status": "in-progress" },
         { "title": "A starting instruction per gateway, told to every new chat and shown in the chat: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
         { "title": "What fills the context window, in the context ring and the Gateway section", "status": "planned" },
-        { "title": "Bots as Android conversation shortcuts and share targets, if you turn it on for a gateway", "status": "planned" }
+        { "title": "Agents as Android conversation shortcuts and share targets, if you turn it on for a gateway", "status": "planned" }
       ]
     },
     {

@@ -17,6 +17,7 @@ import type { HostAlertsSource } from './hostAlerts';
 import type { GatewayVersions } from './updates';
 import type { GatewayFolder } from './folderChange';
 import type { ProfileRoster } from './hermesProfiles';
+import type { Agent, AgentRoster } from './agents';
 
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import type { ServerSource } from './serverStats';
@@ -230,6 +231,18 @@ export interface Gateway {
   folderChangeAvailable?(sessionId: string): Promise<boolean>;
   /** The Hermes profiles on this gateway and which one the Chats list shows (1.3, D116). Read-only. */
   profiles?(): Promise<ProfileRoster>;
+  /**
+   * The agents on this gateway: each Hermes profile with its own ongoing chat (1.4 Agents, D150).
+   * Absent where the gateway can't list them (Basic, the API server).
+   */
+  agents?(): Promise<AgentRoster>;
+  /**
+   * The agent's ongoing chat, made when it has none yet; resolves with its stored id. From then on
+   * every call for that chat names the agent's profile (D150).
+   */
+  openAgentChat?(agent: Agent): Promise<string>;
+  /** A new chat with an agent, in its profile. */
+  newAgentChat?(agent: Agent): Promise<SessionSummary>;
   /** One folder inside the chat's folder; `rel` "" is the folder itself. Read-only. */
   listFolder?(sessionId: string, rel: string): Promise<FolderEntry[]>;
   /** A file inside the chat's folder, as text, or a note that it is binary. */

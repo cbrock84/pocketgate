@@ -66,6 +66,13 @@ describe('findBannedWords', () => {
   it('flags "bot", which the app calls an agent', () => {
     expect(findBannedWords(`const t = 'Ask a bot';`)).toHaveLength(1);
   });
+
+  it('lets through only Hermes’s wire title for an agent’s ongoing chat, as a whole literal (D150)', () => {
+    expect(findBannedWords(`const t = 'Bot Chat';`, false)).toEqual([]);
+    expect(findBannedWords(`const t = 'Open Bot Chat';`, false)).toHaveLength(1);
+    expect(findBannedWords(`const t = 'Bot Chat with you';`, false)).toHaveLength(1);
+    expect(findBannedWords(`const t = 'Bots';`, false)).toHaveLength(1);
+  });
 });
 
 describe('findBannedWords in plain .ts files and templates', () => {

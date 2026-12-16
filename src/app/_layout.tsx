@@ -98,6 +98,7 @@ function RootStack() {
           <Stack.Screen name="chat/[id]" options={{ title: 'Chat' }} />
           <Stack.Screen name="settings" options={{ title: 'Settings' }} />
           <Stack.Screen name="alerts" options={{ title: 'Alerts' }} />
+          <Stack.Screen name="agents" options={{ title: 'Agents' }} />
           <Stack.Screen name="gateway-access" options={{ title: 'Proxy sign-in' }} />
           <Stack.Screen name="start-instruction" options={{ title: 'Starting instruction' }} />
           <Stack.Screen

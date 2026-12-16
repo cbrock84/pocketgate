@@ -11,7 +11,7 @@ import type { ChatItem } from './transcript';
 
 const LIMIT = 200;
 
-function oneLine(text: string): string {
+export function oneLine(text: string): string {
   const flat = text
     .replace(/```[\s\S]*?(```|$)/g, ' [code] ')
     .replace(/[*_`#>]+/g, '')

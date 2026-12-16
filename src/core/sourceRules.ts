@@ -104,7 +104,9 @@ export const BANNED_WORDS: readonly { word: RegExp; use: string; allowed: RegExp
     allowed: [/\bAPI server\b/i, /\bPocketgate server\b/i, /\bntfy server\b/i, /\bspeech server\b/i],
   },
   { word: /\bhosts?\b/i, use: 'gateway', allowed: [/\blocalhost\b/i, /\bhost ?names?\b/i, /\bhost=/i] },
-  { word: /\bbots?\b/i, use: 'agent', allowed: [] },
+  // The one exception: Hermes's wire title for a profile's ongoing chat, as a whole literal, used only to
+  // find that chat and keep its title off screen (src/core/agents.ts, D150). Never shown.
+  { word: /\bbots?\b/i, use: 'agent', allowed: [/^Bot Chat$/] },
 ];
 
 /** Text a person reads: string literals and, in a .tsx file, JSX text, with import paths left out. */

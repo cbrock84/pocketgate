@@ -1148,6 +1148,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
                     state: c.id === appearance ? ('on' as const) : ('off' as const),
                   })),
                 },
+                // 1.4 Agents (D150): each profile with its own chat. The API server says it has none to list.
+                { id: 'agents', title: 'Agents', image: 'person.2' },
                 // D82: the Gateway section lives in Settings; this stays as the one-tap way to the gateway's health.
                 ...(gateway.server ? [{ id: 'server', title: 'Gateway status', image: 'server.rack' }] : []),
                 // 1.4 (D76, D82): the Kanban board, without a tab of its own; only where the gateway has one (D141).
@@ -1157,6 +1159,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
               onPressAction={({ nativeEvent }) => {
                 const id = nativeEvent.event;
                 if (id === 'new') void newChat();
+                else if (id === 'agents') router.push('/agents');
                 else if (id === 'server') router.push('/server');
                 else if (id === 'tasks') router.push('/server/tasks');
                 else if (id === 'settings') router.push('/settings');

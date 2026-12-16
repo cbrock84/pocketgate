@@ -51,13 +51,13 @@ function readsAsItself(raw: string): boolean {
 }
 
 /** A display name, only when it reads as itself and fits whole; a long one gives way to the profile's name. */
-function displayLabel(raw: string | null): string | null {
+export function displayLabel(raw: string | null): string | null {
   if (!raw || characters(raw).length > LABEL_MAX || !readsAsItself(raw)) return null;
   return raw;
 }
 
 /** The profile's own name when it reads as itself, cut at a whole character when long; else a neutral label. */
-function nameLabel(name: string): string {
+export function nameLabel(name: string): string {
   return readsAsItself(name) ? cutText(name, LABEL_MAX) : UNSHOWN_PROFILE_NAME;
 }
 
