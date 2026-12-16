@@ -48,6 +48,11 @@ interface Props {
   onChoose(choice: ApprovalChoice, approval: ApprovalRequest): void;
   /** Hide the sheet; the run keeps waiting and the transcript offers Review. */
   onDismiss(): void;
+  /**
+   * Shrink the sheet to a pill above the message box so the chat behind it can be read (D146). The pill only
+   * brings the sheet back; nothing is answered. Left out, no Shrink button is drawn.
+   */
+  onShrink?(): void;
   /** The sheet has finished leaving the screen. */
   onGone?(): void;
 }
@@ -61,7 +66,7 @@ interface Props {
  * nothing but Allow ever approves. The sheet follows the finger, can be caught
  * while it moves, and keeps the finger's speed when let go (D29).
  */
-export function ApprovalSheet({ approval, sending, host, folder, home, chat, chatId, centerX, onChoose, onDismiss, onGone }: Props) {
+export function ApprovalSheet({ approval, sending, host, folder, home, chat, chatId, centerX, onChoose, onDismiss, onShrink, onGone }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -254,6 +259,9 @@ export function ApprovalSheet({ approval, sending, host, folder, home, chat, cha
             <Text ref={titleRef} accessibilityRole="header" style={[styles.title, { flex: 1 }]}>
               Your agent wants to run a command
             </Text>
+            {onShrink ? (
+              <Button label="Shrink" variant="secondary" compact disabled={sending} onPress={onShrink} accessibilityLabel="Shrink to read the chat" />
+            ) : null}
           </View>
         </View>
         <ScrollView bounces={false} contentContainerStyle={styles.content}>

@@ -16,7 +16,7 @@ import { speakReply, stopSpeaking, useSpeaking } from '../platform/speech';
 import { Markdown } from './Markdown';
 import { usePacedText } from './usePacedText';
 import { useReduceMotion } from './motion';
-import { PromptCard } from './PromptCard';
+import { PromptCard, type QuestionShrink } from './PromptCard';
 import { StepsChip } from './StepsChip';
 import { themed, useReadingMetrics, useTheme, font, radius } from './theme';
 
@@ -47,12 +47,14 @@ interface Props {
   focusSignal?: number;
   /** Which question of its turn a question card is (D125): the second and later say so. */
   questionNumber?: number;
+  /** A waiting question card's shrink to a pill and its kept answers (D146). */
+  questionShrink?: QuestionShrink;
 }
 
 /** SF Symbols exist on iOS only; Android menus go without icons. */
 const symbol = (name: string) => (Platform.OS === 'ios' ? name : undefined);
 
-export function ChatItemView({ row, chatId, actions = false, onReview, host, onAnswer, onEdit, editAction = false, onDraft, onQuote, onBranch, onRegenerate, focusSignal, questionNumber }: Props) {
+export function ChatItemView({ row, chatId, actions = false, onReview, host, onAnswer, onEdit, editAction = false, onDraft, onQuote, onBranch, onRegenerate, focusSignal, questionNumber, questionShrink }: Props) {
   const styles = useStyles();
   const t = useTheme();
   const reading = useReadingMetrics();
@@ -128,7 +130,7 @@ export function ChatItemView({ row, chatId, actions = false, onReview, host, onA
     case 'reasoning':
       return <Reasoning text={row.text} streaming={row.streaming} />;
     case 'prompt':
-      return <PromptCard item={row} onAnswer={onAnswer} focusSignal={focusSignal} questionNumber={questionNumber} />;
+      return <PromptCard item={row} onAnswer={onAnswer} focusSignal={focusSignal} questionNumber={questionNumber} shrink={questionShrink} />;
     case 'approval': {
       const { status, approval } = row;
       const waiting = status === 'pending' || status === 'sending';

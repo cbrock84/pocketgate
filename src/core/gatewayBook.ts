@@ -241,6 +241,11 @@ export function chatScope(book: GatewayBook): string | null {
   return g ? `${g.id} ${g.baseUrl}` : null;
 }
 
+/** Whether a `chatScope` belongs to the saved gateway with this id, at any address it has had. */
+export function isScopeOf(scope: string | null, id: string): boolean {
+  return scope !== null && scope.startsWith(`${id} `);
+}
+
 /**
  * The chat id a route hands to the Chats list, if it belongs to the scope in
  * use. Route params outlive a gateway switch, so an id without its scope, or

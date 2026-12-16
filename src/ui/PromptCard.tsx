@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { AccessibilityInfo, findNodeHandle, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
+import type { QuestionDraft } from '../core/cardShrink';
 import type { ClarifyQuestion, PromptAnswer, PromptRequest } from '../core/events';
 import { revealHidden } from '../core/hiddenText';
 import { clarifyValue, promptWaitLine } from '../core/questions';
 import type { ChatItem } from '../core/transcript';
 import { Button } from './Button';
 import { haptic } from './haptics';
+import { ShrunkPill } from './ShrunkPill';
 import { themed, useTheme, font, mono, radius } from './theme';
 
 type PromptItem = Extract<ChatItem, { kind: 'prompt' }>;
@@ -18,6 +20,20 @@ interface Props {
   focusSignal?: number;
   /** Which question of its turn this is (D125). A gateway asks several one at a time and never says how many. */
   questionNumber?: number;
+  /**
+   * A waiting question can shrink to a pill in its place so the chat behind it can be read (D146). What was
+   * picked and typed is kept outside the card, per chat and run, so it survives the shrink and the list
+   * scrolling the card out. Given for questions only: a secret or password is never kept.
+   */
+  shrink?: QuestionShrink;
+}
+
+export interface QuestionShrink {
+  shrunk: boolean;
+  onShrink(): void;
+  onRestore(): void;
+  draft?: QuestionDraft;
+  onDraft(draft: QuestionDraft): void;
 }
 
 const OUTCOME = { answered: 'Answered', skipped: 'Skipped', expired: 'Question expired' } as const;
@@ -41,7 +57,7 @@ function recordFor(prompt: PromptRequest, status: 'answered' | 'skipped' | 'expi
  * place: no sheet to dismiss by accident, and the question stays readable next
  * to the conversation that led to it.
  */
-export function PromptCard({ item, onAnswer, focusSignal, questionNumber }: Props) {
+export function PromptCard({ item, onAnswer, focusSignal, questionNumber, shrink }: Props) {
   const styles = useStyles();
   const { prompt, status } = item;
   const card = useRef<ComponentRef<typeof View>>(null);
@@ -69,15 +85,29 @@ export function PromptCard({ item, onAnswer, focusSignal, questionNumber }: Prop
   const sending = status === 'sending';
   const waitLine = promptWaitLine(prompt);
   const answer = (a: PromptAnswer) => onAnswer(item.id, a);
+  // Shrunk, the card is a pill in its place that only brings it back (D146): no answer is sent from here.
+  const canShrink = !!shrink && prompt.kind === 'clarify' && status === 'pending';
+  if (canShrink && shrink.shrunk) {
+    return (
+      <View style={styles.pillRow}>
+        <ShrunkPill kind="question" align="flex-start" onRestore={shrink.onRestore} />
+      </View>
+    );
+  }
 
   return (
     <View ref={card} accessibilityRole="alert" style={[styles.card, glow && styles.cardGlow]}>
-      <Text style={styles.eyebrow}>
-        {prompt.kind === 'clarify' && questionNumber && questionNumber > 1 ? `Your agent’s question ${questionNumber}` : 'Your agent is waiting for you'}
-      </Text>
+      <View style={styles.top}>
+        <Text style={[styles.eyebrow, styles.grow]}>
+          {prompt.kind === 'clarify' && questionNumber && questionNumber > 1 ? `Your agent’s question ${questionNumber}` : 'Your agent is waiting for you'}
+        </Text>
+        {canShrink ? (
+          <Button label="Shrink" variant="secondary" compact onPress={shrink.onShrink} accessibilityLabel="Shrink to read the chat" />
+        ) : null}
+      </View>
       {waitLine ? <Text style={styles.hint}>{waitLine}</Text> : null}
       {prompt.kind === 'clarify' ? (
-        <Questions questions={prompt.questions ?? []} sending={sending} onAnswer={answer} />
+        <Questions questions={prompt.questions ?? []} sending={sending} onAnswer={answer} draft={shrink?.draft} onDraft={shrink?.onDraft} />
       ) : prompt.kind === 'secret' || prompt.kind === 'sudo' ? (
         <SecretEntry prompt={prompt} sending={sending} onAnswer={answer} />
       ) : (
@@ -96,15 +126,31 @@ function Questions({
   questions,
   sending,
   onAnswer,
+  draft,
+  onDraft,
 }: {
   questions: ClarifyQuestion[];
   sending: boolean;
   onAnswer(a: PromptAnswer): void;
+  /** What was picked and typed before the card shrank or scrolled away (D146). */
+  draft?: QuestionDraft;
+  onDraft?(draft: QuestionDraft): void;
 }) {
   const styles = useStyles();
   const t = useTheme();
-  const [picked, setPicked] = useState<Record<string, string[]>>({});
-  const [typed, setTyped] = useState<Record<string, string>>({});
+  const [picked, setPicked] = useState<Record<string, readonly string[]>>(() => ({ ...(draft?.picked ?? {}) }));
+  const [typed, setTyped] = useState<Record<string, string>>(() => ({ ...(draft?.typed ?? {}) }));
+  // Kept outside the card as it changes, so a shrink, or the list dropping the card, loses nothing.
+  const draftRef = useRef(onDraft);
+  draftRef.current = onDraft;
+  const firstDraft = useRef(true);
+  useEffect(() => {
+    if (firstDraft.current) {
+      firstDraft.current = false;
+      return;
+    }
+    draftRef.current?.({ picked, typed });
+  }, [picked, typed]);
 
   // Several picks go as a list Hermes reads as separate answers, not one joined line (clarifyValue, D125).
   const valueOf = (q: ClarifyQuestion): string | null => clarifyValue(q, picked[q.qid] ?? [], typed[q.qid] ?? '');
@@ -289,6 +335,8 @@ const useStyles = themed((t) =>
     commandText: { fontSize: 14, lineHeight: 21, color: t.codeText },
     actions: { flexDirection: 'row', gap: 10 },
     grow: { flex: 1 },
+    top: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    pillRow: { marginVertical: 8 },
     record: { alignSelf: 'flex-start', marginVertical: 4, fontFamily: font.medium, fontSize: 13, color: t.muted },
   }),
 );
