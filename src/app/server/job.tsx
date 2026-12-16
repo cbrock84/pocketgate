@@ -8,6 +8,8 @@ import {
   formatDuration,
   formatIn,
   jobConfirm,
+  jobControls,
+  runNowFailure,
   type CronJobDetail,
   type CronJobsSource,
   type JobAction,
@@ -15,13 +17,14 @@ import {
   type JobRun,
   type RunStatus,
 } from '../../core/cronJobs';
+import { HermesError } from '../../core/hermesClient';
 import { formatAgo, type JobHealth } from '../../core/serverStats';
 import { Button } from '../../ui/Button';
 import { haptic } from '../../ui/haptics';
 import { Card, DemoNote, Loading, Notice, ServerPage, SettingsList, Stat, usePoll, useServerSource, useServerStyles } from '../../ui/serverKit';
 import { font, useTheme } from '../../ui/theme';
 
-const HEALTH: Record<JobHealth, string> = { ok: 'OK', failed: 'Failed', paused: 'Paused', unknown: 'Not run yet' };
+const HEALTH: Record<JobHealth, string> = { ok: 'OK', failed: 'Failed', paused: 'Paused', finished: 'Finished', unknown: 'Not run yet' };
 const RUN: Record<RunStatus, string> = { working: 'Working', ok: 'OK', failed: 'Failed', cancelled: 'Stopped', missed: 'Missed', finished: 'Finished' };
 
 /** One scheduled job (1.4): what it does, its runs, and the changes the person can make. */
@@ -54,8 +57,13 @@ function JobView({ jobs, jobRef, demo, gatewayName }: { jobs: CronJobsSource; jo
     [jobs, id, profile],
   );
   const [hidden, setHidden] = useState<ReadonlySet<JobAction>>(new Set());
+  // Pause, resume, stop and delete hold the screen while they are sent; Run now does not (see perform).
   const [busy, setBusy] = useState<JobAction | null>(null);
+  const [runPending, setRunPending] = useState(false);
   const [note, setNote] = useState<{ title: string; body: string } | null>(null);
+  // A confirm on screen, or a change in flight: a second tap stacks nothing.
+  const asking = useRef(false);
+  const sending = useRef<Set<JobAction>>(new Set());
 
   const reload = useCallback(() => Promise.all([reloadJob(), reloadRuns()]).then(() => undefined), [reloadJob, reloadRuns]);
   // Back from the edit screen: show what was saved.
@@ -75,16 +83,48 @@ function JobView({ jobs, jobRef, demo, gatewayName }: { jobs: CronJobsSource; jo
   if (job.status === 'error') return <ServerPage onRefresh={reload}><Notice title="Couldn’t load this job" body={job.message} /></ServerPage>;
   if (!j) return <ServerPage onRefresh={reload}><Notice title="Job not found" body="It is no longer on the gateway. It may have been deleted or finished its last run." /></ServerPage>;
 
+  const controls = jobControls(j);
   const paused = j.health === 'paused';
-  const finished = j.state === 'completed';
+  // An older Hermes (D141): the runs route or the one-job route is missing, and with them every change.
+  const readOnly = j.listedOnly === true || (runs.status === 'ok' && runs.value === null);
+  const offered = (a: JobAction) => !readOnly && !hidden.has(a);
+
+  const unavailable = (action: JobAction, e: ControlUnavailable) => {
+    setHidden((h) => new Set([...h, action]));
+    setNote({ title: 'Not offered by this gateway', body: e.message });
+  };
+
+  /**
+   * Run now. Hermes runs the job before it answers (web_routers/cron.py), so the
+   * screen says the run was asked for straight away and keeps working; only the
+   * Run now button waits. When the answer comes, the runs reload.
+   */
+  const runNow = async (ref: JobRef) => {
+    setRunPending(true);
+    setNote({ title: 'Run requested', body: `${gatewayName} runs it once. It shows under Recent runs, and this can take a while.` });
+    try {
+      await jobs.trigger(ref);
+      haptic.success();
+    } catch (e) {
+      haptic.error();
+      if (e instanceof ControlUnavailable) unavailable('run', e);
+      else setNote(runNowFailure(e instanceof HermesError ? e.status : undefined, (e as Error).message, gatewayName));
+    } finally {
+      setRunPending(false);
+      sending.current.delete('run');
+    }
+    void reload();
+  };
 
   const perform = async (action: JobAction) => {
+    if (sending.current.has(action)) return;
+    sending.current.add(action);
     const ref = { id: j.id, profile: j.profile ?? profile };
+    if (action === 'run') return runNow(ref);
     setBusy(action);
-    setNote(null);
+    if (!runPending) setNote(null);
     try {
-      if (action === 'run') await jobs.trigger(ref);
-      else if (action === 'pause') await jobs.pause(ref);
+      if (action === 'pause') await jobs.pause(ref);
       else if (action === 'resume') await jobs.resume(ref);
       else if (action === 'cancel') {
         const r = await jobs.cancel(ref);
@@ -96,27 +136,41 @@ function JobView({ jobs, jobRef, demo, gatewayName }: { jobs: CronJobsSource; jo
         return;
       }
       haptic.success();
-      if (action === 'run') setNote({ title: 'Run started', body: `${gatewayName} is running it now. Pull to refresh to see the run.` });
     } catch (e) {
       haptic.error();
-      if (e instanceof ControlUnavailable) {
-        setHidden((h) => new Set([...h, action]));
-        setNote({ title: 'Not offered by this gateway', body: e.message });
-      } else {
-        setNote({ title: 'The gateway refused', body: (e as Error).message });
-      }
+      if (e instanceof ControlUnavailable) unavailable(action, e);
+      else setNote({ title: 'The gateway refused', body: (e as Error).message });
     } finally {
-      setBusy(null);
+      // Only this action's own marker: a Stop finishing leaves a pending Run now pending.
+      setBusy((b) => (b === action ? null : b));
+      sending.current.delete(action);
     }
     void reload();
   };
 
   const ask = (action: JobAction) => {
+    if (asking.current || sending.current.has(action)) return;
+    asking.current = true;
+    const done = () => {
+      asking.current = false;
+    };
     const c = jobConfirm(action, { gateway: gatewayName, name: j.name, paused });
-    Alert.alert(c.title, c.body, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: c.button, style: c.destructive ? 'destructive' : 'default', onPress: () => void perform(action) },
-    ]);
+    Alert.alert(
+      c.title,
+      c.body,
+      [
+        { text: 'Cancel', style: 'cancel', onPress: done },
+        {
+          text: c.button,
+          style: c.destructive ? 'destructive' : 'default',
+          onPress: () => {
+            done();
+            void perform(action);
+          },
+        },
+      ],
+      { cancelable: true, onDismiss: done },
+    );
   };
 
   const runList = runs.status === 'ok' ? runs.value : null;
@@ -135,8 +189,8 @@ function JobView({ jobs, jobRef, demo, gatewayName }: { jobs: CronJobsSource; jo
           </Text>
         </View>
         <Stat label="Schedule" value={j.scheduleDisplay ?? j.scheduleText} />
-        <Stat label="State" value={finished ? 'Finished' : HEALTH[j.health]} />
-        {j.nextRunAt && !paused ? <Stat label="Next run" value={`${formatIn(j.nextRunAt, now)} · ${when(j.nextRunAt)}`} /> : null}
+        <Stat label="State" value={HEALTH[j.health]} />
+        {j.nextRunAt && j.health !== 'paused' && j.health !== 'finished' ? <Stat label="Next run" value={`${formatIn(j.nextRunAt, now)} · ${when(j.nextRunAt)}`} /> : null}
         <Stat label="Last run" value={j.lastRunAt ? `${formatAgo(j.lastRunAt, now)} · ${when(j.lastRunAt)}` : 'Not yet'} />
         <Stat label="Delivers to" value={j.deliver ?? 'local'} />
         {j.profile ? <Stat label="Profile" value={j.profile} /> : null}
@@ -164,23 +218,28 @@ function JobView({ jobs, jobRef, demo, gatewayName }: { jobs: CronJobsSource; jo
         {runs.status === 'ok' && runList === null ? <Text style={styles.small}>This gateway’s Hermes doesn’t list a job’s runs. Updating Hermes adds it.</Text> : null}
         {runList && runList.length === 0 ? <Text style={styles.small}>No runs yet.</Text> : null}
         {runList?.map((r) => (
-          <RunRow key={r.id} run={r} now={now} onStop={!hidden.has('cancel') ? () => ask('cancel') : undefined} busy={busy === 'cancel'} />
+          <RunRow key={r.id} run={r} now={now} onStop={offered('cancel') ? () => ask('cancel') : undefined} busy={busy === 'cancel'} />
         ))}
       </Card>
 
-      <View style={{ gap: 10 }}>
-        {!hidden.has('run') && !finished ? <Button label="Run now" busy={busy === 'run'} disabled={!!busy} onPress={() => ask('run')} /> : null}
-        {paused
-          ? !hidden.has('resume') ? <Button label="Resume" variant="secondary" busy={busy === 'resume'} disabled={!!busy} onPress={() => ask('resume')} /> : null
-          : !hidden.has('pause') && !finished ? <Button label="Pause" variant="secondary" busy={busy === 'pause'} disabled={!!busy} onPress={() => ask('pause')} /> : null}
-        <Button
-          label="Edit"
-          variant="secondary"
-          disabled={!!busy}
-          onPress={() => router.push({ pathname: '/server/job-edit', params: { id: j.id, ...(j.profile ? { profile: j.profile } : {}) } })}
-        />
-        {!hidden.has('delete') ? <Button label="Delete" variant="quiet" busy={busy === 'delete'} disabled={!!busy} onPress={() => ask('delete')} /> : null}
-      </View>
+      {readOnly ? (
+        <Text style={styles.small}>This gateway’s Hermes can only list jobs, so they can’t be changed from Pocketgate. Updating Hermes adds it.</Text>
+      ) : (
+        <View style={{ gap: 10 }}>
+          {offered('run') && controls.run ? <Button label="Run now" busy={runPending} disabled={runPending || busy === 'delete'} onPress={() => ask('run')} /> : null}
+          {offered('resume') && controls.resume ? <Button label="Resume" variant="secondary" busy={busy === 'resume'} disabled={!!busy} onPress={() => ask('resume')} /> : null}
+          {offered('pause') && controls.pause ? <Button label="Pause" variant="secondary" busy={busy === 'pause'} disabled={!!busy} onPress={() => ask('pause')} /> : null}
+          {offered('save') ? (
+            <Button
+              label="Edit"
+              variant="secondary"
+              disabled={!!busy}
+              onPress={() => router.push({ pathname: '/server/job-edit', params: { id: j.id, ...(j.profile ? { profile: j.profile } : {}) } })}
+            />
+          ) : null}
+          {offered('delete') ? <Button label="Delete" variant="quiet" busy={busy === 'delete'} disabled={!!busy} onPress={() => ask('delete')} /> : null}
+        </View>
+      )}
     </ServerPage>
   );
 }

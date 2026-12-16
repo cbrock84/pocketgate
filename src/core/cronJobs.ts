@@ -106,6 +106,11 @@ export interface CronJobDetail extends JobRef {
   lastError: string | null;
   /** The record as the gateway sent it. */
   raw: Json;
+  /**
+   * True when it came from the list because the gateway has no route for one
+   * job: an older Hermes, which offers none of the changes either (D141).
+   */
+  listedOnly?: true;
 }
 
 /**
@@ -147,6 +152,26 @@ export function parseJob(body: unknown): CronJobDetail | null {
 export function parseJobList(body: unknown): CronJobDetail[] {
   const rows = Array.isArray(body) ? body : Array.isArray(obj(body).jobs) ? (obj(body).jobs as unknown[]) : [];
   return rows.map(parseJob).filter((j): j is CronJobDetail => j !== null);
+}
+
+export interface JobControls {
+  run: boolean;
+  pause: boolean;
+  resume: boolean;
+  /** The editor's "Runs on its schedule" switch. */
+  scheduleSwitch: boolean;
+}
+
+/**
+ * Which state controls a job offers. A finished job (Hermes state
+ * "completed", enabled false) is not paused: resuming it is refused (Hermes
+ * answers 500 from _reject_terminal_activation) and pausing it with 409, so it
+ * offers neither, nor Run now, nor the on/off switch.
+ */
+export function jobControls(job: Pick<CronJobDetail, 'health'>): JobControls {
+  if (job.health === 'finished') return { run: false, pause: false, resume: false, scheduleSwitch: false };
+  const paused = job.health === 'paused';
+  return { run: true, pause: !paused, resume: paused, scheduleSwitch: true };
 }
 
 function valueText(key: string, v: unknown): string {
@@ -260,6 +285,43 @@ export function draftProblem(draft: JobDraft, original: CronJobDetail | null): s
   return null;
 }
 
+/**
+ * Whether schedule text parses to a one-shot, as parse_schedule
+ * (cron/jobs.py) reads it: "in 30m" or an ISO timestamp. "every …", a bare
+ * duration, a day/time phrase and a cron expression recur. Loose: the gateway
+ * has the last word.
+ */
+export function scheduleIsOnce(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (t.startsWith('every ')) return false;
+  if (t.startsWith('in ')) return true;
+  return /^\d{4}-\d{2}-\d{2}/.test(t);
+}
+
+/**
+ * Whether saving this schedule also rewrites the job's repeat count. Hermes
+ * re-derives it when an edit flips once ↔ recurring and leaves it alone
+ * otherwise (cron/jobs.py _rederive_repeat_for_schedule_change): a one-shot's
+ * single run becomes "forever", a recurring job left at "forever" becomes once.
+ */
+export function repeatFollowsSchedule(original: CronJobDetail, draft: JobDraft): boolean {
+  const edits = jobEdits(original, draft);
+  if (edits.schedule === undefined) return false;
+  const kind = obj(original.raw.schedule).kind;
+  const wasOnce = typeof kind === 'string' ? kind === 'once' : scheduleIsOnce(original.scheduleText);
+  const nowOnce = scheduleIsOnce(edits.schedule);
+  if (wasOnce === nowOnce) return false;
+  const times = obj(original.raw.repeat).times ?? null;
+  return nowOnce ? times === null : times === 1;
+}
+
+/** The line that says what a save leaves alone. */
+export function keptLine(repeatFollows: boolean): string {
+  return repeatFollows
+    ? 'Settings this screen doesn’t edit stay as they are, except Repeat, which follows the new schedule (once or recurring).'
+    : 'Settings this screen doesn’t edit stay as they are.';
+}
+
 function quoted(text: string, max = 40): string {
   const one = text.replace(/\s+/g, ' ').trim();
   return `“${one.length > max ? `${one.slice(0, max - 1)}…` : one}”`;
@@ -296,7 +358,7 @@ export interface Confirm {
  */
 export function jobConfirm(
   action: JobAction,
-  ctx: { gateway: string; name: string; changes?: readonly string[]; paused?: boolean },
+  ctx: { gateway: string; name: string; changes?: readonly string[]; paused?: boolean; repeatFollows?: boolean },
 ): Confirm {
   const job = quoted(ctx.name);
   const list = (ctx.changes ?? []).map((c) => `• ${c}`).join('\n');
@@ -306,7 +368,7 @@ export function jobConfirm(
     case 'save':
       return {
         title: `Save changes on ${ctx.gateway}?`,
-        body: `${job}\n${list}\nSettings this screen doesn’t edit stay as they are.`,
+        body: `${job}\n${list}\n${keptLine(ctx.repeatFollows === true)}`,
         button: 'Save',
         destructive: false,
       };
@@ -457,13 +519,38 @@ export const UNAVAILABLE: Readonly<Record<JobAction | 'runs' | 'targets', string
 
 /**
  * Whether a refusal means the route itself is missing. Hermes answers an
- * unknown GET under /api/ with 404 "No such API endpoint", and a write to a
- * path only its catch-all GET serves with 405. A missing job is 404 "Job not
- * found", which is not a missing route.
+ * unknown GET under /api/ with 404 "No such API endpoint: /api/…"
+ * (web_server_dashboard.py), Starlette an unmatched path with "Not Found", and
+ * a write to a path only the catch-all GET serves with 405. Every other 404
+ * names something that is missing on a route that exists: "Job not found", or
+ * "Profile 'x' does not exist." (web_server_cron.py _cron_profile_home). A
+ * 404 with no detail (a proxy's page) reads as a missing route; the client
+ * words that as "… failed with HTTP 404."
  */
 export function routeMissing(status: number | undefined, message: string): boolean {
   if (status === 405) return true;
-  return status === 404 && !/job not found/i.test(message);
+  if (status !== 404) return false;
+  const m = message.trim();
+  return m === '' || /^no such api endpoint\b/i.test(m) || /^not found\.?$/i.test(m) || /failed with HTTP 404\.$/.test(m);
+}
+
+/**
+ * What to say when Run now did not come back with an answer. Hermes runs the
+ * job before it answers POST …/trigger (web_routers/cron.py
+ * _trigger_cron_job_sync), so a request that timed out or lost the connection
+ * after it was sent may have a run still going: that is not a refusal. 409 is
+ * "already running or claimed by another scheduler". `status` is the HTTP
+ * status, undefined when no answer arrived.
+ */
+export function runNowFailure(status: number | undefined, message: string, gateway: string): { title: string; body: string } {
+  if (status === 409) return { title: 'A run is already going', body: message ? `${gateway} didn’t start another run. It said: “${message}”` : `${gateway} didn’t start another run.` };
+  if (status === undefined || status === 502 || status === 503 || status === 504) {
+    return {
+      title: 'The run may still be going',
+      body: `Pocketgate asked ${gateway} to run this job but didn’t hear back. The run may still be working: pull to refresh in a minute to see it.`,
+    };
+  }
+  return { title: 'The gateway refused', body: message };
 }
 
 /** What the job screens use. Each call that changes the gateway is confirmed by the person first. */
@@ -475,6 +562,13 @@ export interface CronJobsSource {
   runs(ref: JobRef, limit?: number): Promise<JobRun[]>;
   /** Null when the gateway does not list targets. */
   deliveryTargets(profile: string | null): Promise<DeliveryTarget[] | null>;
+  /**
+   * One cheap read that tells whether this gateway's Hermes has the job
+   * routes that make changes: false when the route is missing (an older
+   * Hermes, D141), true otherwise, including when the read fails for another
+   * reason (the change itself then says what is wrong).
+   */
+  offersChanges(): Promise<boolean>;
   create(draft: JobDraft, profile?: string | null): Promise<CronJobDetail>;
   /** `updates` from jobEdits. */
   update(ref: JobRef, updates: Record<string, unknown>): Promise<CronJobDetail>;

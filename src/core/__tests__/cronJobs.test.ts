@@ -11,7 +11,12 @@ import {
   enabledChange,
   formatDuration,
   jobConfirm,
+  jobControls,
   jobEdits,
+  keptLine,
+  repeatFollowsSchedule,
+  runNowFailure,
+  scheduleIsOnce,
   parseJob,
   parseJobRuns,
   routeMissing,
@@ -20,7 +25,7 @@ import {
 } from '../cronJobs';
 import { DashboardClient } from '../dashboardClient';
 import { demoJobs } from '../demoServer';
-import type { FetchLike } from '../hermesClient';
+import { HermesError, type FetchLike } from '../hermesClient';
 
 /** A stored job as GET /api/cron/jobs/{id} returns it: the record plus the dashboard's annotations. */
 const RECORD = {
@@ -79,6 +84,22 @@ describe('a scheduled job', () => {
   it('reads a paused job as not enabled', () => {
     expect(parseJob({ ...RECORD, enabled: false, state: 'paused' })!.enabled).toBe(false);
     expect(parseJob({ ...RECORD, enabled: false, state: 'paused' })!.health).toBe('paused');
+  });
+});
+
+describe('a finished job', () => {
+  // How Hermes keeps a job that ran its last time (cron/jobs.py _complete_job_record).
+  const done = () => parseJob({ ...RECORD, enabled: false, state: 'completed', next_run_at: null, repeat: { times: 1, completed: 1 } })!;
+
+  it('reads as finished, not paused', () => {
+    expect(done().health).toBe('finished');
+    expect(done().enabled).toBe(false);
+  });
+
+  it('offers no Resume (Hermes answers 500), no Pause (409), no Run now and no on/off switch', () => {
+    expect(jobControls(done())).toEqual({ run: false, pause: false, resume: false, scheduleSwitch: false });
+    expect(jobControls(parseJob({ ...RECORD, enabled: false, state: 'paused' })!)).toEqual({ run: true, pause: false, resume: true, scheduleSwitch: true });
+    expect(jobControls(job())).toEqual({ run: true, pause: true, resume: false, scheduleSwitch: true });
   });
 });
 
@@ -154,6 +175,60 @@ describe('the Advanced section', () => {
   });
 });
 
+describe('a schedule edit that flips once and recurring', () => {
+  const once = () => parseJob({ ...RECORD, schedule: { kind: 'once', run_at: '2026-12-20T09:00:00+00:00', display: 'once in 30m' }, repeat: { times: 1, completed: 0 } })!;
+
+  it('reads schedule text as once or recurring the way parse_schedule does', () => {
+    expect(scheduleIsOnce('in 30m')).toBe(true);
+    expect(scheduleIsOnce('2026-12-20T09:00')).toBe(true);
+    expect(scheduleIsOnce('every 2h')).toBe(false);
+    expect(scheduleIsOnce('30m')).toBe(false);
+    expect(scheduleIsOnce('0 9 * * *')).toBe(false);
+    expect(scheduleIsOnce('weekdays at 9am')).toBe(false);
+  });
+
+  it('says Repeat follows the new schedule only when Hermes rewrites it', () => {
+    const j = job(); // recurring, repeat forever
+    expect(repeatFollowsSchedule(j, { ...draftOf(j), schedule: 'in 2h' })).toBe(true);
+    expect(repeatFollowsSchedule(j, { ...draftOf(j), schedule: 'every 2h' })).toBe(false);
+    expect(repeatFollowsSchedule(j, { ...draftOf(j), prompt: 'other' })).toBe(false);
+    // A recurring job with a finite count keeps it (Hermes changes only "forever").
+    const counted = parseJob({ ...RECORD, repeat: { times: 5, completed: 1 } })!;
+    expect(repeatFollowsSchedule(counted, { ...draftOf(counted), schedule: 'in 2h' })).toBe(false);
+    // Same kind, no flip: a recurring job set to run once keeps that count.
+    const single = parseJob({ ...RECORD, repeat: { times: 1, completed: 0 } })!;
+    expect(repeatFollowsSchedule(single, { ...draftOf(single), schedule: 'every 3h' })).toBe(false);
+    const o = once();
+    expect(repeatFollowsSchedule(o, { ...draftOf(o), schedule: 'every day at 8am' })).toBe(true);
+    expect(repeatFollowsSchedule(o, { ...draftOf(o), schedule: 'in 3h' })).toBe(false);
+  });
+
+  it('puts it in the save confirm', () => {
+    expect(jobConfirm('save', { gateway: 'Home', name: 'A', changes: ['Schedule: x → in 2h'], repeatFollows: true }).body).toContain(keptLine(true));
+    expect(keptLine(true)).toMatch(/except Repeat/);
+    expect(jobConfirm('save', { gateway: 'Home', name: 'A', changes: [] }).body).not.toMatch(/Repeat/);
+  });
+});
+
+describe('when Run now gets no plain answer', () => {
+  it('says a 409 means a run is already going', () => {
+    expect(runNowFailure(409, 'Job is already running or was claimed by another scheduler', 'Home').title).toBe('A run is already going');
+  });
+
+  it('says a lost connection or timeout may have left the run going, not that it was refused', () => {
+    for (const status of [undefined, 502, 503, 504]) {
+      const f = runNowFailure(status, 'Could not reach https://x.', 'Home');
+      expect(f.title).toBe('The run may still be going');
+      expect(f.body).toMatch(/refresh/);
+      expect(JSON.stringify(f)).not.toMatch(/refused/);
+    }
+  });
+
+  it('shows any other refusal as the gateway said it', () => {
+    expect(runNowFailure(400, 'Bad job', 'Home')).toEqual({ title: 'The gateway refused', body: 'Bad job' });
+  });
+});
+
 describe('confirms', () => {
   it('name the gateway and say what will change', () => {
     const j = job();
@@ -215,6 +290,17 @@ describe('a missing route', () => {
     expect(routeMissing(404, 'Not Found')).toBe(true);
     expect(routeMissing(404, 'Job not found')).toBe(false);
     expect(routeMissing(409, 'Job is already running')).toBe(false);
+  });
+
+  it('is not a 404 about a missing profile, or anything else named on a route that exists', () => {
+    expect(routeMissing(404, "Profile 'work' does not exist.")).toBe(false);
+    expect(routeMissing(404, 'Plugin not found')).toBe(false);
+  });
+
+  it('is a 404 with no detail, as the client words it', () => {
+    expect(routeMissing(404, '')).toBe(true);
+    expect(routeMissing(404, 'GET /api/cron/jobs/j1/runs failed with HTTP 404.')).toBe(true);
+    expect(routeMissing(undefined, '')).toBe(false);
   });
 });
 
@@ -320,10 +406,28 @@ describe('dashboard job calls', () => {
     await expect(jobs.create({ name: '', schedule: 'x', prompt: 'P', deliver: 'local', enabled: true })).rejects.toThrow('Field required');
   });
 
-  it('finds a job in the list on a gateway without the one-job route', async () => {
+  it('finds a job in the list on a gateway without the one-job route, marked as listed only', async () => {
     const jobs = dashboard({ 'GET /api/cron/jobs': { status: 200, body: [RECORD, { ...RECORD, id: 'j9' }] } }, []);
     expect((await jobs.get(REF))?.id).toBe('j1');
+    expect((await jobs.get(REF))?.listedOnly).toBe(true);
     expect(await jobs.get({ id: 'nope', profile: null })).toBeNull();
+  });
+
+  it('marks nothing as listed only when the one-job route answers', async () => {
+    const jobs = dashboard({ 'GET /api/cron/jobs/j1': { status: 200, body: RECORD } }, []);
+    expect((await jobs.get(REF))?.listedOnly).toBeUndefined();
+  });
+
+  it('probes once whether the gateway offers changes', async () => {
+    expect(await dashboard({ 'GET /api/cron/delivery-targets': { status: 200, body: { targets: [] } } }, []).offersChanges()).toBe(true);
+    expect(await dashboard({}, []).offersChanges()).toBe(false);
+    // A missing profile is not a missing route: the change itself will say what is wrong.
+    expect(await dashboard({ 'GET /api/cron/delivery-targets': { status: 404, body: { detail: "Profile 'x' does not exist." } } }, []).offersChanges()).toBe(true);
+  });
+
+  it('keeps a missing profile as the gateway’s words, not a hidden control', async () => {
+    const jobs = dashboard({ 'POST /api/cron/jobs/j1/pause': { status: 404, body: { detail: "Profile 'work' does not exist." } } }, []);
+    await expect(jobs.pause(REF)).rejects.not.toBeInstanceOf(ControlUnavailable);
   });
 
   it('reads delivery targets', async () => {
@@ -337,7 +441,7 @@ describe('dashboard job calls', () => {
 
 describe('demo jobs', () => {
   it('change in memory, keep advanced settings on an edit, and refuse bookkeeping fields', async () => {
-    const { source, rows } = demoJobs(() => 1_796_000_000);
+    const { source, rows } = demoJobs(() => 1_796_000_000, 0);
     const brief = (await source.get({ id: 'demo-brief', profile: null }))!;
     expect(advancedSettings(brief).length).toBeGreaterThan(3);
     const edited = await source.update(brief, jobEdits(brief, { ...draftOf(brief), prompt: 'Shorter.' }));
@@ -356,5 +460,32 @@ describe('demo jobs', () => {
     await source.remove(made);
     expect(await source.get(made)).toBeNull();
     expect(rows().map((r) => r.id)).not.toContain(made.id);
+  });
+});
+
+describe('demo job states', () => {
+  it('keeps the next run on a pause, as Hermes does', async () => {
+    const { source } = demoJobs(() => 1_796_000_000, 0);
+    const brief = (await source.get({ id: 'demo-brief', profile: null }))!;
+    expect(brief.nextRunAt).not.toBeNull();
+    expect((await source.pause(brief)).nextRunAt).toBe(brief.nextRunAt);
+  });
+
+  it('has a finished job, which refuses a pause with 409', async () => {
+    const { source } = demoJobs(() => 1_796_000_000, 0);
+    const done = (await source.get({ id: 'demo-once', profile: null }))!;
+    expect(done.health).toBe('finished');
+    await expect(source.pause(done)).rejects.toMatchObject({ status: 409 });
+    await expect(source.pause(done)).rejects.toBeInstanceOf(HermesError);
+  });
+
+  it('shows Run now as a working run until the answer, then finished', async () => {
+    const { source } = demoJobs(() => 1_796_000_000, 5);
+    const ref = { id: 'demo-brief', profile: null };
+    const answered = source.trigger(ref);
+    await Promise.resolve();
+    expect((await source.runs(ref))[0]!.status).toBe('working');
+    await answered;
+    expect((await source.runs(ref))[0]!.status).toBe('finished');
   });
 });

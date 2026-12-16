@@ -111,7 +111,7 @@ function Overview({ s, demo }: { s: ServerSource; demo: boolean }) {
           {jobList ? (
             <Stat
               label="Scheduled jobs"
-              value={`${jobList.filter((j) => j.health !== 'paused').length} active${jobList.some((j) => j.health === 'failed') ? ` · ${jobList.filter((j) => j.health === 'failed').length} failed` : ''}`}
+              value={`${jobList.filter((j) => j.health !== 'paused' && j.health !== 'finished').length} active${jobList.some((j) => j.health === 'failed') ? ` · ${jobList.filter((j) => j.health === 'failed').length} failed` : ''}`}
             />
           ) : null}
           {gw?.overall ? <Stat label="Health check" value={gw.overall} /> : null}

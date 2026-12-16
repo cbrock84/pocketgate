@@ -80,7 +80,8 @@ export interface UsageReport {
   tools: ToolUsage[];
 }
 
-export type JobHealth = 'ok' | 'failed' | 'paused' | 'unknown';
+/** `finished`: a one-shot or counted job that ran its last time (Hermes state "completed"). */
+export type JobHealth = 'ok' | 'failed' | 'paused' | 'finished' | 'unknown';
 
 export interface CronJob {
   id: string;
@@ -207,10 +208,13 @@ function timeOf(v: unknown): number | null {
 /** A job record's health, from its enabled flag, state and last status. */
 export function healthOf(o: Json): JobHealth {
   const state = str(o.state);
+  // Hermes retires a job that ran its last time as enabled: false, state "completed"
+  // (cron/jobs.py _complete_job_record): finished, not paused, and it cannot be resumed.
+  if (state === 'completed') return 'finished';
   if (o.enabled === false || o.paused === true || state === 'paused') return 'paused';
   const last = str(o.last_status);
   if (state === 'error' || last === 'error' || last === 'failed') return 'failed';
-  if (last === 'ok' || last === 'success' || state === 'scheduled' || state === 'completed') return 'ok';
+  if (last === 'ok' || last === 'success' || state === 'scheduled') return 'ok';
   return 'unknown';
 }
 

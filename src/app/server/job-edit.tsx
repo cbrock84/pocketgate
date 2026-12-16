@@ -1,5 +1,5 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Alert, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 
 import {
@@ -11,7 +11,10 @@ import {
   draftProblem,
   enabledChange,
   jobConfirm,
+  jobControls,
   jobEdits,
+  keptLine,
+  repeatFollowsSchedule,
   type CronJobDetail,
   type CronJobsSource,
   type DeliveryTarget,
@@ -58,17 +61,20 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
   const styles = useStyles();
   const server = useServerStyles();
   const [draft, setDraft] = useState<JobDraft>(original ? draftOf(original) : BLANK_DRAFT);
-  const [targets, setTargets] = useState<DeliveryTarget[] | null | undefined>(undefined);
+  // undefined while loading, null when the gateway has no such route, 'failed' when the read failed.
+  const [targets, setTargets] = useState<DeliveryTarget[] | null | 'failed' | undefined>(undefined);
   const [problem, setProblem] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // A confirm on screen or a save in flight: a second tap on Save stacks nothing.
+  const asking = useRef(false);
 
   useEffect(() => {
     let live = true;
     jobs.deliveryTargets(profile).then(
       (list) => live && setTargets(list),
-      () => live && setTargets(null),
+      () => live && setTargets('failed'),
     );
     return () => {
       live = false;
@@ -80,10 +86,17 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
     setProblem(null);
   };
   const settings = original ? advancedSettings(original) : [];
-  // The current value stays offered even when the gateway's list no longer names it (origin, a chat id).
-  const choices = targets ? [...(targets.some((x) => x.id === draft.deliver) ? [] : [{ id: draft.deliver, name: draft.deliver, ready: true }]), ...targets] : null;
+  const list = Array.isArray(targets) ? targets : null;
+  // The job's own target stays offered even when the gateway's list no longer names it (origin, a chat id),
+  // so it can be picked again after trying another.
+  const own = original ? (original.deliver ?? 'local') : BLANK_DRAFT.deliver;
+  const choices = list ? [...(!list.some((x) => x.id === own) ? [{ id: own, name: own, ready: true }] : []), ...list] : null;
+  // A finished job can't be paused or resumed, so it has no on/off switch.
+  const showSwitch = original ? jobControls(original).scheduleSwitch : true;
+  const repeatFollows = original ? repeatFollowsSchedule(original, draft) : false;
 
   const save = () => {
+    if (asking.current || saving) return;
     const stop = draftProblem(draft, original);
     if (stop) return setProblem(stop);
     const name = draft.name.trim() || draft.prompt.trim().slice(0, 50) || 'New job';
@@ -94,24 +107,46 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
     } else {
       changes = [`Schedule: ${draft.schedule.trim()}`, `Delivers to: ${draft.deliver.trim() || 'local'}`, ...(draft.enabled ? [] : ['Starts paused'])];
     }
-    const c = jobConfirm(original ? 'save' : 'create', { gateway: gatewayName, name: original?.name ?? name, changes });
-    Alert.alert(c.title, c.body, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: c.button, onPress: () => void commit() },
-    ]);
+    const c = jobConfirm(original ? 'save' : 'create', { gateway: gatewayName, name: original?.name ?? name, changes, repeatFollows });
+    asking.current = true;
+    const done = () => {
+      asking.current = false;
+    };
+    Alert.alert(
+      c.title,
+      c.body,
+      [
+        { text: 'Cancel', style: 'cancel', onPress: done },
+        {
+          text: c.button,
+          onPress: () => {
+            done();
+            void commit();
+          },
+        },
+      ],
+      { cancelable: true, onDismiss: done },
+    );
   };
 
+  const committing = useRef(false);
   const commit = async () => {
+    if (committing.current) return;
+    committing.current = true;
     setSaving(true);
     setRefusal(null);
     let step = original ? 'save' : 'create';
+    let fieldsSaved = false;
     try {
       if (!original) {
         await jobs.create(draft, profile);
       } else {
         const ref = { id: original.id, profile: original.profile ?? profile };
         const edits = jobEdits(original, draft);
-        if (Object.keys(edits).length > 0) await jobs.update(ref, edits);
+        if (Object.keys(edits).length > 0) {
+          await jobs.update(ref, edits);
+          fieldsSaved = true;
+        }
         const enable = enabledChange(original, draft);
         if (enable) {
           step = enable;
@@ -122,12 +157,13 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
       router.back();
     } catch (e) {
       haptic.error();
-      const saved = step === 'pause' || step === 'resume' ? `Your other changes were saved. ` : '';
+      const saved = fieldsSaved ? 'Your other changes were saved. ' : '';
       if (e instanceof ControlUnavailable) {
         if (step === 'save' || step === 'create') setUnavailable(e.message);
         else setRefusal(`${saved}${e.message}`);
       } else setRefusal(`${saved}${(e as Error).message}`);
     } finally {
+      committing.current = false;
       setSaving(false);
     }
   };
@@ -175,13 +211,17 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
             style={[styles.input, styles.prompt]}
           />
         </Field>
-        <View style={styles.switchRow}>
-          <View style={{ flex: 1, gap: 2 }}>
-            <Text style={styles.label}>Runs on its schedule</Text>
-            <Text style={server.small}>{draft.enabled ? 'On.' : 'Paused until you turn this on.'}</Text>
+        {showSwitch ? (
+          <View style={styles.switchRow}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.label}>Runs on its schedule</Text>
+              <Text style={server.small}>{draft.enabled ? 'On.' : 'Paused until you turn this on.'}</Text>
+            </View>
+            <Switch accessibilityLabel="Runs on its schedule" value={draft.enabled} onValueChange={(on) => set({ enabled: on })} trackColor={{ true: t.accent, false: t.border }} />
           </View>
-          <Switch accessibilityLabel="Runs on its schedule" value={draft.enabled} onValueChange={(on) => set({ enabled: on })} trackColor={{ true: t.accent, false: t.border }} />
-        </View>
+        ) : (
+          <Text style={server.small}>This job has finished its runs, so it can’t be paused or resumed.</Text>
+        )}
       </Card>
 
       <Card title="Delivers to">
@@ -208,10 +248,14 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
         {choices && choices.some((c) => c.id === draft.deliver && !c.ready) ? (
           <Text style={server.small}>This platform has no home channel set for scheduled jobs on the gateway, so delivery may fail.</Text>
         ) : null}
-        {targets === null ? (
+        {targets === null || targets === 'failed' ? (
           <>
             <Stat label="Delivery" value={draft.deliver || 'local'} />
-            <Text style={server.small}>This gateway doesn’t list where jobs can deliver, so delivery stays as it is.</Text>
+            <Text style={server.small}>
+              {targets === null
+                ? 'This gateway doesn’t list where jobs can deliver, so delivery stays as it is.'
+                : 'Couldn’t load where jobs can deliver, so delivery stays as it is. Open this screen again to retry.'}
+            </Text>
           </>
         ) : null}
       </Card>
@@ -220,7 +264,11 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
         <Card title="Advanced">
           {settings.length > 0 ? <SettingsList rows={settings} /> : null}
           <Text style={server.small}>
-            {settings.length > 0 ? 'These are kept as they are when you save. Change them on the gateway.' : 'Every other setting uses the gateway’s defaults, and stays that way when you save.'}
+            {repeatFollows
+              ? keptLine(true)
+              : settings.length > 0
+                ? 'These are kept as they are when you save. Change them on the gateway.'
+                : 'Every other setting uses the gateway’s defaults, and stays that way when you save.'}
           </Text>
         </Card>
       ) : (

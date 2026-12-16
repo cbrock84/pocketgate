@@ -7,7 +7,7 @@ import { Button } from '../../ui/Button';
 import { Card, DemoNote, Loading, Notice, ServerPage, Stat, usePoll, useServerSource, useServerStyles } from '../../ui/serverKit';
 import { font, useTheme } from '../../ui/theme';
 
-const HEALTH: Record<CronJob['health'], string> = { ok: 'OK', failed: 'Failed', paused: 'Paused', unknown: 'Not run yet' };
+const HEALTH: Record<CronJob['health'], string> = { ok: 'OK', failed: 'Failed', paused: 'Paused', finished: 'Finished', unknown: 'Not run yet' };
 
 /** Scheduled jobs and gateway health (D43). */
 export default function ServerActivity() {
@@ -25,6 +25,9 @@ export default function ServerActivity() {
     }, [reloadJobs]),
   );
   const editable = !!server?.jobs;
+  // One cheap read: an older Hermes lists jobs but has no routes to change them (D141), so New job stays hidden.
+  const [changes] = usePoll(() => (server?.jobs ? server.jobs.offersChanges() : Promise.resolve(false)), null, [server]);
+  const canAdd = editable && changes.status === 'ok' && changes.value;
 
   if (!server) return <ServerPage><Notice title="Not available in Basic mode" body="Activity comes from the Hermes dashboard." /></ServerPage>;
 
@@ -82,7 +85,7 @@ export default function ServerActivity() {
           })}
         </Card>
       ) : null}
-      {list && editable ? <Button label="New job" variant="secondary" onPress={() => router.push('/server/job-edit')} /> : null}
+      {list && canAdd ? <Button label="New job" variant="secondary" onPress={() => router.push('/server/job-edit')} /> : null}
       {jobs.status === 'ok' && !list ? <Notice title="Not available" body="This Hermes version does not list scheduled jobs." /> : null}
     </ServerPage>
   );

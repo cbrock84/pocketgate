@@ -16,6 +16,7 @@ import {
   type CronJobsSource,
   type JobRef,
 } from './cronJobs';
+import { HermesError } from './hermesClient';
 import { parseCronJobs, parseStatus, parseSystemStats, parseUsage, type ServerSource } from './serverStats';
 
 const GiB = 1024 ** 3;
@@ -94,6 +95,9 @@ export function demoServer(now: () => number): ServerSource {
 
 type Json = Record<string, unknown>;
 
+/** How long a demo Run now works before it finishes. */
+export const DEMO_RUN_MS = 3000;
+
 /**
  * Demo scheduled jobs, held in memory and changed in memory: every change the
  * screens make works offline and is gone when the app closes. Records carry
@@ -101,7 +105,7 @@ type Json = Record<string, unknown>;
  * section has something to show, and an update refuses any field outside
  * Hermes's updatable set, as the gateway does.
  */
-export function demoJobs(now: () => number): { rows(): Json[]; source: CronJobsSource } {
+export function demoJobs(now: () => number, runMs = DEMO_RUN_MS): { rows(): Json[]; source: CronJobsSource } {
   const t0 = now();
   const iso = (secs: number) => new Date(secs * 1000).toISOString();
   const jobs: Json[] = [
@@ -125,6 +129,13 @@ export function demoJobs(now: () => number): { rows(): Json[]; source: CronJobsS
       enabled: false, state: 'paused', paused_at: iso(t0 - 3 * 86400), last_status: 'ok', last_run_at: iso(t0 - 9 * 86400),
       deliver: 'local', script: 'scripts/repo_digest.py', context_from: ['demo-brief'], enabled_toolsets: [], profile: 'default',
     },
+    {
+      id: 'demo-once', name: 'Renew passport reminder', prompt: 'Remind me to send the passport renewal form.',
+      schedule: { kind: 'once', run_at: iso(t0 - 2 * 86400), display: 'once at the start of the week' }, schedule_display: 'once at the start of the week',
+      // How Hermes keeps a job that ran its last time (cron/jobs.py _complete_job_record).
+      enabled: false, state: 'completed', next_run_at: null, last_status: 'ok', last_run_at: iso(t0 - 2 * 86400),
+      deliver: 'telegram', repeat: { times: 1, completed: 1 }, profile: 'default',
+    },
   ];
   const runs: Record<string, Json[]> = {
     'demo-brief': [0, 1, 2, 3].map((d) => ({
@@ -134,6 +145,9 @@ export function demoJobs(now: () => number): { rows(): Json[]; source: CronJobsS
     'demo-inbox': [
       { id: 'demo-inbox-run-0', source: 'cron', title: 'Inbox triage · now', started_at: t0 - 41 * 60, ended_at: t0 - 41 * 60 + 95, is_active: false },
       { id: 'cron_output:demo-inbox:1', source: 'cron_output', title: 'FAILED · The mail account refused the sign-in.', preview: 'The mail account refused the sign-in.', started_at: t0 - 161 * 60, ended_at: t0 - 161 * 60 },
+    ],
+    'demo-once': [
+      { id: 'cron_output:demo-once:0', source: 'cron_output', title: 'Reminder sent', preview: 'Send the passport renewal form today.', started_at: t0 - 2 * 86400, ended_at: t0 - 2 * 86400 + 6 },
     ],
     'demo-digest': [
       { id: 'cron_output:demo-digest:0', source: 'cron_output', title: '3 repositories changed', preview: 'pocketgate: 14 commits. notes: 2 commits. site: 1 commit.', started_at: t0 - 9 * 86400, ended_at: t0 - 9 * 86400 },
@@ -168,6 +182,7 @@ export function demoJobs(now: () => number): { rows(): Json[]; source: CronJobsS
           { id: 'discord', name: 'Discord', home_target_set: false },
         ],
       }),
+    offersChanges: async () => true,
     create: async (draft) => {
       made += 1;
       const body = createBody(draft);
@@ -197,7 +212,9 @@ export function demoJobs(now: () => number): { rows(): Json[]; source: CronJobsS
     },
     pause: async (ref) => {
       const job = find(ref);
-      Object.assign(job, { enabled: false, state: 'paused', paused_at: iso(now()), next_run_at: null });
+      // Hermes refuses to pause a finished job with 409 and keeps next_run_at on a pause (cron/jobs.py pause_job).
+      if (job.state === 'completed') throw new HermesError(`Cannot pause '${String(job.name)}': it has finished and has no scheduled runs left.`, 409);
+      Object.assign(job, { enabled: false, state: 'paused', paused_at: iso(now()) });
       return parsed(job);
     },
     resume: async (ref) => {
@@ -209,10 +226,13 @@ export function demoJobs(now: () => number): { rows(): Json[]; source: CronJobsS
       const job = find(ref);
       const at = now();
       // Hermes resumes a paused job it is asked to run now (cron/jobs.py claim_job_for_fire, force).
-      Object.assign(job, { enabled: true, state: 'scheduled', paused_at: null, last_run_at: iso(at), last_status: 'ok' });
-      (runs[ref.id] ??= []).unshift({
-        id: `${ref.id}-run-now-${at}`, source: 'cron_output', title: 'Demo run', preview: 'Demo run: finished. Nothing was sent anywhere.', started_at: at, ended_at: at,
-      });
+      Object.assign(job, { enabled: true, state: 'scheduled', paused_at: null });
+      const run: Json = { id: `${ref.id}-run-now-${at}`, source: 'cron', title: `${String(job.name)} · demo run`, started_at: at, is_active: true };
+      (runs[ref.id] ??= []).unshift(run);
+      // Hermes answers once the run is over; the demo's run takes a few seconds, shown as working until then.
+      await new Promise((done) => setTimeout(done, runMs));
+      Object.assign(run, { source: 'cron_output', title: 'Demo run', preview: 'Demo run: finished. Nothing was sent anywhere.', ended_at: now(), is_active: false });
+      Object.assign(job, { last_run_at: iso(at), last_status: 'ok' });
       return parsed(job);
     },
     cancel: async (ref) => {

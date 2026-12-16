@@ -493,7 +493,8 @@ export class DashboardClient implements Gateway {
         if (routeMissing(e.status, e.message)) {
           // An older Hermes lists jobs but has no route for one: the list carries the whole record.
           const all = (await this.optional('/api/cron/jobs', parseJobList)) ?? [];
-          return all.find((j) => j.id === ref.id) ?? null;
+          const found = all.find((j) => j.id === ref.id);
+          return found ? { ...found, listedOnly: true } : null;
         }
         if (e.status === 404) return null;
         throw e;
@@ -507,6 +508,16 @@ export class DashboardClient implements Gateway {
       } catch (e) {
         if (e instanceof HermesError && routeMissing(e.status, e.message)) return null;
         throw e;
+      }
+    },
+    // delivery-targets sits beside the write routes in Hermes 1.0's web_routers/cron.py and is the cheapest
+    // of them to read. That an older Hermes lacks all of them together is assumed: 0.23.6 was not read.
+    offersChanges: async () => {
+      try {
+        await this.request('GET', '/api/cron/delivery-targets');
+        return true;
+      } catch (e) {
+        return !(e instanceof HermesError && routeMissing(e.status, e.message));
       }
     },
     create: (draft, profile) => this.cronCall('create', 'POST', `/api/cron/jobs${profileQuery(profile)}`, createBody(draft), (b) => this.returnedJob(b)),
