@@ -5,6 +5,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 
 import { agentLine, type Agent } from '../core/agents';
 import { shortWhen } from '../core/dayGroups';
+import { oneAtATime } from '../core/uiRules';
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { haptic } from '../ui/haptics';
 import { Loading, Notice, ServerPage, usePoll, useServerStyles } from '../ui/serverKit';
@@ -21,7 +22,15 @@ export default function AgentsScreen() {
   const { state } = useGatewayContext();
   const gateway = state.status === 'ready' ? state.gateway : null;
   const demo = state.status === 'ready' && state.profile.mode === 'demo';
-  if (!gateway?.agents) {
+  // Until the gateway is open, it is not known whether it has agents: say it is loading, not that it has none.
+  if (!gateway) {
+    return (
+      <ServerPage>
+        <Loading label="Loading agents" />
+      </ServerPage>
+    );
+  }
+  if (!gateway.agents) {
     return (
       <ServerPage>
         <Notice title="Not available with the API server" body="Agents come from the Hermes dashboard. Add this gateway again with its dashboard address to see them." />
@@ -36,17 +45,23 @@ function AgentList({ demo }: { demo: boolean }) {
   const server = useServerStyles();
   const { state } = useGatewayContext();
   const gateway = state.status === 'ready' ? state.gateway : null;
+  const chats = state.status === 'ready' ? state.chats : null;
   const focused = useIsFocused();
   const [loaded, reload] = usePoll(() => gateway!.agents!(), POLL_MS, [gateway], focused);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // A second tap before the first one's render lands must not open (or make) a second chat: state alone is too late.
+  const [once] = useState(oneAtATime);
 
-  const run = async (agent: Agent, fresh: boolean) => {
-    if (!gateway || busy) return;
+  const run = (agent: Agent, fresh: boolean) => once.run(() => go(agent, fresh));
+
+  const go = async (agent: Agent, fresh: boolean) => {
+    if (!gateway || !chats) return;
     setBusy(agent.name);
     setError(null);
     try {
-      const id = fresh ? (await gateway.newAgentChat!(agent)).id : await gateway.openAgentChat!(agent);
+      // New chat is the home agent's only, and goes through the chat store, so it gets the gateway's starting instruction (D148).
+      const id = fresh && agent.isHome ? (await chats.createChat()).id : await gateway.openAgentChat!(agent);
       haptic.light();
       // Until the agent's reply names the chat, it shows as the agent.
       router.push({ pathname: '/chat/[id]', params: { id, title: agent.label } });

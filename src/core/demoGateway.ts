@@ -55,6 +55,8 @@ interface DemoSession {
   compressedAt?: number;
   /** An agent's chat (D150): left out of Chats, which shows the default profile's chats only, as Hermes's does. */
   agentChat?: true;
+  /** The agent this chat belongs to when it is not the default one (D150). */
+  agent?: string;
 }
 
 class Cancelled extends Error {}
@@ -219,6 +221,7 @@ export class DemoGateway implements Gateway {
       ],
       turns: 1,
       agentChat: true,
+      agent: 'research',
     });
     this.agentChats.set('research', research);
     for (const job of JOB_SEED) {
@@ -274,11 +277,14 @@ export class DemoGateway implements Gateway {
     return found.sort((a, b) => (b.lastActive ?? 0) - (a.lastActive ?? 0));
   }
 
-  async createSession(title?: string): Promise<SessionSummary> {
+  async createSession(title?: string, like?: string): Promise<SessionSummary> {
+    // Made like another chat: with that chat's agent (D150).
+    const agent = like ? this.sessions.find((s) => s.summary.id === like)?.agent : undefined;
     const session: DemoSession = {
       summary: { id: `demo-${this.nextId++}`, title: title ?? null, preview: null, lastActive: this.now(), messageCount: 0 },
       messages: [],
       turns: 0,
+      ...(agent ? { agent, agentChat: true as const } : {}),
     };
     this.sessions.push(session);
     return { ...session.summary };
@@ -318,7 +324,7 @@ export class DemoGateway implements Gateway {
       kept.push({ ...m });
     }
     const title = `${source.summary.title ?? 'Chat'} (edited)`;
-    const created = await this.createSession(title);
+    const created = await this.createSession(title, sessionId);
     const session = this.find(created.id);
     session.messages = kept;
     session.turns = source.turns;
@@ -436,16 +442,15 @@ export class DemoGateway implements Gateway {
     const known = this.agentChats.get(agent.name);
     if (known && this.sessions.some((s) => s.summary.id === known)) return known;
     const made = await this.createSession();
-    this.find(made.id).agentChat = true;
+    const session = this.find(made.id);
+    session.agentChat = true;
+    if (!agent.isHome) session.agent = agent.name;
     this.agentChats.set(agent.name, made.id);
     return made.id;
   }
 
-  async newAgentChat(agent: Agent): Promise<SessionSummary> {
-    const made = await this.createSession();
-    // The default agent's new chats show in Chats; another agent's stay in its own profile.
-    if (!agent.isHome) this.find(made.id).agentChat = true;
-    return made;
+  agentOf(sessionId: string): string | null {
+    return this.sessions.find((s) => s.summary.id === sessionId)?.agent ?? null;
   }
 
   /** Two sample profiles; the demo's chats belong to the default one. */

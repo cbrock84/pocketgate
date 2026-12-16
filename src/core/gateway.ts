@@ -132,7 +132,11 @@ export interface Gateway {
    * `listSessions` leaves out. Absent on a gateway with no such listing (Basic, the API server).
    */
   listJobResults?(): Promise<SessionSummary[]>;
-  createSession(title?: string): Promise<SessionSummary>;
+  /**
+   * A new chat. `like` names a chat it is made from (Edit as a new chat or Regenerate on a first message):
+   * the new one is made with that chat's agent and stays bound to it (D150). The API server ignores it.
+   */
+  createSession(title?: string, like?: string): Promise<SessionSummary>;
   renameSession(id: string, title: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
   getMessages(sessionId: string): Promise<HistoryMessage[]>;
@@ -241,8 +245,13 @@ export interface Gateway {
    * every call for that chat names the agent's profile (D150).
    */
   openAgentChat?(agent: Agent): Promise<string>;
-  /** A new chat with an agent, in its profile. */
-  newAgentChat?(agent: Agent): Promise<SessionSummary>;
+  /**
+   * The agent a chat belongs to when it is not the gateway's own (D150), or null. Such a chat offers no
+   * Branch, Edit as a new chat, Regenerate as a new chat or Rename: Chats lists only the gateway's own
+   * agent's chats, so a copy could not be found again, and a rename would change the title Hermes finds
+   * the agent's chat by.
+   */
+  agentOf?(sessionId: string): string | null;
   /** One folder inside the chat's folder; `rel` "" is the folder itself. Read-only. */
   listFolder?(sessionId: string, rel: string): Promise<FolderEntry[]>;
   /** A file inside the chat's folder, as text, or a note that it is binary. */

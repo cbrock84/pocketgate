@@ -67,11 +67,16 @@ describe('findBannedWords', () => {
     expect(findBannedWords(`const t = 'Ask a bot';`)).toHaveLength(1);
   });
 
-  it('lets through only Hermes’s wire title for an agent’s ongoing chat, as a whole literal (D150)', () => {
-    expect(findBannedWords(`const t = 'Bot Chat';`, false)).toEqual([]);
-    expect(findBannedWords(`const t = 'Open Bot Chat';`, false)).toHaveLength(1);
-    expect(findBannedWords(`const t = 'Bot Chat with you';`, false)).toHaveLength(1);
-    expect(findBannedWords(`const t = 'Bots';`, false)).toHaveLength(1);
+  it('lets through only Hermes’s wire title for an agent’s ongoing chat, as a whole literal, in src/core/agents.ts alone (D150)', () => {
+    const agents = 'src/core/agents.ts';
+    expect(findBannedWords(`const t = 'Bot Chat';`, false, agents)).toEqual([]);
+    expect(findBannedWords(`const t = 'Open Bot Chat';`, false, agents)).toHaveLength(1);
+    expect(findBannedWords(`const t = 'Bot Chat with you';`, false, agents)).toHaveLength(1);
+    expect(findBannedWords(`const t = 'Bots';`, false, agents)).toHaveLength(1);
+    // Anywhere else, even the whole literal is flagged.
+    expect(findBannedWords(`const t = 'Bot Chat';`, false, 'src/core/dashboardClient.ts')).toHaveLength(1);
+    expect(findBannedWords(`const t = 'Bot Chat';`, true, 'src/app/agents.tsx')).toHaveLength(1);
+    expect(findBannedWords(`const t = 'Bot Chat';`, false)).toHaveLength(1);
   });
 });
 

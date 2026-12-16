@@ -271,19 +271,20 @@ export function sameConnection(current: SavedGateway | 'demo' | null, next: Gate
 /**
  * The plain-storage keys that hold one gateway's chats-side data on the
  * phone: unsent drafts (D22), Done marks (D87), pins (1.2.x), read marks
- * for Unread (1.3, D109), and the starting instruction with each new chat's
- * copy of it (1.4, D148). Each name carries the gateway id, so two gateways
+ * for Unread (1.3, D109), the starting instruction with each new chat's
+ * copy of it (1.4, D148), and which agent each of its chats belongs to (1.4, D150). Each name carries the gateway id, so two gateways
  * never read each other's, and forgetting a gateway removes them all. The
  * names are the ones earlier builds wrote; changing one would orphan what is
  * saved. New keys are added, never renamed.
  */
-export function gatewayDataKeys(gatewayId: string): { drafts: string; done: string; pins: string; seen: string; start: string } {
+export function gatewayDataKeys(gatewayId: string): { drafts: string; done: string; pins: string; seen: string; start: string; agents: string } {
   return {
     drafts: `pocketgate.drafts.${gatewayId}`,
     done: `pocketgate.done.${gatewayId}`,
     pins: `pocketgate.pins.${gatewayId}`,
     seen: `pocketgate.seen.${gatewayId}`,
     start: `pocketgate.start.${gatewayId}`,
+    agents: `pocketgate.agents.${gatewayId}`,
   };
 }
 

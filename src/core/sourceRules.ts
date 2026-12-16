@@ -97,16 +97,16 @@ export function findSmallTargets(source: string, min = MIN_TAP): SourceFinding[]
  * running Hermes is the person's gateway, never their "server" or "host",
  * except in the phrases listed in `allowed`.
  */
-export const BANNED_WORDS: readonly { word: RegExp; use: string; allowed: RegExp[] }[] = [
+export const BANNED_WORDS: readonly { word: RegExp; use: string; allowed: RegExp[]; allowedIn?: { file: string; phrase: RegExp }[] }[] = [
   {
     word: /\bservers?\b/i,
     use: 'gateway',
     allowed: [/\bAPI server\b/i, /\bPocketgate server\b/i, /\bntfy server\b/i, /\bspeech server\b/i],
   },
   { word: /\bhosts?\b/i, use: 'gateway', allowed: [/\blocalhost\b/i, /\bhost ?names?\b/i, /\bhost=/i] },
-  // The one exception: Hermes's wire title for a profile's ongoing chat, as a whole literal, used only to
-  // find that chat and keep its title off screen (src/core/agents.ts, D150). Never shown.
-  { word: /\bbots?\b/i, use: 'agent', allowed: [/^Bot Chat$/] },
+  // The one exception: Hermes's wire title for a profile's ongoing chat, as a whole literal, in the one file
+  // that uses it to find that chat and keep its title off screen (src/core/agents.ts, D150). Never shown.
+  { word: /\bbots?\b/i, use: 'agent', allowed: [], allowedIn: [{ file: 'src/core/agents.ts', phrase: /^Bot Chat$/ }] },
 ];
 
 /** Text a person reads: string literals and, in a .tsx file, JSX text, with import paths left out. */
@@ -128,8 +128,9 @@ function readableText(source: string, jsxFile: boolean): { text: string; index: 
   return out;
 }
 
-/** Banned words found in text people read. */
-export function findBannedWords(source: string, jsxFile = true): SourceFinding[] {
+/** Banned words found in text people read. `file` is the path from the repository root, for exceptions kept to one file. */
+export function findBannedWords(source: string, jsxFile = true, file?: string): SourceFinding[] {
+  const where = file?.replace(/\\/g, '/');
   const out: SourceFinding[] = [];
   for (const { text, index } of readableText(source, jsxFile)) {
     // Identifiers, paths, URLs and keys are not prose.
@@ -137,6 +138,7 @@ export function findBannedWords(source: string, jsxFile = true): SourceFinding[]
     for (const rule of BANNED_WORDS) {
       let rest = text;
       for (const ok of rule.allowed) rest = rest.replace(new RegExp(ok.source, 'gi'), '');
+      for (const ok of rule.allowedIn ?? []) if (ok.file === where) rest = rest.replace(new RegExp(ok.phrase.source, 'g'), '');
       const hit = rule.word.exec(rest);
       if (hit) out.push({ line: lineAt(source, index), message: `"${hit[0]}" in "${text.trim().slice(0, 60)}": say "${rule.use}"` });
     }

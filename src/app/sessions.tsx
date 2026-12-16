@@ -797,7 +797,10 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     ) : (
     <SessionRow
       item={item}
-      menu={rowMenu(rowActions(gatewayId ?? openId, openId), { pinned, muted: chats.marks.mutedUntil(item.id) !== null, besideRoom: canOpenBeside(split, item.id, besidePossible) })}
+      // A chat with an agent other than the gateway's own keeps its title: Hermes finds that agent's chat by it (D150).
+      menu={rowMenu(rowActions(gatewayId ?? openId, openId), { pinned, muted: chats.marks.mutedUntil(item.id) !== null, besideRoom: canOpenBeside(split, item.id, besidePossible) }).filter(
+        (id) => id !== 'rename' || chats.canCopyOrRename(item.id),
+      )}
       pinned={pinned}
       host={host?.text}
       title={titleOf(item.id)}

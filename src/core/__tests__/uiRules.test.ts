@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { gaugeSize, latestOnly, MAX_NAME_LENGTH, pollFailed, renameValue, sessionRowLabel, shareOf } from '../uiRules';
+import { gaugeSize, latestOnly, oneAtATime, MAX_NAME_LENGTH, pollFailed, renameValue, sessionRowLabel, shareOf } from '../uiRules';
 
 describe('latestOnly', () => {
   it('lets a lone request write', () => {
@@ -24,6 +24,25 @@ describe('latestOnly', () => {
     guard.cancel();
     expect(inFlight()).toBe(false);
     expect(guard.begin()()).toBe(true);
+  });
+});
+
+describe('oneAtATime (Agents, D150)', () => {
+  it('refuses a second tap while the first one runs, and takes the next once it ends, even after a failure', async () => {
+    const once = oneAtATime();
+    let release!: () => void;
+    let runs = 0;
+    const first = once.run(() => {
+      runs += 1;
+      return new Promise<string>((r) => (release = () => r('opened')));
+    });
+    expect(once.busy).toBe(true);
+    expect(await once.run(async () => (runs += 1))).toBeUndefined();
+    release();
+    expect(await first).toBe('opened');
+    expect(runs).toBe(1);
+    await expect(once.run(() => Promise.reject(new Error('no')))).rejects.toThrow('no');
+    expect(await once.run(async () => 'again')).toBe('again');
   });
 });
 
