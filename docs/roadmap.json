@@ -149,7 +149,7 @@
       "version": "Android",
       "title": "At home on Android",
       "status": "planned",
-      "summary": "Android behavior done properly, alongside 1.4. Checked on an Android 16 emulator, not run on a phone; anything on the lock screen or in alert buttons waits for a tester's report from a real phone before it reaches everyone.",
+      "summary": "Android behavior done properly, alongside 1.4. Checked on an Android 16 emulator, not run on a phone.",
       "items": [
         { "title": "Share text, links, photos and files into Pocketgate from any app: pick the gateway and chat, and it lands as a draft that never sends by itself", "status": "planned" },
         { "title": "Alert channels you can tune in Android settings, with Deny, the question's answers and a reply field in the alert (never Allow)", "status": "planned" },
