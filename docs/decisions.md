@@ -792,7 +792,7 @@ Rejected: keeping the roadmap's wording (it promises a mode Hermes does not have
 
 ## D127. The Android version is its own milestone, "At home on Android", started beside 1.4
 
-2026-12-16, Fable council recommendation (two of three seats; the safety seat preferred after 1.4), owner card pending. Tier 1 of D126 touches native modules, config plugins and Android-only UI, not 1.4's gateway work, so the two can run side by side. The milestone label is "Android", not a number, so it does not imply an order. Rejected: folding it into 1.6 (1.6 is worded for iPhone surfaces and would wait behind 1.5); starting after 1.4 (delays the version Chris asked to start soon, for no shared work).
+2026-12-16, Chris's card: option A, the council's recommendation (two of three seats; the safety seat preferred after 1.4). Tier 1 of D126 touches native modules, config plugins and Android-only UI, not 1.4's gateway work, so the two can run side by side. The milestone label is "Android", not a number, so it does not imply an order. Rejected: folding it into 1.6 (1.6 is worded for iPhone surfaces and would wait behind 1.5); starting after 1.4 (delays the version Chris asked to start soon, for no shared work).
 
 ## D128. Bot names in the Android launcher and share sheet only if turned on per gateway
 
