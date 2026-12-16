@@ -1,5 +1,6 @@
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { admit, sizeLabel } from '../core/attachmentRules';
@@ -33,6 +34,20 @@ export default function ShareScreen() {
   const [recent, setRecent] = useState<SessionSummary[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Leaving by Back drops the share like Cancel; leaving for Connect keeps it, to come back once connected.
+  const toConnect = useRef(false);
+  useEffect(
+    () => () => {
+      if (!toConnect.current) clearShare();
+    },
+    [],
+  );
+  // Back from Connect without connecting: Back from here drops the share again.
+  useFocusEffect(
+    useCallback(() => {
+      toConnect.current = false;
+    }, []),
+  );
 
   useEffect(() => {
     if (!ready) return;
@@ -128,7 +143,13 @@ export default function ShareScreen() {
       {!ready ? (
         <View style={styles.block}>
           <Text style={styles.body}>Connect to a gateway first. What you shared waits here until you do.</Text>
-          <Button label="Connect" onPress={() => router.push('/connect')} />
+          <Button
+            label="Connect"
+            onPress={() => {
+              toConnect.current = true;
+              router.push('/connect');
+            }}
+          />
           <Button label="Cancel" variant="secondary" onPress={cancel} />
         </View>
       ) : (

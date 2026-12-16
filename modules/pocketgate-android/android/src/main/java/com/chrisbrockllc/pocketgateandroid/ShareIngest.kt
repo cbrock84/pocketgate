@@ -4,7 +4,6 @@ import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
 import java.io.File
 import java.util.UUID
@@ -28,13 +27,14 @@ internal object ShareIngest {
 
   fun from(intent: Intent?): Pending? {
     if (intent == null) return null
+    // Reopened from recent apps after the process died: the system hands back the original share. It was used then.
+    if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
     val action = intent.action
     if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return null
     val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.take(MAX_TEXT)
     val subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT)?.toString()?.take(500)
     val uris = LinkedHashSet<Uri>()
     if (action == Intent.ACTION_SEND) streamExtra(intent)?.let { uris.add(it) } else uris.addAll(streamList(intent))
-    intent.clipData?.let { clip -> for (i in 0 until clip.itemCount) clip.getItemAt(i).uri?.let { uris.add(it) } }
     intent.action = TAKEN
     intent.removeExtra(Intent.EXTRA_TEXT)
     intent.removeExtra(Intent.EXTRA_STREAM)
@@ -42,15 +42,13 @@ internal object ShareIngest {
     return Pending(text, subject, uris.toList(), intent.type)
   }
 
+  // The untyped getters: the typed ones added in Android 13 throw on some Android 13 builds.
   @Suppress("DEPRECATION")
-  private fun streamExtra(intent: Intent): Uri? =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-    else intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
+  private fun streamExtra(intent: Intent): Uri? = intent.getParcelableExtra<android.os.Parcelable>(Intent.EXTRA_STREAM) as? Uri
 
   @Suppress("DEPRECATION")
   private fun streamList(intent: Intent): List<Uri> =
-    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-    else intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)) ?: emptyList()
+    intent.getParcelableArrayListExtra<android.os.Parcelable>(Intent.EXTRA_STREAM)?.mapNotNull { it as? Uri } ?: emptyList()
 
   /** Copies the files and returns `{ text, subject, files: [{ path, name, mime, bytes }], refused: [{ name, reason }] }`. */
   fun copy(context: Context, p: Pending): Map<String, Any?> {
@@ -96,10 +94,14 @@ internal object ShareIngest {
     return mapOf("text" to p.text, "subject" to p.subject, "files" to files, "refused" to refused)
   }
 
+  /** True for an address served by one of Pocketgate's own providers (or with no authority at all). */
   private fun ownAuthority(context: Context, uri: Uri): Boolean {
     val authority = uri.authority ?: return true
-    val owner = try { context.packageManager.resolveContentProvider(authority, 0)?.packageName } catch (e: Exception) { null }
-    return owner == null || owner == context.packageName
+    val own = try {
+      @Suppress("DEPRECATION")
+      context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_PROVIDERS).providers
+    } catch (e: Exception) { return true }
+    return own?.any { p -> p.authority?.split(";")?.contains(authority) == true } == true
   }
 
   private fun displayName(context: Context, uri: Uri): String? =

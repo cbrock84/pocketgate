@@ -7,7 +7,7 @@
  */
 import { Directory, File, Paths } from 'expo-file-system';
 import { router, usePathname } from 'expo-router';
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
 
 import { hasShare, onShare, takeShare, type SharedPayload } from '../../modules/pocketgate-android';
@@ -94,6 +94,8 @@ export function useHeldShare(): SharedPayload | null {
 export function useShareInbox(mounted: boolean, ready: boolean): void {
   const path = usePathname();
   const pending = useSyncExternalStore(subscribe, () => (held ? serial : 0), () => 0);
+  // The share and readiness the screen last opened for, so it opens once for each, even if Connect was on top then.
+  const shownFor = useRef('');
   useEffect(() => {
     if (Platform.OS !== 'android') return;
     void pull();
@@ -108,8 +110,9 @@ export function useShareInbox(mounted: boolean, ready: boolean): void {
   }, []);
   useEffect(() => {
     if (!mounted || pending === 0 || path === '/share' || path === '/connect') return;
+    const key = `${pending}:${ready}`;
+    if (shownFor.current === key) return;
+    shownFor.current = key;
     router.push('/share');
-    // Once per share: `pending` changes only when a new one arrives.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mounted, ready, pending]);
+  }, [mounted, ready, pending, path]);
 }

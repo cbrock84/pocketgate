@@ -72,8 +72,11 @@ export function alertButtonPlan(o: {
   text: string | undefined;
   openGatewayId: string | null;
   pending: readonly (PendingApproval | PendingPrompt)[];
+  /** The app lock is up (D133): a button never gets past it. */
+  locked: boolean;
 }): AlertButtonPlan {
   const open: AlertButtonPlan = { kind: 'open' };
+  if (o.locked) return open;
   const d = (o.data ?? {}) as Record<string, unknown>;
   if (typeof d.gatewayId !== 'string' || d.gatewayId !== o.openGatewayId) return open;
   if (typeof d.sessionId !== 'string' || typeof d.itemId !== 'string') return open;

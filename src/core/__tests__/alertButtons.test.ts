@@ -60,35 +60,43 @@ describe('alertButtons (D73 on Android, D132)', () => {
 describe('alertButtonPlan', () => {
   const data = { gatewayId: 'gw', sessionId: 's1', itemId: 'a1' };
   it('denies an approval still waiting on the open gateway', () => {
-    expect(alertButtonPlan({ data, action: 'deny', text: undefined, openGatewayId: 'gw', pending: [approval()] })).toEqual({ kind: 'deny', sessionId: 's1', itemId: 'a1' });
+    expect(alertButtonPlan({ data, action: 'deny', text: undefined, openGatewayId: 'gw', locked: false, pending: [approval()] })).toEqual({ kind: 'deny', sessionId: 's1', itemId: 'a1' });
   });
   it('does nothing but open when the alert belongs to another gateway', () => {
-    expect(alertButtonPlan({ data, action: 'deny', text: undefined, openGatewayId: 'other', pending: [approval()] })).toEqual({ kind: 'open' });
+    expect(alertButtonPlan({ data, action: 'deny', text: undefined, openGatewayId: 'other', locked: false, pending: [approval()] })).toEqual({ kind: 'open' });
   });
   it('does nothing but open once the approval was answered elsewhere', () => {
-    expect(alertButtonPlan({ data, action: 'deny', text: undefined, openGatewayId: 'gw', pending: [] })).toEqual({ kind: 'open' });
+    expect(alertButtonPlan({ data, action: 'deny', text: undefined, openGatewayId: 'gw', locked: false, pending: [] })).toEqual({ kind: 'open' });
   });
   it('answers with the pick the button showed, checked against the question still waiting', () => {
     const q = question(['main', 'dev']);
     const d = { ...data, itemId: 'q1' };
-    expect(alertButtonPlan({ data: { ...d, choices: ['main', 'dev'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', pending: [q] })).toEqual({ kind: 'answer', sessionId: 's1', itemId: 'q1', answer: { kind: 'clarify', answers: { x: 'dev' } } });
+    expect(alertButtonPlan({ data: { ...d, choices: ['main', 'dev'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', locked: false, pending: [q] })).toEqual({ kind: 'answer', sessionId: 's1', itemId: 'q1', answer: { kind: 'clarify', answers: { x: 'dev' } } });
     // The question changed under the alert: its buttons no longer match, so nothing is sent.
-    expect(alertButtonPlan({ data: { ...d, choices: ['main', 'dev'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', pending: [question(['prod', 'test'])] })).toEqual({ kind: 'open' });
-    expect(alertButtonPlan({ data: { ...d, choices: ['main', 'dev'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', pending: [question(['a', 'b', 'c'])] })).toEqual({ kind: 'open' });
+    expect(alertButtonPlan({ data: { ...d, choices: ['main', 'dev'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', locked: false, pending: [question(['prod', 'test'])] })).toEqual({ kind: 'open' });
+    expect(alertButtonPlan({ data: { ...d, choices: ['main', 'dev'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', locked: false, pending: [question(['a', 'b', 'c'])] })).toEqual({ kind: 'open' });
     // An alert that did not record its answers sends none.
-    expect(alertButtonPlan({ data: d, action: 'choice:1', text: undefined, openGatewayId: 'gw', pending: [q] })).toEqual({ kind: 'open' });
+    expect(alertButtonPlan({ data: d, action: 'choice:1', text: undefined, openGatewayId: 'gw', locked: false, pending: [q] })).toEqual({ kind: 'open' });
   });
   it('sends a typed reply, trimmed and capped; an empty one only opens', () => {
     const d = { ...data, itemId: 'q1' };
     const q = question(['a', 'b', 'c']);
-    expect(alertButtonPlan({ data: d, action: 'reply', text: '  feature/x  ', openGatewayId: 'gw', pending: [q] })).toEqual({ kind: 'answer', sessionId: 's1', itemId: 'q1', answer: { kind: 'clarify', answers: { x: 'feature/x' } } });
-    expect(alertButtonPlan({ data: d, action: 'reply', text: '   ', openGatewayId: 'gw', pending: [q] })).toEqual({ kind: 'open' });
-    const long = alertButtonPlan({ data: d, action: 'reply', text: 'z'.repeat(MAX_ALERT_REPLY + 50), openGatewayId: 'gw', pending: [q] });
+    expect(alertButtonPlan({ data: d, action: 'reply', text: '  feature/x  ', openGatewayId: 'gw', locked: false, pending: [q] })).toEqual({ kind: 'answer', sessionId: 's1', itemId: 'q1', answer: { kind: 'clarify', answers: { x: 'feature/x' } } });
+    expect(alertButtonPlan({ data: d, action: 'reply', text: '   ', openGatewayId: 'gw', locked: false, pending: [q] })).toEqual({ kind: 'open' });
+    const long = alertButtonPlan({ data: d, action: 'reply', text: 'z'.repeat(MAX_ALERT_REPLY + 50), openGatewayId: 'gw', locked: false, pending: [q] });
     expect(long.kind === 'answer' && long.answer.kind === 'clarify' && long.answer.answers.x!.length).toBe(MAX_ALERT_REPLY);
+  });
+  it('does nothing but open while the app lock is up (D133)', () => {
+    expect(alertButtonPlan({ data, action: 'deny', text: undefined, openGatewayId: 'gw', locked: true, pending: [approval()] })).toEqual({ kind: 'open' });
+  });
+  it('acts only on a button the alert could have shown', () => {
+    expect(alertButtonPlan({ data, action: 'deny', text: undefined, openGatewayId: 'gw', locked: false, pending: [approval(['once'])] })).toEqual({ kind: 'open' });
+    const three = question(['a', 'b', 'c']);
+    expect(alertButtonPlan({ data: { ...data, itemId: 'q1', choices: ['a', 'b', 'c'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', locked: false, pending: [three] })).toEqual({ kind: 'open' });
   });
   it('never turns any action into an Allow, whatever the action id says', () => {
     for (const action of ['once', 'always', 'session', 'allow', 'choice:0']) {
-      expect(alertButtonPlan({ data, action, text: undefined, openGatewayId: 'gw', pending: [approval()] })).toEqual({ kind: 'open' });
+      expect(alertButtonPlan({ data, action, text: undefined, openGatewayId: 'gw', locked: false, pending: [approval()] })).toEqual({ kind: 'open' });
     }
   });
 });

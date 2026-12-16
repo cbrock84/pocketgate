@@ -58,7 +58,8 @@ class PocketgateAndroidModule : Module() {
   }
 
   private fun take(intent: Intent?): Boolean {
-    val p = ShareIngest.from(intent) ?: return false
+    // Any app can send a share; one with extras that will not unparcel is dropped rather than crash the app.
+    val p = try { ShareIngest.from(intent) } catch (e: Exception) { null } ?: return false
     pending = p
     return true
   }

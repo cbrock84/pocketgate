@@ -58,6 +58,7 @@ import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
 import { setListHidden, useListHidden } from '../platform/listHidden';
 import { armVoiceFor, onPendingQuick, takePendingQuick } from '../platform/quickActions';
+import { dictationAvailable } from '../platform/dictation';
 import { useApprovalHost, useApprovalOwner, useChats, useGateway, useGatewayContext, useGatewayScope, useWatchedNeeds } from '../platform/GatewayProvider';
 import { setHostFilter, useHostFilter } from '../platform/hostFilter';
 import { useWatchedMarks } from '../platform/watchedMarks';
@@ -195,7 +196,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   );
   // Android back on a wide window steps out one level at a time (D131): second chat, hidden list, open chat, then the app.
   useEffect(() => {
-    if (Platform.OS !== 'android' || !twoPane) return;
+    // Only while this screen is on top: Settings, Files or a sheet above it take their own Back.
+    if (Platform.OS !== 'android' || !twoPane || !focused) return;
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       const step = wideBack({ split, listShown: showList, sheetUp: sheetPane !== null });
       if (step === 'system') return false;
@@ -208,7 +210,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
       return true;
     });
     return () => sub.remove();
-  }, [twoPane, split, showList, sheetPane, changePanes, toggleList, setSplit, scope]);
+  }, [twoPane, focused, split, showList, sheetPane, changePanes, toggleList, setSplit, scope]);
   const reduceMotion = useReduceMotion();
   const sidebarWidth = useRef(new Animated.Value(showList ? SIDEBAR_WIDTH : 0)).current;
   useEffect(() => {
@@ -590,11 +592,12 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     const q = takePendingQuick();
     if (!q) return;
     setQuery('');
-    if (q === 'new-chat-voice') {
+    // Without dictation here (Android 12 and older, no speech service) it is plain New chat.
+    if (q === 'new-chat-voice' && dictationAvailable()) {
       setVoiceOffer(true);
       return;
     }
-    if (q === 'new-chat') {
+    if (q === 'new-chat' || q === 'new-chat-voice') {
       setQuickNote('Tap New chat to start one.');
       // findNodeHandle throws on web.
       const node = Platform.OS !== 'web' && composeRef.current ? findNodeHandle(composeRef.current) : null;
@@ -901,6 +904,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
             busy={creatingChat}
             accessibilityLabel={`${newChatLabel(across?.openMark ?? null)}, then start dictating`}
             onPress={() => {
+              if (creating.current) return;
               setVoiceOffer(false);
               void newChat(false, true);
             }}

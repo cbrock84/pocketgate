@@ -6,6 +6,14 @@ import { alertButtonPlan } from '../core/alertButtons';
 import { alertTapTarget, ApprovalAlerts, type ApprovalAlert, type AlertSink } from '../core/approvalAlerts';
 import type { ChatStore } from '../core/chatStore';
 import { clearNeedsYouSnapshot, setNeedsYouSnapshot } from '../../modules/pocketgate-android';
+import { isLocked } from './privacy';
+
+/**
+ * Buttons need Android 12 (API 31) or later: there expo-notifications makes a button that opens the app an
+ * activity launch, which a locked phone must unlock for. Before that it is a broadcast the Lock Screen can
+ * fire without unlocking, which D73 rules out, so older phones get the alert without buttons.
+ */
+const BUTTONS_OFFERED = Platform.OS === 'android' && typeof Platform.Version === 'number' && Platform.Version >= 31;
 
 // The Needs-you widget's figure (D138): the badge's count and when it was last true. Written on every change and
 // again as the app leaves the foreground, so its "as of" time is the last moment the app knew.
@@ -44,7 +52,7 @@ async function ensureChannels(): Promise<void> {
 const categoryFor = (key: string) => `pg.${key.replace(/[^A-Za-z0-9_.-]/g, '_')}`;
 
 async function setButtons(alert: ApprovalAlert): Promise<string | undefined> {
-  if (Platform.OS !== 'android' || alert.buttons.length === 0) return undefined;
+  if (!BUTTONS_OFFERED || alert.buttons.length === 0) return undefined;
   const id = categoryFor(alert.key);
   await Notifications.setNotificationCategoryAsync(
     id,
@@ -133,7 +141,8 @@ function openChat(
   currentPath: () => string,
   chats?: ChatStore,
 ) {
-  // A button (D132): Deny or an answer, sent only for what still waits on this gateway; then the chat opens as for a tap.
+  // A button (D132): Deny or an answer, sent only for what still waits on this gateway, never past the app lock;
+  // then the chat opens as for a tap.
   const action = response?.actionIdentifier;
   if (chats && response && action && action !== Notifications.DEFAULT_ACTION_IDENTIFIER) {
     const plan = alertButtonPlan({
@@ -142,6 +151,7 @@ function openChat(
       text: response.userText,
       openGatewayId,
       pending: [...chats.pendingApprovals(), ...chats.pendingPrompts()],
+      locked: isLocked(),
     });
     if (plan.kind === 'deny') void chats.resolve(plan.sessionId, plan.itemId, 'deny').catch(() => undefined);
     else if (plan.kind === 'answer') void chats.answer(plan.sessionId, plan.itemId, plan.answer).catch(() => undefined);
@@ -183,19 +193,50 @@ export function startApprovalAlerts(
     if (next === 'active') void Notifications.dismissAllNotificationsAsync().catch(() => undefined);
   });
   void ensureChannels().catch(() => undefined);
-  const tapped = Notifications.addNotificationResponseReceivedListener((response) => openChat(response, gatewayId, savedIds, currentPath, chats));
+  const tapped = Notifications.addNotificationResponseReceivedListener((response) => {
+    // Handled here: a later start (a switch, a sign-in) must not replay it, button and reply text included.
+    try {
+      Notifications.clearLastNotificationResponse();
+    } catch {
+      // Not on this platform.
+    }
+    openChat(response, gatewayId, savedIds, currentPath, chats);
+  });
+  let coldWait = () => undefined as void;
   // A tap that launched the app arrived before this listener existed. Take it once.
   try {
     const first = Notifications.getLastNotificationResponse();
     if (first) {
       Notifications.clearLastNotificationResponse();
-      openChat(first, gatewayId, savedIds, currentPath, chats);
+      const pressed = first.actionIdentifier !== Notifications.DEFAULT_ACTION_IDENTIFIER;
+      if (pressed && chats.pendingApprovals().length + chats.pendingPrompts().length === 0) {
+        // A button that started the app: what waits is not read back yet. Wait for the chats to report, up to
+        // 15 seconds, then act on it as if pressed now; past that, only the chat opens.
+        let done = false;
+        const go = () => {
+          if (done) return;
+          done = true;
+          off();
+          clearTimeout(timer);
+          openChat(first, gatewayId, savedIds, currentPath, chats);
+        };
+        const off = chats.subscribe(() => {
+          if (chats.pendingApprovals().length + chats.pendingPrompts().length > 0) go();
+        });
+        const timer = setTimeout(go, 15_000);
+        coldWait = () => {
+          done = true;
+          off();
+          clearTimeout(timer);
+        };
+      } else openChat(first, gatewayId, savedIds, currentPath, chats);
     }
   } catch {
     // Not available on this platform; the chat list still shows what is waiting.
   }
 
   return () => {
+    coldWait();
     alerts.stop();
     // Signed out or switched gateways: nothing from this one waits any more, so its delivered
     // alerts come down too; a new open alerts again for anything still waiting once in the background.

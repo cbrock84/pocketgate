@@ -17,25 +17,30 @@ const KEY = 'pocketgate.privacy';
 let settings: PrivacySettings = PRIVACY_OFF;
 let locked = false;
 let awayAt: number | null = null;
+/** A clock that never runs backwards while the app runs (D133): a wall clock set back would skip the lock. */
+const monotonic = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
 
 /** Read at launch. With the lock on, a fresh launch starts locked: how long the app was away is not known. */
 export async function loadPrivacy(): Promise<void> {
+  let unreadable = false;
   try {
     settings = parsePrivacy(await AsyncStorage.getItem(KEY));
   } catch {
     settings = PRIVACY_OFF;
+    unreadable = true;
   }
   setHideContent(settings.hideInRecents);
-  locked = lockOnReturn(settings, null, Date.now());
+  // Fails closed: a setting that could not be read may have been on.
+  locked = unreadable || lockOnReturn(settings, null, monotonic());
   notify();
 }
 
 AppState.addEventListener('change', (next) => {
-  if (next === 'background') awayAt = Date.now();
+  if (next === 'background') awayAt = monotonic();
   else if (next === 'active') {
-    if (!locked && awayAt !== null && lockOnReturn(settings, awayAt, Date.now())) {
+    if (!locked && awayAt !== null && lockOnReturn(settings, awayAt, monotonic())) {
       locked = true;
       notify();
     }
@@ -78,7 +83,8 @@ export async function setLockAway(on: boolean): Promise<LockChange> {
 
 /** One unlock attempt from the cover. Stays locked on anything but a pass. */
 export async function unlock(): Promise<boolean> {
-  const ok = await unlocked(check('Unlock Pocketgate'));
+  // Locked only because storage could not be read, on a device with no lock to ask: nothing could ever pass.
+  const ok = (!settings.lockAway && !(await deviceHasLock())) || (await unlocked(check('Unlock Pocketgate')));
   if (ok) {
     locked = false;
     notify();
@@ -95,6 +101,10 @@ function subscribe(l: () => void) {
 
 export function usePrivacy(): PrivacySettings {
   return useSyncExternalStore(subscribe, () => settings, () => settings);
+}
+
+export function isLocked(): boolean {
+  return locked;
 }
 
 export function useLocked(): boolean {
