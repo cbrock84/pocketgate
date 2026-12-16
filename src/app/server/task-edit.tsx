@@ -6,6 +6,7 @@ import {
   BLANK_TASK,
   describeTaskChanges,
   draftOfTask,
+  newTaskHint,
   taskConfirm,
   taskDraftProblem,
   taskEdits,
@@ -164,7 +165,7 @@ function TaskForm({ tasks, original: loaded, board, demo, gatewayName }: { tasks
       <Text style={server.small}>
         {original
           ? 'The agent, column and links stay as they are. Move a task from its own screen.'
-          : 'A new task goes to Triage with no agent, so nothing starts on it. Move it to Ready from its screen when it should be worked on.'}
+          : newTaskHint(autoDecompose)}
       </Text>
       {problem ? (
         <Text accessibilityRole="alert" style={[server.small, { color: t.error }]}>

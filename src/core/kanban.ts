@@ -425,6 +425,11 @@ export interface TaskConfirm {
 const MAY_START = 'an agent may start on it: the one named on it, or the gateway’s default agent if it has one.';
 
 /** What happens to a task in Triage, by whether the gateway breaks Triage tasks down by itself (null: not known). */
+/** The note under the new-task form: the same Triage wording the confirm uses, so the two never disagree. */
+export function newTaskHint(autoDecompose: boolean | null | undefined): string {
+  return `A new task goes to Triage with no agent. ${triageWords(autoDecompose)}`;
+}
+
 function triageWords(autoDecompose: boolean | null | undefined): string {
   if (autoDecompose === false) return 'Nothing starts on it until you move it to Ready.';
   if (autoDecompose === true) return 'This gateway breaks Triage tasks into smaller ones and starts agents on them by itself, so work on it may start soon.';

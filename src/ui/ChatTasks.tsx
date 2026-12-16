@@ -23,14 +23,14 @@ async function chatTasks(source: KanbanSource, chatId: string): Promise<KanbanTa
 /**
  * Whether the gateway in use has a Kanban board, for showing the way to Tasks
  * only where they exist (D141). False until known, and when the read fails;
- * a failed read is tried again the next time the screen comes into view.
+ * asked again each time the screen comes into view, so a board turned on later shows up.
  */
 export function useTasksOffered(source: KanbanSource | undefined): boolean {
   const focused = useIsFocused();
   const [answer, setAnswer] = useState<{ source: KanbanSource; offered: boolean } | null>(null);
-  const known = answer !== null && answer.source === source;
+  // Asked again each time the screen comes into view; the client's own cache bounds the requests.
   useEffect(() => {
-    if (!source || !focused || known) return;
+    if (!source || !focused) return;
     let live = true;
     source.offered().then(
       (offered) => live && setAnswer({ source, offered }),
@@ -39,8 +39,8 @@ export function useTasksOffered(source: KanbanSource | undefined): boolean {
     return () => {
       live = false;
     };
-  }, [source, focused, known]);
-  return known ? answer.offered : false;
+  }, [source, focused]);
+  return answer !== null && answer.source === source ? answer.offered : false;
 }
 
 /**

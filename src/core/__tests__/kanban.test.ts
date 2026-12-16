@@ -23,6 +23,7 @@ import {
   parseTaskDetail,
   TASK_GONE,
   taskConfirm,
+  newTaskHint,
   taskHasChildren,
   taskPatchProblem,
   taskDraftProblem,
@@ -238,6 +239,14 @@ describe('confirms', () => {
     expect(off).toContain('Nothing starts on it until you move it to Ready');
     expect(off).not.toMatch(/start an agent|starts agents/);
     expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'triage', from: 'todo', autoDecompose: false }).body).toContain('Nothing starts on it until you move it to Ready');
+  });
+
+  it('give the new-task note the same Triage wording as the confirm', () => {
+    expect(newTaskHint(false)).toContain('Nothing starts on it until you move it to Ready');
+    for (const a of [true, null] as const) {
+      expect(newTaskHint(a)).not.toContain('Nothing starts');
+      expect(newTaskHint(a)).toMatch(/start/);
+    }
   });
 
   it('warn that reopening a done task sends tasks waiting on it back to To do', () => {
