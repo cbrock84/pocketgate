@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
+import type { ChatItem } from '../transcript';
+import type { ApprovalRequest, PromptKind } from '../events';
 import {
+  allowWhenConfirmed,
+  approvalPlace,
   cardKey,
+  dockPrompt,
+  itemCardKey,
+  sheetChoiceTarget,
+  ShrinkStore,
+  waitingCardKeys,
+  type ChatsSource,
   chatPrefix,
   draftFor,
   EMPTY_SHRINK,
@@ -122,5 +132,171 @@ describe('observe', () => {
     let s = shrink(EMPTY_SHRINK, A, 'approval');
     s = observe(s, preA, [A]);
     expect(isShrunk(s, A)).toBe(true);
+  });
+});
+
+const approvalItem = (id: string, requestId: string, status: 'pending' | 'sending' | 'approved' = 'pending') => {
+  const approval: ApprovalRequest = { runId: 'run-1', requestId, command: 'ls', choices: ['once', 'deny'] };
+  return { kind: 'approval' as const, id, approval, status };
+};
+const promptItem = (id: string, requestId: string, kind: PromptKind = 'clarify', status: 'pending' | 'answered' = 'pending'): ChatItem => ({
+  kind: 'prompt',
+  id,
+  prompt: { runId: 'run-1', requestId, kind, questions: [] },
+  status,
+});
+
+describe('arrivals', () => {
+  it('count every kind of prompt, though only questions and approvals shrink', () => {
+    for (const kind of ['secret', 'sudo', 'unsupported'] as PromptKind[]) {
+      const items: ChatItem[] = [promptItem('r1', 'req-1')];
+      let s = observe(EMPTY_SHRINK, preA, waitingCardKeys('gw-1', 'chat-a', items));
+      s = shrink(s, A, 'question');
+      items.push(promptItem('r2', 'req-2', kind));
+      s = observe(s, preA, waitingCardKeys('gw-1', 'chat-a', items));
+      expect(isShrunk(s, A)).toBe(false);
+    }
+  });
+  it('leave settled cards out', () => {
+    const items: ChatItem[] = [promptItem('r1', 'req-1', 'clarify', 'answered'), approvalItem('r2', 'req-2', 'approved'), approvalItem('r3', 'req-3', 'sending')];
+    expect(waitingCardKeys('gw-1', 'chat-a', items)).toEqual([cardKey('gw-1', 'chat-a', 'run-1', 'req-3')]);
+  });
+});
+
+describe('the approval sheet', () => {
+  const item = approvalItem('r1', 'req-1');
+  const key = itemCardKey('gw-1', 'chat-a', item);
+  const keyOf = (i: typeof item) => itemCardKey('gw-1', 'chat-a', i);
+  it('sends a choice only for an unshrunk card', () => {
+    const s = observe(EMPTY_SHRINK, preA, [key]);
+    expect(sheetChoiceTarget(item.approval, item, true, s, keyOf)).toBe(item);
+    expect(sheetChoiceTarget(item.approval, item, true, shrink(s, key, 'approval'), keyOf)).toBe(null);
+    expect(sheetChoiceTarget(item.approval, item, false, s, keyOf)).toBe(null);
+  });
+  it('sends no Allow when the card shrank while the device check was up', async () => {
+    const store = new ShrinkStore();
+    store.update((s) => observe(s, preA, [key]));
+    let sent = 0;
+    await allowWhenConfirmed({
+      confirm: async () => {
+        store.update((s) => shrink(s, key, 'approval'));
+        return true;
+      },
+      stillMayAnswer: () => mayAnswer(store.read(), key),
+      send: () => sent++,
+      refused: () => undefined,
+    });
+    expect(sent).toBe(0);
+    store.update((s) => restore(s, key));
+    await allowWhenConfirmed({ confirm: async () => true, stillMayAnswer: () => mayAnswer(store.read(), key), send: () => sent++, refused: () => undefined });
+    expect(sent).toBe(1);
+  });
+  it('sends nothing when the device check fails', async () => {
+    let sent = 0;
+    let refused = 0;
+    await allowWhenConfirmed({ confirm: async () => false, stillMayAnswer: () => true, send: () => sent++, refused: () => refused++ });
+    expect([sent, refused]).toEqual([0, 1]);
+  });
+});
+
+describe('approvalPlace', () => {
+  const base = { host: true, status: 'pending' as const, dismissed: false, shrunk: false, sheetAllowed: true };
+  it('is the sheet when nothing holds it back', () => {
+    expect(approvalPlace(base)).toBe('sheet');
+  });
+  it('is the pill while shrunk', () => {
+    expect(approvalPlace({ ...base, shrunk: true })).toBe('pill');
+  });
+  it('keeps the pill while the other pane holds the sheet, rather than leaving nothing', () => {
+    expect(approvalPlace({ ...base, sheetAllowed: false })).toBe('pill');
+    expect(approvalPlace({ ...base, shrunk: true, sheetAllowed: false })).toBe('pill');
+  });
+  it('is nowhere when put off, being sent, or with no gateway to name', () => {
+    expect(approvalPlace({ ...base, shrunk: true, dismissed: true })).toBe('none');
+    expect(approvalPlace({ ...base, shrunk: true, status: 'sending' })).toBe('none');
+    expect(approvalPlace({ ...base, host: false })).toBe('none');
+    expect(approvalPlace({ ...base, status: null })).toBe('none');
+  });
+});
+
+describe('dockPrompt', () => {
+  it('goes to a question in full view before a shrunk one', () => {
+    expect(dockPrompt(['q1', 'q2'], (q) => q === 'q1')).toBe('q2');
+  });
+  it('goes to the first shrunk one when every one is shrunk', () => {
+    expect(dockPrompt(['q1', 'q2'], () => true)).toBe('q1');
+    expect(dockPrompt([], () => false)).toBe(null);
+  });
+});
+
+describe('the pill wording', () => {
+  it('says plainly that a question stops being waited on', () => {
+    expect(PILL.question.a11yHint).toMatch(/stops waiting/);
+    expect(PILL.approval.a11yHint).not.toMatch(/stops waiting/);
+  });
+});
+
+describe('ShrinkStore.follow', () => {
+  function fakeChats(chats: Record<string, ChatItem[]>, loaded = Object.keys(chats)): ChatsSource & { emit(): void } {
+    const listeners = new Set<() => void>();
+    return {
+      subscribe: (l) => {
+        listeners.add(l);
+        return () => listeners.delete(l);
+      },
+      sessionIds: () => Object.keys(chats),
+      isLoaded: (id) => loaded.includes(id),
+      get: (id) => ({ items: chats[id] ?? [] }),
+      emit: () => listeners.forEach((l) => l()),
+    };
+  }
+  it('drops a draft once its request settles in a chat that is not open', () => {
+    const chats = { 'chat-a': [promptItem('r1', 'req-1')], 'chat-b': [] as ChatItem[] };
+    const source = fakeChats(chats);
+    const store = new ShrinkStore();
+    const stop = store.follow(source, 'gw-1');
+    store.update((s) => shrink(saveDraft(s, A, draft), A, 'question'));
+    chats['chat-a'] = [promptItem('r1', 'req-1', 'clarify', 'answered')];
+    source.emit();
+    expect(draftFor(store.read(), A)).toBeUndefined();
+    expect(isShrunk(store.read(), A)).toBe(false);
+    stop();
+  });
+  it('restores a shrunk card when a new request arrives in a chat that is not open', () => {
+    const chats = { 'chat-a': [promptItem('r1', 'req-1')] as ChatItem[] };
+    const source = fakeChats(chats);
+    const store = new ShrinkStore();
+    store.follow(source, 'gw-1');
+    store.update((s) => shrink(s, A, 'question'));
+    chats['chat-a'] = [...chats['chat-a'], promptItem('r2', 'req-2', 'sudo')];
+    source.emit();
+    expect(isShrunk(store.read(), A)).toBe(false);
+  });
+  it('leaves a chat whose transcript is not read yet alone', () => {
+    const chats = { 'chat-a': [] as ChatItem[] };
+    const store = new ShrinkStore();
+    store.update((s) => saveDraft(s, A, draft));
+    store.follow(fakeChats(chats, []), 'gw-1');
+    expect(draftFor(store.read(), A)).toEqual(draft);
+  });
+  it('stops following on teardown', () => {
+    const chats = { 'chat-a': [promptItem('r1', 'req-1')] };
+    const source = fakeChats(chats);
+    const store = new ShrinkStore();
+    const stop = store.follow(source, 'gw-1');
+    store.update((s) => saveDraft(s, A, draft));
+    stop();
+    chats['chat-a'] = [];
+    source.emit();
+    expect(draftFor(store.read(), A)).toEqual(draft);
+  });
+  it('reset drops every pill and draft (Forget gateway, Sign out)', () => {
+    const store = new ShrinkStore();
+    let heard = 0;
+    store.subscribe(() => heard++);
+    store.update((s) => shrink(saveDraft(s, A, draft), B, 'approval'));
+    store.reset();
+    expect(store.read()).toEqual(EMPTY_SHRINK);
+    expect(heard).toBe(2);
   });
 });

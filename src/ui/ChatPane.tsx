@@ -29,7 +29,7 @@ import { MAX_QUEUED } from '../core/chatStore';
 import { suggestions } from '../core/slashCommands';
 import { statusSlot } from '../core/contextUsage';
 import { isNearBottom, readableInset, stillFollowing } from '../core/layout';
-import { choiceTarget, composerTakesFocus, cursorBackAfterSheet, cursorOwedOnClose, splitPaneLabel, type PaneSide } from '../core/splitChats';
+import { composerTakesFocus, cursorBackAfterSheet, cursorOwedOnClose, splitPaneLabel, type PaneSide } from '../core/splitChats';
 import { admit, MAX_ATTACHMENTS, sizeLabel } from '../core/attachmentRules';
 import { detectLongPaste, pastedFile, putBack, removePasted, type PastedSpan } from '../core/longPaste';
 import { withQuote } from '../core/quote';
@@ -53,9 +53,9 @@ import { ApprovalSheet } from './ApprovalSheet';
 import { Button } from './Button';
 import { ChatItemView } from './ChatItemView';
 import { questionNumber } from '../core/questions';
-import { cardKey, chatPrefix, draftFor, isShrunk, mayAnswer, observe, restore, saveDraft, shrink, type QuestionDraft } from '../core/cardShrink';
+import { allowWhenConfirmed, approvalPlace, dockPrompt, draftFor, isShrunk, itemCardKey, mayAnswer, restore, saveDraft, sheetChoiceTarget, shrink, type CardItem, type QuestionDraft } from '../core/cardShrink';
 import type { ChatItem } from '../core/transcript';
-import { readShrink, updateShrink, useShrink } from './cardShrinkStore';
+import { readShrink, updateShrink, useShrink } from '../platform/cardShrinkStore';
 import { ShrunkPill } from './ShrunkPill';
 import { ActiveChatsSheet, ContextSheet, StatusSlotBar } from './ChatStatus';
 import { haptic } from './haptics';
@@ -139,9 +139,6 @@ export interface SplitPane {
   beside?: { choices: BesideChoice[]; onPick(id: string): void; onNew(): void };
 }
 
-/** A waiting card that can shrink to a pill (D146). */
-type ShrinkItem = Extract<ChatItem, { kind: 'approval' | 'prompt' }>;
-
 /** SF Symbols exist on iOS only; Android menus go without icons. */
 const symbol = (name: string) => (Platform.OS === 'ios' ? name : undefined);
 
@@ -186,10 +183,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   const chats = useChats();
   const scope = useGatewayScope() ?? '';
   // One card per gateway, chat and run (D146): the request id when the gateway sent one, else the row.
-  const shrinkKey = (item: ShrinkItem) =>
-    item.kind === 'approval'
-      ? cardKey(scope, id, item.approval.runId, item.approval.requestId ?? item.id)
-      : cardKey(scope, id, item.prompt.runId, item.prompt.requestId || item.id);
+  const shrinkKey = (item: CardItem) => itemCardKey(scope, id, item);
   const shrinkKeyRef = useRef(shrinkKey);
   shrinkKeyRef.current = shrinkKey;
   // The gateway every approval in this chat runs on (D111): the pane keeps the store of the gateway it was
@@ -441,17 +435,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   const approvalKey = pendingApproval ? shrinkKey(pendingApproval) : null;
   const approvalShrunk = !!(approvalKey && isShrunk(shrinkState, approvalKey));
   const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) && !approvalShrunk ? pendingApproval : null;
-  const approvalPill = !!(host && pendingApproval && pendingApproval.status === 'pending' && approvalShrunk && !dismissed.has(pendingApproval.id));
-  // A card no longer waiting loses its pill and what was typed; a new one brings every shrunk card here back.
-  const waitingCards = state.items
-    .filter((i) => (i.kind === 'approval' || (i.kind === 'prompt' && i.prompt.kind === 'clarify')) && (i.status === 'pending' || i.status === 'sending'))
-    .map((i) => shrinkKey(i as ShrinkItem))
-    .join('\n');
-  const chatLoaded = chats.isLoaded(id);
-  useEffect(() => {
-    if (!chatLoaded) return;
-    updateShrink((s) => observe(s, chatPrefix(scope, id), waitingCards ? waitingCards.split('\n') : []));
-  }, [chatLoaded, waitingCards, scope, id]);
+  // A card no longer waiting loses its pill and what was typed, and a new one brings every shrunk card in its
+  // chat back, from every chat the store holds, open or not (`ShrinkStore.follow`, in the gateway provider).
   // Two chats on screen: the screen hands the one approval sheet to one pane at a time (D114).
   // The pane reports whenever it is asked anew (two chats back on screen), not only when this changes, so a
   // report from before a collapse never holds the sheet.
@@ -463,6 +448,15 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   useEffect(() => (onWaiting ? () => onWaiting(false) : undefined), [onWaiting]);
   const sheetAllowed = split ? split.sheetTurn : true;
   const sheetShown = !!(host && sheetAllowed && sheetItem);
+  // The pill stays while the approval is shrunk, and while the other pane holds the one sheet (D114).
+  const approvalPill =
+    approvalPlace({
+      host: !!host,
+      status: pendingApproval ? (pendingApproval.status as 'pending' | 'sending') : null,
+      dismissed: !!pendingApproval && dismissed.has(pendingApproval.id),
+      shrunk: approvalShrunk,
+      sheetAllowed,
+    }) === 'pill';
   useEffect(() => {
     onSheetShown?.(sheetShown);
   }, [onSheetShown, sheetShown]);
@@ -775,12 +769,16 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   };
 
   // A question waiting on the person stays reachable while they read further up (1.2.x).
-  const waitingPrompt = state.items.find((i) => i.kind === 'prompt' && (i.status === 'pending' || i.status === 'sending'));
+  // Answer goes to a question in full view before a shrunk one (D146).
+  const waitingPrompts = state.items.filter(
+    (i): i is Extract<ChatItem, { kind: 'prompt' }> => i.kind === 'prompt' && (i.status === 'pending' || i.status === 'sending'),
+  );
+  const waitingPrompt = dockPrompt(waitingPrompts, (p) => isShrunk(shrinkState, shrinkKey(p)));
   const promptIndex = waitingPrompt ? rows.findIndex((r) => r.id === waitingPrompt.id) : -1;
   const goToPrompt = () => {
     if (!waitingPrompt || promptIndex < 0) return;
     haptic.tap();
-    if (waitingPrompt.kind === 'prompt') updateShrink((s) => restore(s, shrinkKey(waitingPrompt)));
+    updateShrink((s) => restore(s, shrinkKey(waitingPrompt)));
     list.current?.scrollToIndex({ index: promptIndex, animated: true, viewPosition: 0.2 });
     // Focus once the scroll has brought the card on screen.
     const target = waitingPrompt.id;
@@ -1346,20 +1344,22 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
         centerX={split?.shown ? split.sheetCenterX : undefined}
         onChoose={(choice, displayed) => {
           // Only this pane's sheet, while it may be on screen, and only the request it is showing (D114).
-          const target = choiceTarget(displayed, sheetItem, sheetAllowed);
-          if (!target) return;
           // Never from a shrunk card, or a hold that lands as the card shrinks away (D146).
-          if (!mayAnswer(readShrink(), shrinkKey(target))) return;
+          const target = sheetChoiceTarget(displayed, sheetItem, sheetAllowed, readShrink(), shrinkKey);
+          if (!target) return;
           // Allow already confirmed with its own haptic in the hold button.
           if (choice === 'deny') {
             haptic.light();
             return void chats.resolve(id, target.id, choice);
           }
           // D53: with the setting on, Allow goes to the server only after the device confirms who is holding it.
+          // The card may shrink while the device check is up: asked again once it answers (D146).
           const item = target;
-          void confirmAllow().then((ok) => {
-            if (ok) return chats.resolve(id, item.id, choice);
-            haptic.error();
+          void allowWhenConfirmed({
+            confirm: confirmAllow,
+            stillMayAnswer: () => mayAnswer(readShrink(), shrinkKey(item)),
+            send: () => chats.resolve(id, item.id, choice),
+            refused: () => haptic.error(),
           });
         }}
         onDismiss={() => sheetItem && dismiss(sheetItem.id)}

@@ -15,6 +15,7 @@ export function ShrunkPill({ kind, onRestore, align = 'center' }: { kind: Shrink
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={pill.a11yLabel}
+      accessibilityHint={pill.a11yHint}
       onPress={() => {
         haptic.tap();
         onRestore();

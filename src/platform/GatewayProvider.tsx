@@ -43,6 +43,7 @@ import { refuseRedirects } from '../core/noRedirects';
 import { refuseSocketRedirects } from '../../modules/pocketgate-keys';
 import type { OpenSocket } from '../core/rpcSocket';
 import { loadAllowLock } from './allowLock';
+import { shrinkStore } from './cardShrinkStore';
 import { askForAlertsOnce, startApprovalAlerts } from './approvalNotifications';
 import { clearCookies } from './cookies';
 import { draftStoreFor } from './draftStore';
@@ -476,6 +477,14 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
     };
   }, [chats, alertGateway]);
 
+  // Shrunk cards and question drafts (D146) settle from every chat the open gateway's store holds, whether or
+  // not the chat is on screen: one answered from an alert or expired elsewhere drops its pill and draft at once.
+  const shrinkScope = state.status === 'ready' ? chatScope(book) : null;
+  useEffect(() => {
+    if (!chats || shrinkScope === null) return;
+    return shrinkStore.follow(chats, shrinkScope);
+  }, [chats, shrinkScope]);
+
   const value = useMemo<GatewayContextValue>(() => {
     const shown: GatewayState = lockedOut ? { status: 'locked', reading: read.reading, canStartOver: offerStartOver(read) } : state;
     // A change that was saved resolves, even if the gateway then would not open; that is reported beside it.
@@ -515,6 +524,8 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
         noteResult(result);
         const next = result.book;
         forgetGatewayData(id);
+        // Nothing picked or typed on a card outlives a forgotten gateway (D146).
+        shrinkStore.reset();
         // A signed-in dashboard also ends this device's session on the gateway, best effort.
         if (removed?.login) {
           const tokens = { accessToken: removed.secret, refreshToken: removed.login.refreshToken, provider: removed.login.provider };
@@ -523,7 +534,11 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
         return next;
       },
       enterDemo: () => commit(enterDemo),
-      signOut: () => commit(leave),
+      signOut: () => {
+        // Nothing picked or typed on a card outlives signing out (D146).
+        shrinkStore.reset();
+        return commit(leave);
+      },
       retryLoad: () => readBook(true),
       startOver: async () => {
         // The screen offers this only after a manual retry failed; check again here (destructive).

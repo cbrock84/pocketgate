@@ -12,8 +12,15 @@
  * shrank.
  *
  * Kept in memory only. Secret and administrator-password prompts are never shrunk, so nothing typed into them
- * is ever kept here.
+ * is ever kept here; they still count as arrivals (`waitingCardKeys`).
+ *
+ * The pill never answers. Native alert buttons (D73, D132) are a separate surface and answer as before: Deny or
+ * an answer, never Allow.
  */
+
+import type { ApprovalRequest } from './events';
+import { choiceTarget } from './splitChats';
+import type { ChatItem } from './transcript';
 
 export type ShrinkKind = 'approval' | 'question';
 
@@ -47,16 +54,52 @@ export function cardKey(scope: string, chatId: string, runId: string, request: s
   return `${chatPrefix(scope, chatId)}${JSON.stringify([runId, request])}`;
 }
 
+/** A waiting approval or question in a chat's transcript. */
+export type CardItem = Extract<ChatItem, { kind: 'approval' | 'prompt' }>;
+
+/** The card key for a transcript item: the request id when the gateway sent one, else the row. */
+export function itemCardKey(scope: string, chatId: string, item: CardItem): string {
+  return item.kind === 'approval'
+    ? cardKey(scope, chatId, item.approval.runId, item.approval.requestId ?? item.id)
+    : cardKey(scope, chatId, item.prompt.runId, item.prompt.requestId || item.id);
+}
+
+function waiting(item: ChatItem): item is CardItem {
+  return (item.kind === 'approval' || item.kind === 'prompt') && (item.status === 'pending' || item.status === 'sending');
+}
+
+/**
+ * Every card waiting in a chat: approvals and every kind of prompt. Secret, administrator-password and
+ * unsupported prompts are never shrunk, but each one that arrives is still a new request the person must see,
+ * so it brings shrunk cards back like any other (`observe`).
+ */
+export function waitingCardKeys(scope: string, chatId: string, items: readonly ChatItem[]): string[] {
+  const out: string[] = [];
+  for (const item of items) if (waiting(item)) out.push(itemCardKey(scope, chatId, item));
+  return out;
+}
+
 /** What the pill says and the one thing it does. It has no allow, deny or answer: only restore. */
 export interface Pill {
   readonly label: string;
   readonly a11yLabel: string;
+  readonly a11yHint: string;
   readonly action: 'restore';
 }
 
 export const PILL: Readonly<Record<ShrinkKind, Pill>> = {
-  approval: { label: 'Approval waiting', a11yLabel: 'Approval waiting. Show the approval', action: 'restore' },
-  question: { label: 'Question waiting', a11yLabel: 'Question waiting. Show the question', action: 'restore' },
+  approval: {
+    label: 'Approval waiting',
+    a11yLabel: 'Approval waiting. Show the approval',
+    a11yHint: 'Your agent is paused until you answer.',
+    action: 'restore',
+  },
+  question: {
+    label: 'Question waiting',
+    a11yLabel: 'Question waiting. Show the question',
+    a11yHint: 'Your agent is paused until you answer. After a while the gateway stops waiting, and your agent carries on without an answer.',
+    action: 'restore',
+  },
 };
 
 export function isShrunk(state: ShrinkState, key: string): boolean {
@@ -133,4 +176,119 @@ export function observe(state: ShrinkState, prefix: string, waiting: Iterable<st
   }
   if (!drafts && !shrunk && !seen) return state;
   return { shrunk: shrunk ?? state.shrunk, drafts: drafts ?? state.drafts, seen: seen ?? state.seen };
+}
+
+/** `observe` for every chat given, each with the transcript items it holds now. */
+export function observeChats(state: ShrinkState, scope: string, chats: Iterable<readonly [string, readonly ChatItem[]]>): ShrinkState {
+  let next = state;
+  for (const [chatId, items] of chats) next = observe(next, chatPrefix(scope, chatId), waitingCardKeys(scope, chatId, items));
+  return next;
+}
+
+/**
+ * The approval choice the sheet may send: only for the request this pane's sheet shows, while it may show it
+ * (`choiceTarget`, D114), and only while that card is not shrunk (`mayAnswer`).
+ */
+export function sheetChoiceTarget<I extends Extract<ChatItem, { kind: 'approval' }>>(
+  displayed: ApprovalRequest | null,
+  item: I | null,
+  allowed: boolean,
+  state: ShrinkState,
+  keyOf: (item: I) => string,
+): I | null {
+  const target = choiceTarget(displayed, item, allowed);
+  if (!target || !mayAnswer(state, keyOf(target))) return null;
+  return target;
+}
+
+/**
+ * Allow, once the device has confirmed who is holding it (D53). The card may have shrunk while the check was
+ * up, so whether it may still answer is asked again after the check, and nothing is sent if it may not.
+ */
+export async function allowWhenConfirmed(o: {
+  confirm(): Promise<boolean>;
+  stillMayAnswer(): boolean;
+  send(): unknown;
+  refused(): void;
+}): Promise<void> {
+  const ok = await o.confirm();
+  if (!ok) return o.refused();
+  if (!o.stillMayAnswer()) return;
+  await o.send();
+}
+
+/**
+ * Where a waiting approval shows in its pane: the sheet, the pill, or nowhere (no gateway to name, none waiting,
+ * put off with Decide later, or being sent). A shrunk approval shows its pill. So does one restored while the
+ * other pane holds the one sheet (D114): it waits its turn behind the pill rather than leaving no trace, and the
+ * sheet comes up once the turn is its own.
+ */
+export function approvalPlace(o: { host: boolean; status: 'pending' | 'sending' | null; dismissed: boolean; shrunk: boolean; sheetAllowed: boolean }): 'sheet' | 'pill' | 'none' {
+  if (!o.host || o.status === null || o.dismissed) return 'none';
+  if (o.shrunk || !o.sheetAllowed) return o.status === 'pending' ? 'pill' : 'none';
+  return 'sheet';
+}
+
+/**
+ * The question the docked bar's Answer goes to: the first waiting one not shrunk, else the first waiting one
+ * (which it restores). A shrunk question never goes ahead of one in full view.
+ */
+export function dockPrompt<I>(prompts: readonly I[], shrunk: (item: I) => boolean): I | null {
+  return prompts.find((p) => !shrunk(p)) ?? prompts[0] ?? null;
+}
+
+/** Anything that holds chats' transcripts and says when they change: the chat store. */
+export interface ChatsSource {
+  subscribe(listener: () => void): () => void;
+  sessionIds(): string[];
+  isLoaded(sessionId: string): boolean;
+  get(sessionId: string): { readonly items: readonly ChatItem[] };
+}
+
+/** The app-wide shrink state (D146), in memory only. */
+export class ShrinkStore {
+  private state: ShrinkState = EMPTY_SHRINK;
+  private readonly listeners = new Set<() => void>();
+
+  read = (): ShrinkState => this.state;
+
+  update(change: (s: ShrinkState) => ShrinkState): void {
+    const next = change(this.state);
+    if (next === this.state) return;
+    this.state = next;
+    for (const l of this.listeners) l();
+  }
+
+  /** Every pill and draft goes: on Forget gateway and Sign out. */
+  reset(): void {
+    this.update(() => EMPTY_SHRINK);
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /**
+   * Settle and restore from every chat the store holds, on every change, whether or not the chat is open: a
+   * request answered from an alert, or expired while the person is elsewhere, drops its pill and draft then and
+   * there. A chat whose transcript is not read yet is left as it is. Returns a teardown.
+   */
+  follow(chats: ChatsSource, scope: string): () => void {
+    const sync = () =>
+      this.update((s) =>
+        observeChats(
+          s,
+          scope,
+          chats
+            .sessionIds()
+            .filter((id) => chats.isLoaded(id))
+            .map((id) => [id, chats.get(id).items] as const),
+        ),
+      );
+    sync();
+    return chats.subscribe(sync);
+  }
 }
