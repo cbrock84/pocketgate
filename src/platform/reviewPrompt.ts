@@ -28,8 +28,7 @@ import { useGatewayContext } from './GatewayProvider';
  * The rules live in core/reviewPrompt.ts; this file only reads the clock,
  * storage and the store.
  *
- * iOS only until Pocketgate is listed on Google Play (core isAskMoment):
- * before that, Play has no listing to rate.
+ * iOS and Android (Pocketgate is on Google Play since 2026-12-16); never web.
  */
 
 const KEY = 'pocketgate.review';

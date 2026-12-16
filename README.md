@@ -16,7 +16,7 @@
 
 Pocketgate is an independent project from Chris Brock LLC. It is not affiliated with or endorsed by Nous Research.
 
-> **Status:** version 1.0 is live on the [App Store](https://apps.apple.com/us/app/pocketgate-ai-agent-client/id6841056278) for iPhone and iPad (released 2026-12-08). Android builds, but has not been tested on a device and is not yet on Google Play.
+> **Status:** live on the [App Store](https://apps.apple.com/us/app/pocketgate-ai-agent-client/id6841056278) for iPhone and iPad (since 2026-12-08) and on [Google Play](https://play.google.com/store/apps/details?id=com.chrisbrockllc.pocketgate) for Android (since 2026-12-16). Android has been checked on an emulator, not yet on a physical device.
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/light-1-needs-you.png"><img src="docs/images/dark-1-needs-you.png" width="240" alt="Chats list with a Needs you section and a Review button"></picture>

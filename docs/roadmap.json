@@ -44,8 +44,8 @@
         { "title": "A notice when your host or the Pocketgate plugin is out of date", "status": "done" },
         { "title": "A connection check that recognizes Tailscale addresses", "status": "done" },
         { "title": "Smoother streaming: replies appear at an even pace", "status": "done" },
-        { "title": "Rename chats and gateways on Android (in Google Play review)", "status": "done" },
-        { "title": "Model picker sheet on Android: drag it by its handle and scroll the list inside it (in Google Play review)", "status": "done" },
+        { "title": "Rename chats and gateways on Android", "status": "done" },
+        { "title": "Model picker sheet on Android: drag it by its handle and scroll the list inside it", "status": "done" },
         { "title": "Works with Hermes 1.0's default setup, including approvals opened from an alert", "status": "done" },
         { "title": "See why the agent is waiting: rate limited, retrying or compacting", "status": "done" },
         { "title": "Chat rows show the newest message", "status": "done" }

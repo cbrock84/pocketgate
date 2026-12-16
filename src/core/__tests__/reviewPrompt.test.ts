@@ -142,7 +142,7 @@ describe('parseReviewState', () => {
 describe('writeReviewUrl', () => {
   it('opens the write-a-review page for each store', () => {
     expect(writeReviewUrl('ios')).toBe('https://apps.apple.com/app/id6841056278?action=write-review');
-    expect(writeReviewUrl('android')).toBeNull();
+    expect(writeReviewUrl('android')).toBe('https://play.google.com/store/apps/details?id=com.chrisbrockllc.pocketgate');
     expect(writeReviewUrl('web')).toBeNull();
   });
 });
@@ -190,13 +190,6 @@ describe('endedRuns', () => {
   });
 });
 
-describe('writeReviewUrl before the Play listing', () => {
-  it('offers no Android link until Pocketgate is on Google Play', () => {
-    expect(writeReviewUrl('android', { onPlay: false })).toBeNull();
-    expect(writeReviewUrl('android', { onPlay: true })).toBe('https://play.google.com/store/apps/details?id=com.chrisbrockllc.pocketgate');
-  });
-});
-
 describe('judgeEndedRun', () => {
   const run = (...actions: ChatAction[]) => actions.reduce(chatReducer, initialChatState);
   const start: ChatAction[] = [{ type: 'local.send', text: 'hi' }, { type: 'run.started', runId: 'r1' }, { type: 'assistant.delta', runId: 'r1', delta: 'Partial answer' }];
@@ -232,8 +225,8 @@ describe('isAskMoment', () => {
     expect(route('/sessions', '/chat/abc')).toBe(false);
   });
 
-  it('asks only on iOS until the Play listing', () => {
-    expect(route('/chat/abc', '/sessions', 'android')).toBe(false);
+  it('asks on iOS and Android, now that Pocketgate is on Google Play, never on web', () => {
+    expect(route('/chat/abc', '/sessions', 'android')).toBe(true);
     expect(route('/chat/abc', '/sessions', 'web')).toBe(false);
   });
 

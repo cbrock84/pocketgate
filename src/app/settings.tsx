@@ -30,8 +30,8 @@ import { useTasksOffered } from '../ui/ChatTasks';
 const PRIVACY_LINK = { label: 'Privacy policy', url: 'https://chrisbrockllc.com/privacy/pocketgate' };
 
 // D56: always offered, with neutral wording and no question before it (App Review 5.6.1).
-// Android gets the row once Pocketgate is listed on Google Play.
-const RATE_URL = writeReviewUrl(Platform.OS, { onPlay: false });
+// Android has it too, now that Pocketgate is on Google Play.
+const RATE_URL = writeReviewUrl(Platform.OS);
 const HELP_LINKS = [
   ...(RATE_URL ? [{ label: 'Rate Pocketgate', url: RATE_URL }] : []),
   { label: 'Help and support', url: 'https://chrisbrockllc.com/support/pocketgate' },
