@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { DashboardClient } from '../dashboardClient';
+import { DemoGateway } from '../demoGateway';
 import { demoInfo } from '../demoServer';
 import {
   LIMIT_NEAR_PERCENT,
@@ -107,7 +108,36 @@ describe('parseLimits', () => {
     expect(l.windows).toContainEqual({ provider: 'anthropic', providerName: 'Anthropic', label: 'Weekly', usedPercent: 86.4, resetsAt: NOW + 50 * 3600_000, account: null });
     expect(l.windows).toContainEqual(expect.objectContaining({ provider: 'codex', usedPercent: 95, account: 'work' }));
     expect(l.windows).toContainEqual(expect.objectContaining({ provider: 'nous', label: 'Today', usedPercent: 100, resetsAt: NOW + 3600_000 }));
-    expect(l.limited).toEqual([{ provider: 'groq', providerName: 'Groq', resetsAt: NOW + 3600_000 }]);
+    expect(l.limited).toEqual([{ provider: 'groq', providerName: 'Groq', resetsAt: NOW + 3600_000, reason: 'rate-limit' }]);
+  });
+
+  it('counts only an account-wide rate limit as a pause, not one on some models', () => {
+    const row = { slug: 'g', name: 'G', models: ['m'], limit: { scope: 'models', models: { m: inHours(1) } } };
+    expect(parseLimits({ providers: [row] }).limited).toEqual([]);
+  });
+
+  it('counts a plan the provider has paused as a pause', () => {
+    const row = { ...OPTIONS.providers[5]!, plan_usage: { ...OPTIONS.providers[5]!.plan_usage, paused_reason: 'payment_failed' } };
+    const l = parseLimits({ providers: [row] });
+    expect(l.limited).toEqual([{ provider: 'nous', providerName: 'Nous Portal', resetsAt: null, reason: 'plan' }]);
+    const near = nearLimit({ windows: [], limited: l.limited })!;
+    expect(near).toMatchObject({ provider: 'nous', paused: true, pauseReason: 'plan' });
+    expect(limitLine(near, NOW)).toBe('Nous Portal: your plan is paused');
+  });
+
+  it('never puts an email address on screen as an account name, and keeps accounts apart', () => {
+    const row = {
+      slug: 'codex', name: 'Codex', models: ['m'],
+      usage: { accounts: [
+        { id: 'me@example.com', label: 'me@example.com', windows: [{ label: 'Weekly', used_percent: 10 }] },
+        { id: 'acct-2', label: 'work', windows: [{ label: 'Weekly', used_percent: 20 }] },
+        { id: 'acct-3', label: 'work', windows: [{ label: 'Weekly', used_percent: 30 }] },
+        { id: 'acct-4', windows: [{ label: 'Weekly', used_percent: 40 }] },
+      ] },
+    };
+    const l = parseLimits({ providers: [row] });
+    expect(l.windows.map((w) => w.account)).toEqual(['Account 1', 'work', 'Account 3', 'Account 4']);
+    expect(JSON.stringify(l)).not.toContain('example.com');
   });
 
   it('does not count a plan gauge twice when usage windows carry it', () => {
@@ -126,10 +156,26 @@ describe('nearLimit (the context ring dot)', () => {
     limited: [],
   });
 
-  it('puts a dot at the threshold and not below it', () => {
+  it('puts a dot only past the threshold, as Hermes goes red only under 20% left', () => {
     expect(LIMIT_NEAR_PERCENT).toBe(80);
-    expect(nearLimit(at(80))).toMatchObject({ usedPercent: 80, paused: false });
+    expect(nearLimit(at(80.1))).toMatchObject({ usedPercent: 80.1, paused: false });
+    expect(nearLimit(at(80))).toBeNull();
     expect(nearLimit(at(79.9))).toBeNull();
+  });
+
+  it('counts a pooled provider only when every account with windows is past the threshold', () => {
+    const pool = (...used: number[]): PlanLimits => ({
+      windows: used.map((u, i) => ({ provider: 'codex', providerName: 'Codex', label: 'Weekly', usedPercent: u, resetsAt: null, account: `Account ${i + 1}` })),
+      limited: [],
+    });
+    // One full account: Hermes rotates to the other, so the chat is not near.
+    expect(nearLimit(pool(100, 20))).toBeNull();
+    // Every account past it: near, at the account with the most room left.
+    expect(nearLimit(pool(100, 85))).toMatchObject({ provider: 'codex', usedPercent: 85 });
+    // An account's fullest window is the one that counts for it.
+    const mixed = pool(90, 10);
+    mixed.windows.push({ ...mixed.windows[1]!, label: '5-hour', usedPercent: 95 });
+    expect(nearLimit(mixed)).toMatchObject({ usedPercent: 90 });
   });
 
   it('shows no dot when nothing is reported', () => {
@@ -219,6 +265,14 @@ describe('parseLogs', () => {
     expect(long.lines[0]!.text).toHaveLength(LOG_MAX_CHARS + 1);
   });
 
+  it('redacts before it cuts, so a key across the cut leaves no piece of itself', () => {
+    const key = 'sk-proj-ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const line = `${'x'.repeat(LOG_MAX_CHARS - 10)} ${key} tail`;
+    const text = parseLogs({ lines: [line] }, 'agent').lines[0]!.text;
+    expect(text).not.toContain('sk-proj');
+    expect(text).toContain('[hidden]');
+  });
+
   it('hides credential-shaped text', () => {
     const v = parseLogs({ lines: ['x INFO http: Authorization: Bearer abcdefghijklmnop sent; api_key=sk-proj-abcdefghijklmnop1234 token="zz9988776655"'] }, 'agent');
     expect(v.lines[0]!.text).not.toMatch(/abcdefghijklmnop|zz9988776655/);
@@ -235,6 +289,42 @@ describe('redactLine', () => {
     expect(redactLine('password: hunter22')).toBe('password: [hidden]');
     expect(redactLine('Ran "Morning briefing" in 48 s with 6 steps')).toBe('Ran "Morning briefing" in 48 s with 6 steps');
     expect(redactLine('token=***')).toBe('token=***');
+  });
+
+  it('hides a quoted value to its closing quote, and short values', () => {
+    expect(redactLine('{"password": "my pass word", "user": "me"}')).toBe('{"password": "[hidden]", "user": "me"}');
+    expect(redactLine("secret='a b'")).toBe("secret='[hidden]'");
+    expect(redactLine('password: abc')).toBe('password: [hidden]');
+    expect(redactLine('client_secret=x1')).toBe('client_secret=[hidden]');
+  });
+
+  it('hides the user and password in a URL', () => {
+    expect(redactLine('connecting to postgres://admin:s3cret@db.local:5432/app')).toBe('connecting to postgres://[hidden]@db.local:5432/app');
+    expect(redactLine('GET https://example.com/a@b')).toBe('GET https://example.com/a@b');
+  });
+
+  it('hides provider key shapes: Telegram, AWS, Hugging Face, NVIDIA', () => {
+    const tg = '123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsawQ';
+    expect(redactLine(`POST https://api.telegram.org/bot${tg}/sendMessage`)).toBe('POST https://api.telegram.org/[hidden]/sendMessage');
+    expect(redactLine(`token ${tg}`)).toBe('token [hidden]');
+    expect(redactLine('aws AKIAIOSFODNN7EXAMPLE used')).toBe('aws [hidden] used');
+    expect(redactLine('hf hf_abcdefghijklmnopqrstuvwxyz12 used')).toBe('hf [hidden] used');
+    expect(redactLine('nv nvapi-abcdefghijklmnopqrstuvwxyz-12 used')).toBe('nv [hidden] used');
+  });
+
+  it('hides signatures and keys in a query string', () => {
+    expect(redactLine('GET /x?sig=abc&id=7&key=k9 200')).toBe('GET /x?sig=[hidden]&id=7&key=[hidden] 200');
+    expect(redactLine('GET /cb?code=1&signature=zz&access_token=tt')).toBe('GET /cb?code=1&signature=[hidden]&access_token=[hidden]');
+  });
+
+  it('hides "password is X"', () => {
+    expect(redactLine('the password is hunter2')).toBe('the password is [hidden]');
+  });
+
+  it('leaves token counts and tokenizer names alone', () => {
+    for (const line of ['usage prompt_tokens=15234 completion_tokens=812', 'max_tokens: 4096', 'tokenizer=cl100k_base', 'input_tokens: 12, total_tokens: 30']) {
+      expect(redactLine(line)).toBe(line);
+    }
   });
 });
 
@@ -291,6 +381,18 @@ describe('DashboardClient gateway info', () => {
 });
 
 describe('demo Gateway section', () => {
+  it('shows the ring’s dot in a demo chat, on the provider the demo chat runs on', async () => {
+    const { provider } = await new DemoGateway().listModels();
+    expect(provider).toBeTruthy();
+    const info = demoInfo(() => NOW / 1000);
+    expect(nearLimit(await info.limits(), { activeProvider: provider })).toMatchObject({ label: 'Weekly', usedPercent: 84 });
+  });
+
+  it('lists a connector that needs sign-in with no tools, as Hermes does for one not live', async () => {
+    const rows = (await demoInfo(() => NOW / 1000).connectors())!;
+    expect(rows.find((c) => c.state === 'needs-sign-in')).toMatchObject({ tools: 0 });
+  });
+
   it('shows every part, and the ring’s dot, for App Review', async () => {
     const info = demoInfo(() => NOW / 1000);
     expect((await info.providers())!.some((p) => p.active)).toBe(true);
@@ -299,6 +401,6 @@ describe('demo Gateway section', () => {
     expect((await info.connectors())!.some((c) => c.tools)).toBe(true);
     expect((await info.logs({ file: 'agent', level: 'ALL' }))!.lines.length).toBeGreaterThan(0);
     expect((await info.logs({ file: 'agent', level: 'ERROR' }))!.lines.every((l) => l.level === 'ERROR')).toBe(true);
-    expect(nearLimit(await info.limits(), { activeProvider: 'demo-provider' })).toMatchObject({ label: 'Weekly', usedPercent: 84 });
+    expect(nearLimit(await info.limits())).toMatchObject({ label: 'Weekly', usedPercent: 84 });
   });
 });

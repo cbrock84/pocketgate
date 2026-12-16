@@ -465,6 +465,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   // Only a chat's own model counts (forChat): the gateway default says nothing about this chat.
   const [modelMissing, setModelMissing] = useState<string | null>(null);
   const [chatProvider, setChatProvider] = useState<string | null>(null);
+  // Another chat's provider says nothing about this one.
+  useEffect(() => setChatProvider(null), [gateway, id]);
   useFocusEffect(
     useCallback(() => {
       setModelMissing(null);
@@ -474,7 +476,9 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
         (list) => {
           if (!live) return;
           setModelMissing(list.forChat && modelNotice(list) ? list.model : null);
-          setChatProvider(list.provider || null);
+          // A chat not yet live reports the gateway default, not its own provider: no provider then, so the
+          // ring counts a limit on any provider (D143).
+          setChatProvider(list.forChat ? list.provider || null : null);
         },
         () => undefined,
       );

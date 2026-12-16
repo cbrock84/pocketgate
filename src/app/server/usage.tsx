@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Text } from 'react-native';
 
-import { LIMIT_NEAR_PERCENT, windowLine } from '../../core/gatewayInfo';
+import { LIMIT_NEAR_PERCENT, isNear, windowLine } from '../../core/gatewayInfo';
 import { formatCost, formatTokens } from '../../core/serverStats';
 import { shareOf } from '../../core/uiRules';
 import { ShareRow, StackedBars, type BarSeries } from '../../ui/charts';
@@ -42,17 +42,17 @@ export default function ServerUsage() {
       {plan && (plan.windows.length > 0 || plan.limited.length > 0) ? (
         <Card title="Plan limits">
           {plan.limited.map((l) => (
-            <Stat key={`paused-${l.provider}`} label={l.providerName} value="Paused for a rate limit" />
+            <Stat key={`paused-${l.provider}`} label={l.providerName} value={l.reason === 'plan' ? 'Plan paused' : 'Paused for a rate limit'} />
           ))}
           {plan.windows.map((w) => (
             <ShareRow
               key={`${w.provider}-${w.account ?? ''}-${w.label}`}
               label={`${w.providerName} · ${w.label}${w.account ? ` (${w.account})` : ''}`}
-              value={`${windowLine(w, now)}${w.usedPercent >= LIMIT_NEAR_PERCENT ? ' · near' : ''}`}
+              value={`${windowLine(w, now)}${isNear(w.usedPercent) ? ' · near' : ''}`}
               share={w.usedPercent / 100}
             />
           ))}
-          <Text style={styles.small}>As your providers report them to the gateway. The context ring in a chat shows a dot from {LIMIT_NEAR_PERCENT}% used.</Text>
+          <Text style={styles.small}>As your providers report them to the gateway. The context ring in a chat shows a dot above {LIMIT_NEAR_PERCENT}% used.</Text>
         </Card>
       ) : null}
       <Segmented options={WINDOWS} value={days} onChange={setDays} />

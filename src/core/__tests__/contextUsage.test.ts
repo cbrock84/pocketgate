@@ -67,7 +67,7 @@ describe('statusSlot with a missing model (1.2)', () => {
 });
 
 describe('statusSlot with a near plan limit (1.4)', () => {
-  const limit = { provider: 'p', providerName: 'P', label: 'Weekly', usedPercent: 86, resetsAt: null, paused: false };
+  const limit = { provider: 'p', providerName: 'P', label: 'Weekly', usedPercent: 86, resetsAt: null, paused: false, pauseReason: null };
   it('puts the dot on the low-context slot', () => {
     expect(statusSlot({ othersNeeding: 0, usage: { used: 80, max: 100, percent: 80 }, limit })).toEqual({ kind: 'context', level: 'low', percent: 80, limit });
   });

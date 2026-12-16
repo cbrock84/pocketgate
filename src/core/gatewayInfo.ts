@@ -131,14 +131,25 @@ export interface PlanWindow {
   usedPercent: number;
   /** Unix ms, or null. */
   resetsAt: number | null;
-  /** The account's label when the provider has several; null for one. */
+  /**
+   * Which of a pooled provider's accounts this is (usage.accounts), null for a
+   * provider with one. The account's own label, or "Account 2" when it has none,
+   * repeats another's, or looks like an email address (never shown).
+   */
   account: string | null;
 }
 
+/** Why a provider cannot run now: a rate limit the gateway is waiting out, or a plan paused at the provider. */
+export type PauseReason = 'rate-limit' | 'plan';
+
 export interface PlanLimits {
   windows: PlanWindow[];
-  /** Providers the gateway has paused for a rate limit right now (inventory.py _apply_limits). */
-  limited: Array<{ provider: string; providerName: string; resetsAt: number | null }>;
+  /**
+   * Providers that cannot run right now: paused by the gateway for a rate limit
+   * (inventory.py _apply_limits), or on a plan the provider has paused
+   * (plan_usage.paused_reason, inventory.py _attach_nous_plan_usage).
+   */
+  limited: Array<{ provider: string; providerName: string; resetsAt: number | null; reason: PauseReason }>;
 }
 
 /** What the Gateway section reads. Each call resolves `null` when this Hermes lacks the route. */
@@ -246,6 +257,9 @@ export function parseProviders(options: unknown, accounts: unknown): ProviderRow
   return [...out.values()].sort((a, c) => rank(a) - rank(c) || a.name.localeCompare(c.name));
 }
 
+/** Something that reads as an email address: an account label like that is not put on screen. */
+const EMAIL_RE = /\S+@\S+\.\S+/;
+
 /** GET /api/model/options → every allowance window and current rate limit the providers report. */
 export function parseLimits(body: unknown): PlanLimits {
   const windows: PlanWindow[] = [];
@@ -260,10 +274,14 @@ export function parseLimits(body: unknown): PlanLimits {
       windows.push({ ...base, label: str(o.label) ?? 'Plan', usedPercent: Math.max(0, Math.min(100, used)), resetsAt: timeOf(o.resets_at), account });
     };
     for (const w of arr(usage.windows)) wire(w, null);
-    for (const a of arr(usage.accounts)) {
+    const names = new Set<string>();
+    arr(usage.accounts).forEach((a, i) => {
       const acct = obj(a);
-      for (const w of arr(acct.windows)) wire(w, str(acct.label) ?? str(acct.id));
-    }
+      const label = str(acct.label);
+      const name = label && !EMAIL_RE.test(label) && !names.has(label) ? label : `Account ${i + 1}`;
+      names.add(name);
+      for (const w of arr(acct.windows)) wire(w, name);
+    });
     // A window plan's gauges (Nous) ride in usage.windows too, except when an allowance is
     // already spent (inventory.py _attach_nous_plan_usage): read the gauges only then.
     if (arr(usage.windows).length === 0 && arr(usage.accounts).length === 0) {
@@ -281,7 +299,8 @@ export function parseLimits(body: unknown): PlanLimits {
       }
     }
     const limit = obj(r.raw.limit);
-    if (limit.scope === 'account') limited.push({ ...base, resetsAt: timeOf(limit.resets_at) });
+    if (limit.scope === 'account') limited.push({ ...base, resetsAt: timeOf(limit.resets_at), reason: 'rate-limit' });
+    else if (str(obj(r.raw.plan_usage).paused_reason)) limited.push({ ...base, resetsAt: null, reason: 'plan' });
   }
   return { windows, limited };
 }
@@ -377,15 +396,45 @@ const SECRET_PATTERNS: RegExp[] = [
   /\bgh[pousr]_[A-Za-z0-9]{20,}/g,
   /\bxox[abposr]-[A-Za-z0-9-]{10,}/g,
   /\bAIza[0-9A-Za-z_-]{30,}/g,
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+  /\bhf_[A-Za-z0-9]{20,}/g,
+  /\bnvapi-[A-Za-z0-9_-]{20,}/g,
+  // Telegram bot token, bare or in an api.telegram.org/bot<token>/ path.
+  /\b(?:bot)?\d{6,12}:[A-Za-z0-9_-]{30,}/g,
   /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{5,}/g,
   /\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}/gi,
 ];
-const SECRET_PAIR = /\b([A-Za-z0-9_]*(?:api[_-]?key|token|secret|password|passwd|authorization|cookie)[A-Za-z0-9_]*)(["']?\s*[:=]\s*["']?)([^\s"',;&]{4,})/gi;
+/** The user and password in scheme://user:pw@host. */
+const URL_USERINFO = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/@?#]+@/gi;
+/** A signature or key in a query string. */
+const QUERY_SECRET = /([?&](?:key|api_key|apikey|sig|signature|token|access_token|refresh_token|password)=)[^&\s#"']+/gi;
+/**
+ * key=value and "key": "value" where the key IS a credential word or ends in
+ * one after _ or - (OPENAI_API_KEY, client_secret, X-Api-Key), so
+ * prompt_tokens=, max_tokens: and tokenizer= are left alone. A quoted value is
+ * hidden to its closing quote, spaces and all; an unquoted one to the next
+ * space or separator.
+ */
+const SECRET_PAIR =
+  /\b((?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|apikey|key|token|secret|password|passwd|pwd|authorization|cookie|credentials?))(?![A-Za-z0-9_])(["']?\s*[:=]\s*)(?:"([^"]*)"|'([^']*)'|(?![{[])([^\s"',;&]+))/gi;
+const PASSWORD_IS = /\b(password|passphrase|passcode)(\s+is\s+)(\S+)/gi;
+
+function kept(value: string): boolean {
+  return value === '' || value === '[hidden]' || /^\*+$/.test(value) || /^(Bearer|Basic)$/i.test(value);
+}
 
 export function redactLine(line: string): string {
   let out = line;
   for (const re of SECRET_PATTERNS) out = out.replace(re, (m) => (/^(Bearer|Basic)\s/i.test(m) ? `${m.split(/\s+/)[0]} [hidden]` : '[hidden]'));
-  out = out.replace(SECRET_PAIR, (_m, key: string, sep: string, value: string) => (value === '[hidden]' || /^\*+$/.test(value) ? `${key}${sep}${value}` : `${key}${sep}[hidden]`));
+  out = out.replace(URL_USERINFO, '$1[hidden]@');
+  out = out.replace(QUERY_SECRET, '$1[hidden]');
+  out = out.replace(SECRET_PAIR, (m, key: string, sep: string, dq: string | undefined, sq: string | undefined, bare: string | undefined) => {
+    const value = dq ?? sq ?? bare ?? '';
+    if (kept(value)) return m;
+    const q = dq !== undefined ? '"' : sq !== undefined ? "'" : '';
+    return `${key}${sep}${q}[hidden]${q}`;
+  });
+  out = out.replace(PASSWORD_IS, (m, word: string, is: string, value: string) => (kept(value) ? m : `${word}${is}[hidden]`));
   return out;
 }
 
@@ -408,8 +457,9 @@ export function parseLogs(body: unknown, file: LogFile, level: LogLevel = 'ALL')
     if (text === '') continue;
     const lvl = levelOf(text);
     if (lvl && LEVEL_ORDER[lvl] < min) continue;
-    const cut = text.length > LOG_MAX_CHARS ? `${text.slice(0, LOG_MAX_CHARS)}…` : text;
-    lines.push({ text: redactLine(cut), level: lvl });
+    // Redact the whole line first: a cut through a key would leave a piece too short to be recognized.
+    const safe = redactLine(text);
+    lines.push({ text: safe.length > LOG_MAX_CHARS ? `${safe.slice(0, LOG_MAX_CHARS)}…` : safe, level: lvl });
   }
   return { file, lines };
 }
@@ -421,7 +471,11 @@ export function logsPath(file: LogFile, level: LogLevel): string {
 
 // ── The near-limit rule (context ring dot) ──────────────────────────────────
 
-/** A plan window at or past this share used puts a dot on the context ring. Hermes turns its own gauge red at 80% (model_picker_usage.py _RED_BELOW). */
+/**
+ * A plan window more than this share used puts a dot on the context ring.
+ * Hermes turns its own gauge red when less than 20% is left (model_picker_usage.py
+ * _RED_BELOW = 0.2, `left < _RED_BELOW`), so exactly 80% used is not yet near.
+ */
 export const LIMIT_NEAR_PERCENT = 80;
 
 export interface LimitNear {
@@ -430,13 +484,25 @@ export interface LimitNear {
   label: string;
   usedPercent: number;
   resetsAt: number | null;
-  /** The gateway has paused this provider for a rate limit now. */
+  /** The provider cannot run now: a rate limit the gateway is waiting out, or a paused plan. */
   paused: boolean;
+  pauseReason: PauseReason | null;
+}
+
+/** True when a window counts as near: strictly more than the threshold used. */
+export function isNear(usedPercent: number, threshold = LIMIT_NEAR_PERCENT): boolean {
+  return usedPercent > threshold;
 }
 
 /**
- * The plan limit worth a dot, or null. A provider paused for a rate limit
- * outranks any window; otherwise the fullest window at or over the threshold.
+ * The plan limit worth a dot, or null. A paused provider outranks any window;
+ * otherwise the fullest window more than the threshold used.
+ *
+ * A pooled provider (usage.accounts) is near only when every account that
+ * reports windows is: Hermes rotates to a sibling account when one runs out
+ * (inventory.py _apply_usage), so one full account does not stop the chat. Its
+ * figure is then the account with the most room left.
+ *
  * When `activeProvider` is given, only that provider's limits count: a limit on
  * a provider the chat does not use is not near for it.
  */
@@ -445,13 +511,41 @@ export function nearLimit(limits: PlanLimits | null, opts: { activeProvider?: st
   const threshold = opts.threshold ?? LIMIT_NEAR_PERCENT;
   const mine = (p: string) => !opts.activeProvider || p === opts.activeProvider;
   const paused = limits.limited.find((l) => mine(l.provider));
-  if (paused) return { provider: paused.provider, providerName: paused.providerName, label: 'Rate limit', usedPercent: 100, resetsAt: paused.resetsAt, paused: true };
-  let best: PlanWindow | null = null;
-  for (const w of limits.windows) {
-    if (!mine(w.provider) || w.usedPercent < threshold) continue;
-    if (!best || w.usedPercent > best.usedPercent) best = w;
+  if (paused) {
+    return {
+      provider: paused.provider,
+      providerName: paused.providerName,
+      label: paused.reason === 'plan' ? 'Plan' : 'Rate limit',
+      usedPercent: 100,
+      resetsAt: paused.resetsAt,
+      paused: true,
+      pauseReason: paused.reason,
+    };
   }
-  return best ? { provider: best.provider, providerName: best.providerName, label: best.label, usedPercent: best.usedPercent, resetsAt: best.resetsAt, paused: false } : null;
+  const candidates: PlanWindow[] = [];
+  // Per provider, per account: each account's fullest window.
+  const pooled = new Map<string, Map<string, PlanWindow>>();
+  for (const w of limits.windows) {
+    if (!mine(w.provider)) continue;
+    if (w.account === null) {
+      if (isNear(w.usedPercent, threshold)) candidates.push(w);
+      continue;
+    }
+    const accounts = pooled.get(w.provider) ?? new Map<string, PlanWindow>();
+    const prev = accounts.get(w.account);
+    if (!prev || w.usedPercent > prev.usedPercent) accounts.set(w.account, w);
+    pooled.set(w.provider, accounts);
+  }
+  for (const accounts of pooled.values()) {
+    const fullest = [...accounts.values()];
+    if (!fullest.every((w) => isNear(w.usedPercent, threshold))) continue;
+    candidates.push(fullest.reduce((a, b) => (b.usedPercent < a.usedPercent ? b : a)));
+  }
+  let best: PlanWindow | null = null;
+  for (const w of candidates) if (!best || w.usedPercent > best.usedPercent) best = w;
+  return best
+    ? { provider: best.provider, providerName: best.providerName, label: best.label, usedPercent: best.usedPercent, resetsAt: best.resetsAt, paused: false, pauseReason: null }
+    : null;
 }
 
 function resetsIn(ms: number, now: number): string {
@@ -464,7 +558,7 @@ function resetsIn(ms: number, now: number): string {
 /** The one line under the ring: "Weekly limit on Nous Portal: 86% used · resets in 2 d". */
 export function limitLine(near: LimitNear, now: number): string {
   const reset = near.resetsAt && near.resetsAt > now ? ` · resets in ${resetsIn(near.resetsAt, now)}` : '';
-  if (near.paused) return `${near.providerName} is paused for a rate limit${reset}`;
+  if (near.paused) return near.pauseReason === 'plan' ? `${near.providerName}: your plan is paused` : `${near.providerName} is paused for a rate limit${reset}`;
   const label = /limit$/i.test(near.label) ? near.label : `${near.label} limit`;
   return `${label} on ${near.providerName}: ${Math.round(near.usedPercent)}% used${reset}`;
 }

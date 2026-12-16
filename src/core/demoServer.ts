@@ -104,23 +104,25 @@ export function demoInfo(now: () => number): GatewayInfoSource {
   const iso = (secs: number) => new Date(secs * 1000).toISOString();
   const options = () => ({
     model: 'demo-large',
-    provider: 'demo-provider',
+    // The same provider slug the demo chat runs on (DemoGateway.listModels), so the ring's dot shows in a demo chat.
+    provider: 'demo',
     providers: [
       {
-        slug: 'demo-provider', name: 'Demo Provider', is_current: true, authenticated: true, auth_type: 'oauth_device_code',
-        models: ['demo-large', 'demo-small', 'demo-vision'], total_models: 3,
+        slug: 'demo', name: 'Demo models', is_current: true, authenticated: true, auth_type: 'oauth_device_code',
+        models: ['demo-large', 'demo-small'], total_models: 2,
         usage: { windows: [
           { label: 'Weekly', used_percent: 84, resets_at: iso(now() + 2 * 86400 + 3 * 3600), scope: 'account' },
           { label: 'Today', used_percent: 37, resets_at: iso(now() + 9 * 3600), scope: 'account' },
         ] },
       },
+      { slug: 'demo-two', name: 'Second demo provider', is_current: false, authenticated: true, auth_type: 'api_key', models: ['demo-reasoner'], total_models: 1 },
       { slug: 'demo-keys', name: 'Demo Keys', is_current: false, authenticated: true, auth_type: 'api_key', models: ['demo-fast', 'demo-code'], total_models: 2 },
       { slug: 'home-lab', name: 'Home lab (custom)', is_current: false, authenticated: true, is_user_defined: true, models: ['local-8b'], total_models: 1 },
     ],
   });
   const accounts = {
     providers: [
-      { id: 'demo-provider', name: 'Demo Provider', status: { logged_in: true, token_preview: '…demo' } },
+      { id: 'demo', name: 'Demo models', status: { logged_in: true, token_preview: '…demo' } },
       { id: 'demo-other', name: 'Demo Other', status: { logged_in: false } },
     ],
   };
@@ -133,7 +135,8 @@ export function demoInfo(now: () => number): GatewayInfoSource {
   const connectors = {
     status: { servers: [
       { name: 'files', transport: 'stdio', tools: 6, connected: true, disabled: false, status: 'connected' },
-      { name: 'github', transport: 'http', tools: 24, connected: false, disabled: false, status: 'failed', needs_auth: true },
+      // Hermes reports 0 tools for a server that is not live (tools/mcp/manager.py, status entry).
+      { name: 'github', transport: 'http', tools: 0, connected: false, disabled: false, status: 'failed', needs_auth: true },
       { name: 'notes', transport: 'stdio', tools: 0, connected: false, disabled: true, status: 'disabled' },
     ] },
     config: { servers: [
@@ -191,7 +194,7 @@ export function demoJobs(now: () => number, runMs = DEMO_RUN_MS): { rows(): Json
       id: 'demo-inbox', name: 'Inbox triage', prompt: 'Sort new mail into reply today, this week and archive. Draft replies for the first group.',
       schedule: { kind: 'interval', minutes: 120, display: 'every 120m' }, schedule_display: 'every 120m',
       enabled: true, state: 'scheduled', last_status: 'ok', last_run_at: iso(t0 - 41 * 60), next_run_at: iso(t0 + 79 * 60),
-      deliver: 'local', provider: 'demo-provider', model: 'demo-small', workdir: '/home/demo/mail', reasoning_effort: 'low',
+      deliver: 'local', provider: 'demo', model: 'demo-small', workdir: '/home/demo/mail', reasoning_effort: 'low',
       repeat: { times: null, completed: 203 }, profile: 'default',
     },
     {
