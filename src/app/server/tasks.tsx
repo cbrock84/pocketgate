@@ -1,5 +1,5 @@
-import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { router, Stack, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { boardForChat, columnLabel, type KanbanBoard, type KanbanColumn, type KanbanSource, type KanbanTask } from '../../core/kanban';
@@ -38,18 +38,11 @@ function Board({ tasks, demo, chat, chatTitle }: { tasks: KanbanSource; demo: bo
   const { mode } = useLayout();
   const [slug, setSlug] = useState<string | null>(null);
   const [boards] = usePoll(() => tasks.boards(), null, [tasks]);
-  const [loaded, reload] = usePoll(() => tasks.board(slug), POLL_MS, [tasks, slug]);
+  // Read only while on screen; back from a task or the editor, it reads at once and shows what changed.
+  const focused = useIsFocused();
+  const [loaded, reload] = usePoll(() => tasks.board(slug), POLL_MS, [tasks, slug], focused);
   const [picked, setPicked] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-
-  // Back from a task or the editor: show what changed.
-  const focused = useRef(false);
-  useFocusEffect(
-    useCallback(() => {
-      if (focused.current) void reload();
-      focused.current = true;
-    }, [reload]),
-  );
 
   const board: KanbanBoard | null = loaded.status === 'ok' && loaded.value ? (chat ? boardForChat(loaded.value, chat) : loaded.value) : null;
   const columns = board?.columns ?? [];
@@ -69,7 +62,16 @@ function Board({ tasks, demo, chat, chatTitle }: { tasks: KanbanSource; demo: bo
   };
 
   if (loaded.status === 'loading') return <ServerPage><Stack.Screen options={{ title }} /><Loading label="Loading tasks" /></ServerPage>;
-  if (loaded.status === 'error') return <ServerPage onRefresh={reload}><Stack.Screen options={{ title }} /><Notice title="Couldn’t load tasks" body={loaded.message} /></ServerPage>;
+  if (loaded.status === 'error') {
+    return (
+      <ServerPage onRefresh={reload}>
+        <Stack.Screen options={{ title }} />
+        <Notice title="Couldn’t load tasks" body={loaded.message} />
+        {/* A picked board the gateway won't open (archived, gone): a way back to the one it opens by default. */}
+        {slug ? <Button label="Show the current board" variant="secondary" onPress={() => setSlug(null)} /> : null}
+      </ServerPage>
+    );
+  }
   if (!loaded.value) {
     return (
       <ServerPage onRefresh={reload}>

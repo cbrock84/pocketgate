@@ -11,14 +11,20 @@ import {
   columnLabel,
   createTaskBody,
   describeTaskChanges,
+  DONE_NOTE,
+  doneEdits,
+  doneNoteProblem,
   draftOfTask,
   KANBAN_OFF,
   moveTargets,
   parseBoard,
   parseBoards,
+  parseOrchestration,
   parseTaskDetail,
   TASK_GONE,
   taskConfirm,
+  taskHasChildren,
+  taskPatchProblem,
   taskDraftProblem,
   taskEdits,
   tasksForChat,
@@ -186,15 +192,100 @@ describe('confirms', () => {
     expect(taskConfirm('archive', { gateway: 'Home lab', title: 'T' }).destructive).toBe(false);
   });
 
-  it('say an agent’s work stops when a working task is moved', () => {
-    expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'todo', from: 'running' }).body).toContain('that work stops');
-    expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'todo', from: 'ready' }).body).not.toContain('work stops');
+  it('say an agent’s work stops at once only where Hermes stops it at once', () => {
+    // _set_status_direct kills the worker right after a move to Triage, To do or Ready.
+    for (const to of ['triage', 'todo', 'ready']) {
+      expect(taskConfirm('move', { gateway: 'G', title: 'T', to, from: 'running' }).body).toContain('that work stops');
+    }
+    // block_task and complete_task end the run; the dispatcher reaps the worker on a later tick.
+    for (const to of ['blocked', 'done']) {
+      const body = taskConfirm('move', { gateway: 'G', title: 'T', to, from: 'running' }).body;
+      expect(body).toContain('stops the agent within a few minutes');
+      expect(body).not.toContain('that work stops');
+    }
+    expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'todo', from: 'ready' }).body).not.toMatch(/stops/);
     expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'done', from: 'ready' }).button).toBe('Move to Done');
+    expect(taskConfirm('archive', { gateway: 'G', title: 'T', from: 'running' }).body).toContain('that work stops');
   });
 
-  it('say an agent may start when a task is moved to Ready', () => {
+  it('never say deleting a working task stops it, and point to archiving or moving it first', () => {
+    const body = taskConfirm('delete', { gateway: 'G', title: 'T', from: 'running' }).body;
+    expect(body).not.toContain('that work stops');
+    expect(body).toContain('deleting doesn’t stop that work');
+    expect(body).toMatch(/Archive it, or move it out of Working/);
+    expect(taskConfirm('delete', { gateway: 'G', title: 'T', from: 'ready' }).body).not.toMatch(/agent/);
+  });
+
+  it('say an agent may start when a task is moved to Ready or To do', () => {
     expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'ready', from: 'triage' }).body).toContain('may start on it');
-    expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'todo', from: 'triage' }).body).not.toContain('may start on it');
+    // recompute_ready moves To do on to Ready each tick once its parents are done; with none, straight away.
+    const todo = taskConfirm('move', { gateway: 'G', title: 'T', to: 'todo', from: 'triage' }).body;
+    expect(todo).toContain('may start on it');
+    expect(todo).toContain('straight away if it waits on none');
+    expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'blocked', from: 'ready' }).body).not.toContain('may start');
+  });
+
+  it('say Triage may start work unless the gateway says auto_decompose is off', () => {
+    for (const autoDecompose of [true, null, undefined]) {
+      const add = taskConfirm('create', { gateway: 'G', title: 'T', autoDecompose }).body;
+      const move = taskConfirm('move', { gateway: 'G', title: 'T', to: 'triage', from: 'todo', autoDecompose }).body;
+      for (const body of [add, move]) {
+        expect(body).toMatch(/start an agent on it|starts agents on them/);
+        expect(body).not.toContain('Nothing starts');
+      }
+    }
+    const off = taskConfirm('create', { gateway: 'G', title: 'T', autoDecompose: false }).body;
+    expect(off).toContain('Nothing starts on it until you move it to Ready');
+    expect(off).not.toMatch(/start an agent|starts agents/);
+    expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'triage', from: 'todo', autoDecompose: false }).body).toContain('Nothing starts on it until you move it to Ready');
+  });
+
+  it('say tasks waiting on it may start when one with children is archived or deleted', () => {
+    for (const a of ['archive', 'delete'] as const) {
+      expect(taskConfirm(a, { gateway: 'G', title: 'T', hasChildren: true }).body).toContain('Tasks waiting on it may start');
+      expect(taskConfirm(a, { gateway: 'G', title: 'T', hasChildren: false }).body).not.toContain('waiting on it');
+    }
+  });
+
+  it('say archiving deletes the task’s scratch workspace', () => {
+    expect(taskConfirm('archive', { gateway: 'G', title: 'T' }).body).toContain('deletes its scratch workspace');
+  });
+
+  it('find a task’s children from its links or the board’s counts', () => {
+    const detail = (linked: { relation: 'parent' | 'child' }[], raw: Record<string, unknown>) =>
+      ({ task: { raw }, comments: [], linked: linked.map((l, i) => ({ id: `t${i}`, title: 'x', status: 'todo', ...l })) }) as never;
+    expect(taskHasChildren(detail([{ relation: 'child' }], {}))).toBe(true);
+    expect(taskHasChildren(detail([{ relation: 'parent' }], {}))).toBe(false);
+    expect(taskHasChildren(detail([], { link_counts: { parents: 0, children: 2 } }))).toBe(true);
+    expect(taskHasChildren(detail([], { link_counts: { parents: 1, children: 0 } }))).toBe(false);
+  });
+});
+
+describe('done needs a note', () => {
+  it('starts from an editable note and refuses a blank one', () => {
+    expect(DONE_NOTE).toBe('Marked done from Pocketgate');
+    expect(doneNoteProblem('  ')).toMatch(/note/);
+    expect(doneNoteProblem(DONE_NOTE)).toBeNull();
+    expect(doneEdits('  Fixed it. ')).toEqual({ status: 'done', summary: 'Fixed it.' });
+    // Hermes's complete_task writes result from the request: send the stored one back so Done keeps it.
+    expect(doneEdits('Fixed it.', 'Patched health.yaml; tests pass')).toEqual({ status: 'done', summary: 'Fixed it.', result: 'Patched health.yaml; tests pass' });
+    expect(doneEdits('Fixed it.', '  ')).toEqual({ status: 'done', summary: 'Fixed it.' });
+    expect(taskPatchProblem({ result: 'x' })).toBe('A note is only sent with a move to Done.');
+  });
+
+  it('sends a summary only with a move to Done', () => {
+    expect(taskPatchProblem({ status: 'done', summary: 'x' })).toBeNull();
+    expect(taskPatchProblem({ status: 'ready', summary: 'x' })).toMatch(/only sent with a move to Done/);
+    expect(taskPatchProblem({ summary: 'x' })).toMatch(/only sent with a move to Done/);
+    expect(taskPatchProblem({ title: 'x', assignee: 'me' } as never)).toMatch(/won’t send assignee/);
+    expect(taskPatchProblem({})).toMatch(/Nothing changed/);
+  });
+
+  it('reads auto_decompose from the orchestration settings, and nothing else as an answer', () => {
+    expect(parseOrchestration({ auto_decompose: true }).autoDecompose).toBe(true);
+    expect(parseOrchestration({ auto_decompose: false }).autoDecompose).toBe(false);
+    expect(parseOrchestration({}).autoDecompose).toBeNull();
+    expect(parseOrchestration({ auto_decompose: 'yes' }).autoDecompose).toBeNull();
   });
 });
 
@@ -244,11 +335,46 @@ describe('dashboard task calls', () => {
     await expect(tasks.board()).rejects.toThrow('database is locked');
   });
 
-  it('ask whether Kanban is offered once, then keep the answer', async () => {
+  it('ask whether Kanban is offered once, with its orchestration settings, then keep both', async () => {
     const calls: Call[] = [];
-    const tasks = dashboard({ [`GET ${K}/boards`]: { status: 200, body: { boards: [], current: 'default' } } }, calls);
+    const tasks = dashboard(
+      {
+        [`GET ${K}/boards`]: { status: 200, body: { boards: [], current: 'default' } },
+        [`GET ${K}/orchestration`]: { status: 200, body: { auto_decompose: false, default_assignee: '' } },
+      },
+      calls,
+    );
     expect(await tasks.offered()).toBe(true);
     expect(await tasks.offered()).toBe(true);
+    expect(await tasks.orchestration()).toEqual({ autoDecompose: false });
+    expect(await tasks.orchestration()).toEqual({ autoDecompose: false });
+    expect(calls.map((c) => c.url.replace('https://dash.example.com', ''))).toEqual([`${K}/boards`, `${K}/orchestration`]);
+  });
+
+  it('read orchestration as not known when the gateway can’t say', async () => {
+    const missing = dashboard({ [`GET ${K}/boards`]: { status: 200, body: { boards: [] } } }, []);
+    expect(await missing.orchestration()).toBeNull();
+    const broken = dashboard({ [`GET ${K}/boards`]: { status: 200, body: { boards: [] } }, [`GET ${K}/orchestration`]: { status: 500, body: { detail: 'boom' } } }, []);
+    expect(await broken.orchestration()).toBeNull();
+  });
+
+  it('say a board the gateway won’t open in its own words, not as Tasks missing', async () => {
+    const tasks = dashboard({ [`GET ${K}/board`]: { status: 404, body: { detail: "board 'old' is archived" } } }, []);
+    await expect(tasks.board('old')).rejects.toThrow(/archived on the gateway/);
+    const gone = dashboard({ [`GET ${K}/board`]: { status: 404, body: { detail: "board 'x' does not exist" } } }, []);
+    await expect(gone.board('x')).rejects.toThrow(/no longer on the gateway/);
+    const other = dashboard({ [`GET ${K}/board`]: { status: 404, body: { detail: 'something else' } } }, []);
+    await expect(other.board()).rejects.toThrow('something else');
+    // The route missing altogether still hides the board.
+    expect(await dashboard({}, []).board()).toBeNull();
+  });
+
+  it('send a Done move’s note as summary', async () => {
+    const calls: Call[] = [];
+    const tasks = dashboard({ [`PATCH ${K}/tasks/t_1`]: { status: 200, body: { task: { ...ROW, id: 't_1', status: 'done' } } } }, calls);
+    await tasks.update('t_1', doneEdits('Fixed in deploy/health.yaml'));
+    expect(calls[0]!.body).toEqual({ status: 'done', summary: 'Fixed in deploy/health.yaml' });
+    await expect(tasks.update('t_1', { status: 'ready', summary: 'x' })).rejects.toThrow(/only sent with a move to Done/);
     expect(calls).toHaveLength(1);
   });
 
@@ -308,7 +434,7 @@ describe('demo tasks', () => {
     const mine = tasksForChat(board, DEMO_TASK_CHAT);
     expect(mine.length).toBeGreaterThan(0);
     const t = mine.find((x) => x.status === 'ready')!;
-    expect((await k.update(t.id, { status: 'done' })).status).toBe('done');
+    expect((await k.update(t.id, doneEdits('Test added'))).status).toBe('done');
     expect((await k.update(t.id, { title: 'Renamed' })).title).toBe('Renamed');
     expect((await k.task(t.id))!.task.title).toBe('Renamed');
   });
@@ -320,6 +446,34 @@ describe('demo tasks', () => {
     await expect(k.update(ready.id, { status: 'running' })).rejects.toThrow(/directly/);
     await expect(k.update(ready.id, { status: 'review' })).rejects.toThrow(/not valid/);
     await expect(k.update(ready.id, { title: ' ' })).rejects.toThrow(/empty/);
+  });
+
+  it('reports auto_decompose on, as Hermes does by default', async () => {
+    expect(await demoKanban(() => 1_765_000_000).orchestration()).toEqual({ autoDecompose: true });
+  });
+
+  it('refuses Done with no note from outside Review, in Hermes’s words, and keeps the note as the summary', async () => {
+    const k = demoKanban(() => 1_765_000_000);
+    const ready = allTasks((await k.board())!).find((x) => x.status === 'ready')!;
+    await expect(k.update(ready.id, { status: 'done' })).rejects.toThrow(`completion blocked: ${ready.id} has no result or summary evidence`);
+    await expect(k.update(ready.id, { status: 'done', summary: '  ' })).rejects.toThrow(/completion blocked/);
+    expect((await k.update(ready.id, doneEdits('Checked by hand'))).summary).toBe('Checked by hand');
+  });
+
+  it('moves a To do task with no open parents on to Ready at the next board read, and holds one whose parent is open', async () => {
+    const k = demoKanban(() => 1_765_000_000);
+    const first = (await k.board())!;
+    const triage = allTasks(first).find((x) => x.status === 'triage')!;
+    const waiting = allTasks(first).find((x) => x.status === 'todo')!;
+    expect(taskHasChildren((await k.task(allTasks(first).find((x) => x.status === 'ready')!.id))!)).toBe(true);
+    expect((await k.update(triage.id, { status: 'todo' })).status).toBe('todo');
+    const next = allTasks((await k.board())!);
+    expect(next.find((x) => x.id === triage.id)!.status).toBe('ready');
+    expect(next.find((x) => x.id === waiting.id)!.status).toBe('todo');
+    // Its parent done: released at once.
+    const parent = (await k.task(waiting.id))!.linked.find((l) => l.relation === 'parent')!;
+    await k.update(parent.id, doneEdits('Done'));
+    expect((await k.task(waiting.id))!.task.status).toBe('ready');
   });
 
   it('archives off the board, deletes for good, and adds to Triage', async () => {

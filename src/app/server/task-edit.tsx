@@ -56,6 +56,9 @@ function TaskForm({ tasks, original: loaded, board, demo, gatewayName }: { tasks
   const server = useServerStyles();
   const [original, setOriginal] = useState<KanbanTask | null>(loaded);
   const [draft, setDraft] = useState<TaskDraft>(loaded ? draftOfTask(loaded) : BLANK_TASK);
+  // Whether the gateway starts on Triage tasks by itself, for the add confirm (D144). Unknown until read.
+  const [orchestration] = usePoll(() => (loaded ? Promise.resolve(null) : tasks.orchestration()), null, [tasks, loaded]);
+  const autoDecompose = orchestration.status === 'ok' ? (orchestration.value?.autoDecompose ?? null) : null;
   const [problem, setProblem] = useState<string | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -78,7 +81,7 @@ function TaskForm({ tasks, original: loaded, board, demo, gatewayName }: { tasks
     } else {
       changes = [...(draft.priority.trim() && draft.priority.trim() !== '0' ? [`Priority: ${draft.priority.trim()}`] : []), ...(draft.body.trim() ? ['With a description'] : [])];
     }
-    const c = taskConfirm(original ? 'save' : 'create', { gateway: gatewayName, title: original?.title ?? draft.title, changes });
+    const c = taskConfirm(original ? 'save' : 'create', { gateway: gatewayName, title: original?.title ?? draft.title, changes, autoDecompose });
     asking.current = true;
     const done = () => {
       asking.current = false;

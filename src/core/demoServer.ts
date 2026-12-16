@@ -24,10 +24,11 @@ import {
   moveTargets,
   parseBoard,
   parseBoards,
+  parseOrchestration,
   parseReturnedTask,
   parseTaskDetail,
   TASK_GONE,
-  TASK_PATCH_FIELDS,
+  taskPatchProblem,
   type KanbanSource,
 } from './kanban';
 import { parseCronJobs, parseStatus, parseSystemStats, parseUsage, type ServerSource } from './serverStats';
@@ -342,7 +343,11 @@ export const DEMO_TASK_CHAT = 'demo-3';
  * Demo Kanban board (1.4, D76), held in memory and changed in memory: nothing
  * leaves the phone. Built as Hermes's raw shapes (plugin_api.py) and run
  * through the real parsers. Two tasks were made from a demo chat, so that
- * chat shows its tasks.
+ * chat shows its tasks. It acts as Hermes v1.0.0 does where a confirm depends
+ * on it (D144): auto_decompose is reported on, a Done move with no note from
+ * outside Review is refused, and a To do task whose parents are all done is
+ * moved on to Ready at the next board read (recompute_ready on the next tick).
+ * Triage tasks are not broken down: there is no agent here to do it.
  */
 export function demoKanban(now: () => number): KanbanSource {
   const t0 = Math.floor(now());
@@ -380,6 +385,8 @@ export function demoKanban(now: () => number): KanbanSource {
   ];
   const comments = new Map<string, Json[]>([[tasks[1]!.id as string, [{ id: 1, task_id: tasks[1]!.id, author: 'default', body: 'Found the 2 s limit in deploy/health.yaml.', created_at: t0 - 300 }]]]);
   tasks[1]!.comment_count = 1;
+  // Parent → child links: the setup guide waits on the slow-startup test, so it stays in To do until that is done.
+  const links: { parent: string; child: string }[] = [{ parent: tasks[2]!.id as string, child: tasks[3]!.id as string }];
 
   const find = (id: string) => {
     const t = tasks.find((x) => x.id === id);
@@ -387,19 +394,39 @@ export function demoKanban(now: () => number): KanbanSource {
     return t;
   };
   const answer = (t: Json) => parseReturnedTask({ task: { ...t } })!;
+  const parentsOf = (id: string) => links.filter((l) => l.child === id).map((l) => l.parent);
+  const childrenOf = (id: string) => links.filter((l) => l.parent === id).map((l) => l.child);
+  const statusOf = (id: string) => tasks.find((x) => x.id === id)?.status;
+  // kanban_db.py recompute_ready: a To do task whose parents are all done or archived (none qualifies) goes to Ready.
+  const promote = () => {
+    for (const t of tasks) {
+      if (t.status === 'todo' && parentsOf(String(t.id)).every((p) => statusOf(p) === 'done' || statusOf(p) === 'archived')) t.status = 'ready';
+    }
+  };
+  const withCounts = (t: Json): Json => ({ ...t, link_counts: { parents: parentsOf(String(t.id)).length, children: childrenOf(String(t.id)).length } });
 
   return {
     offered: async () => true,
+    orchestration: async () => parseOrchestration({ auto_decompose: true, auto_promote_children: true }),
     boards: async () => parseBoards({ boards: [{ slug: 'default', name: 'Default' }], current: 'default' }),
-    board: async () =>
-      parseBoard({
-        columns: COLUMN_KEYS.map((name) => ({ name, tasks: tasks.filter((t) => t.status === name).sort((a, b) => Number(b.priority) - Number(a.priority)).map((t) => ({ ...t })) })),
+    board: async () => {
+      // The gateway's tick: a task moved to To do lands there, and is moved on at the next read.
+      promote();
+      return parseBoard({
+        columns: COLUMN_KEYS.map((name) => ({ name, tasks: tasks.filter((t) => t.status === name).sort((a, b) => Number(b.priority) - Number(a.priority)).map(withCounts) })),
         assignees: ['default'],
-      }),
+      });
+    },
     task: async (id) => {
       const t = tasks.find((x) => x.id === id);
       if (!t) return null;
-      return parseTaskDetail({ task: { ...t }, comments: comments.get(id) ?? [], links: { parents: [], children: [] }, link_tasks: [] });
+      const parents = parentsOf(id);
+      const children = childrenOf(id);
+      const linkTasks = [...parents, ...children].flatMap((lid) => {
+        const l = tasks.find((x) => x.id === lid);
+        return l ? [{ id: l.id, title: l.title, status: l.status }] : [];
+      });
+      return parseTaskDetail({ task: { ...t }, comments: comments.get(id) ?? [], links: { parents, children }, link_tasks: linkTasks });
     },
     create: async (draft) => {
       const body = createTaskBody(draft);
@@ -408,15 +435,24 @@ export function demoKanban(now: () => number): KanbanSource {
       return answer(t);
     },
     update: async (id, edits) => {
-      const stray = Object.keys(edits).filter((k) => !TASK_PATCH_FIELDS.has(k));
-      if (stray.length > 0) throw new HermesError(`Pocketgate won’t send ${stray.join(', ')} to the gateway.`);
+      const problem = taskPatchProblem(edits);
+      if (problem) throw new HermesError(problem);
       const t = find(id);
       if (edits.status !== undefined) {
         // Hermes refuses running (only its dispatcher starts work) and any move its board does not allow.
         if (edits.status === 'running') throw new HermesError("Cannot set status to 'running' directly; use the dispatcher/claim path", 400);
         if (!moveTargets(String(t.status)).includes(edits.status)) throw new HermesError(`status transition to '${edits.status}' not valid from current state`, 409);
+        // kanban_db.py _gate_empty_completion: outside Review, Done needs a note or a stored result.
+        if (edits.status === 'done' && t.status !== 'review' && !(edits.summary ?? '').trim() && !String(t.result ?? '').trim()) {
+          throw new HermesError(`completion blocked: ${id} has no result or summary evidence`, 400);
+        }
         t.status = edits.status;
         t.completed_at = edits.status === 'done' ? Math.floor(now()) : null;
+        if (edits.status === 'done' && edits.summary) t.latest_summary = edits.summary;
+        // complete_task writes result from the request, clearing it when none is sent.
+        if (edits.status === 'done') t.result = edits.result ?? null;
+        // Done releases waiting tasks at once (complete_task runs recompute_ready); a move to To do waits for the tick.
+        if (edits.status === 'done') promote();
       }
       if (edits.title !== undefined) {
         if (edits.title.trim() === '') throw new HermesError('title cannot be empty', 400);
@@ -428,11 +464,14 @@ export function demoKanban(now: () => number): KanbanSource {
     },
     archive: async (id) => {
       find(id).status = 'archived';
+      promote();
     },
     remove: async (id) => {
       find(id);
       tasks.splice(tasks.findIndex((x) => x.id === id), 1);
       comments.delete(id);
+      for (let i = links.length - 1; i >= 0; i--) if (links[i]!.parent === id || links[i]!.child === id) links.splice(i, 1);
+      promote();
     },
   };
 }

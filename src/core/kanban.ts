@@ -16,13 +16,33 @@
  * - `session_id` is the chat the task was made from (kanban_db.py Task,
  *   "originating HERMES_SESSION_ID"); NULL for tasks made in the dashboard or
  *   on the command line. That is how a chat finds its tasks.
- * - PATCH /tasks/{id} takes title, body, priority, status (and others this app
- *   never sends). A field left out is not touched, so `taskEdits` sends only
- *   what the person changed. A refused move answers 409 with Hermes's reason;
- *   "running" is refused with 400 (only the dispatcher starts work).
+ * - PATCH /tasks/{id} takes title, body, priority, status, and with status
+ *   "done" a `summary` (and others this app never sends). A field left out is
+ *   not touched, so `taskEdits` sends only what the person changed. A move the
+ *   board's rules refuse answers 409 with Hermes's reason. Hermes refuses with
+ *   400: "running" (only the dispatcher starts work), and "done" with no note
+ *   from any column but Review unless the task already has a result
+ *   (kanban_db.py complete_task, EmptyCompletionError "completion blocked: …
+ *   has no result or summary evidence"). So a Done move always sends a note
+ *   as `summary`.
+ * - Nothing on the board is a safe place to park work. With
+ *   `kanban.auto_decompose` on (Hermes's default, config_defaults.py) the
+ *   gateway breaks Triage tasks into child tasks, names an agent and moves
+ *   them on, every tick (kanban_watchers_dispatcher.py auto_decompose_tick,
+ *   kanban_decompose.py). Each tick also promotes To do tasks whose parents
+ *   are all done (a task with none qualifies) to Ready (kanban_db.py
+ *   recompute_ready). GET /orchestration says whether auto_decompose is on.
  * - POST /tasks takes `{title, body, priority, ...}`; DELETE /tasks/{id}
  *   removes the task and its comments, links and history for good
  *   (kanban_db.py delete_task). A missing task answers 404 "task … not found".
+ * - Who stops a working agent: a move to Triage, To do or Ready ends the run
+ *   and stops the worker at once (plugin_api.py _set_status_direct); On hold
+ *   and Done end the run at once and the dispatcher stops the worker on a
+ *   later tick, after a two-minute grace (kanban_db_dispatch.py
+ *   reap_terminal_workers); archiving stops it at once and deletes the task's
+ *   scratch workspace (kanban_db.py archive_task). Deleting does not stop it:
+ *   the row that names the worker is gone (delete_task). Archive, delete and
+ *   Done each release the tasks waiting on this one (recompute_ready).
  */
 
 type Json = Record<string, unknown>;
@@ -236,6 +256,24 @@ export function parseBoards(body: unknown): BoardChoice[] {
   });
 }
 
+/** What GET /orchestration says about the gateway's own moves. Null where it says nothing readable. */
+export interface KanbanOrchestration {
+  /** Whether the gateway breaks Triage tasks down and starts on them by itself. */
+  autoDecompose: boolean | null;
+}
+
+/** GET /orchestration (plugin_api.py get_orchestration_settings). */
+export function parseOrchestration(body: unknown): KanbanOrchestration {
+  const b = obj(body);
+  return { autoDecompose: typeof b.auto_decompose === 'boolean' ? b.auto_decompose : null };
+}
+
+/** Whether other tasks wait on this one: its linked children, or the board's count of them. */
+export function taskHasChildren(detail: KanbanTaskDetail): boolean {
+  if (detail.linked.some((l) => l.relation === 'child')) return true;
+  return (int(obj(detail.task.raw.link_counts).children) ?? 0) > 0;
+}
+
 /** Every task on the board, in column order. */
 export function allTasks(board: KanbanBoard): KanbanTask[] {
   return board.columns.flatMap((c) => c.tasks);
@@ -276,13 +314,43 @@ export function draftOfTask(task: KanbanTask): TaskDraft {
 }
 
 /** The fields a PATCH from this app may carry. Anything else is refused before it is sent. */
-export const TASK_PATCH_FIELDS: ReadonlySet<string> = new Set(['title', 'body', 'priority', 'status']);
+export const TASK_PATCH_FIELDS: ReadonlySet<string> = new Set(['title', 'body', 'priority', 'status', 'summary', 'result']);
 
 export interface TaskEdits {
   title?: string;
   body?: string;
   priority?: number;
   status?: string;
+  /** The note a Done move hands Hermes as the task's summary. Only with status "done". */
+  summary?: string;
+  /** Only with status "done": the task's stored result sent back unchanged, because Hermes's complete_task writes `result` from the request and would otherwise clear it. */
+  result?: string;
+}
+
+/** What stops a PATCH before it is sent, or null. */
+export function taskPatchProblem(edits: TaskEdits): string | null {
+  const stray = Object.keys(edits).filter((k) => !TASK_PATCH_FIELDS.has(k));
+  if (stray.length > 0) return `Pocketgate won’t send ${stray.join(', ')} to the gateway.`;
+  if (Object.keys(edits).length === 0) return 'Nothing changed.';
+  if ((edits.summary !== undefined || edits.result !== undefined) && edits.status !== 'done') return 'A note is only sent with a move to Done.';
+  return null;
+}
+
+/** The note a Done move starts with; the person can change it. */
+export const DONE_NOTE = 'Marked done from Pocketgate';
+
+/** What stops a Done move before it is sent, or null. */
+export function doneNoteProblem(note: string): string | null {
+  return note.trim() === '' ? 'Add a short note. The gateway won’t mark a task done without one.' : null;
+}
+
+/** The PATCH for a move to Done: the status with the person's note as Hermes's summary. */
+export function doneEdits(note: string, storedResult?: string | null): TaskEdits {
+  const edits: TaskEdits = { status: 'done', summary: note.trim() };
+  // complete_task sets result = the request's result (kanban_db.py), so a Done
+  // without it would erase what the agent left on the card.
+  if (storedResult && storedResult.trim()) edits.result = storedResult;
+  return edits;
 }
 
 function parsePriority(text: string): number | null {
@@ -314,10 +382,11 @@ export function taskDraftProblem(draft: TaskDraft): string | null {
 }
 
 /**
- * POST /tasks. A new task goes to Triage (`triage: true`), where no agent
- * picks it up: in Ready, a task with no agent still starts if the gateway has
- * `kanban.default_assignee` set (kanban_db_default_assignee.py). Moving it to
- * Ready is the person's own, confirmed step.
+ * POST /tasks. A new task goes to Triage (`triage: true`), still the least
+ * eager column: in Ready, a task with no agent starts at once if the gateway
+ * has `kanban.default_assignee` set (kanban_db_default_assignee.py). Triage
+ * only waits for the person when the gateway's `kanban.auto_decompose` is off;
+ * the create confirm says which (taskConfirm).
  */
 export function createTaskBody(draft: TaskDraft): Json {
   const body: Json = { title: draft.title.trim(), triage: true };
@@ -353,23 +422,51 @@ export interface TaskConfirm {
   destructive: boolean;
 }
 
+const MAY_START = 'an agent may start on it: the one named on it, or the gateway’s default agent if it has one.';
+
+/** What happens to a task in Triage, by whether the gateway breaks Triage tasks down by itself (null: not known). */
+function triageWords(autoDecompose: boolean | null | undefined): string {
+  if (autoDecompose === false) return 'Nothing starts on it until you move it to Ready.';
+  if (autoDecompose === true) return 'This gateway breaks Triage tasks into smaller ones and starts agents on them by itself, so work on it may start soon.';
+  return 'If this gateway breaks Triage tasks down by itself, as Hermes does unless that is turned off, it may split this one and start an agent on it soon.';
+}
+
+/** What a change does to an agent working on the task now. */
+function runningWords(action: TaskAction, to: string | undefined): string {
+  if (action === 'delete') return ' An agent is working on it now, and deleting doesn’t stop that work. Archive it, or move it out of Working, to stop the agent first.';
+  if (action === 'move' && (to === 'blocked' || to === 'done')) return ' An agent is working on it now: its run ends, and the gateway stops the agent within a few minutes.';
+  return ' An agent is working on it now: that work stops.';
+}
+
 /**
  * The confirm before each change on the gateway: it names the gateway by its
- * saved name and says what will change. A move away from Working says that
- * the agent's work on it stops (Hermes ends the run and stops the worker).
+ * saved name and says what will change, with only what Hermes v1.0.0 does
+ * (see the notes at the top): when work may start, when a working agent
+ * stops, and when tasks waiting on this one are released.
  */
 export function taskConfirm(
   action: TaskAction,
-  ctx: { gateway: string; title: string; changes?: readonly string[]; to?: string; from?: string },
+  ctx: {
+    gateway: string;
+    title: string;
+    changes?: readonly string[];
+    to?: string;
+    from?: string;
+    /** GET /orchestration's auto_decompose; null or left out when not known. */
+    autoDecompose?: boolean | null;
+    /** Whether other tasks wait on this one. */
+    hasChildren?: boolean;
+  },
 ): TaskConfirm {
   const task = quoted(ctx.title);
   const list = (ctx.changes ?? []).map((c) => `• ${c}`).join('\n');
-  const stops = ctx.from === 'running' ? ' An agent is working on it now: that work stops.' : '';
+  const stops = ctx.from === 'running' ? runningWords(action, ctx.to) : '';
+  const releases = ctx.hasChildren ? ' Tasks waiting on it may start.' : '';
   switch (action) {
     case 'create':
       return {
         title: `Add this task to ${ctx.gateway}?`,
-        body: `${task}\n${list}\nIt goes to Triage, where no agent starts on it. Move it to Ready when it should be worked on.`.replace(/\n\n/g, '\n'),
+        body: `${task}\n${list}\nIt goes to Triage. ${triageWords(ctx.autoDecompose)}`.replace(/\n\n/g, '\n'),
         button: 'Add task',
         destructive: false,
       };
@@ -377,14 +474,22 @@ export function taskConfirm(
       return { title: `Save changes on ${ctx.gateway}?`, body: `${task}\n${list}\nEverything else about the task stays as it is.`, button: 'Save', destructive: false };
     case 'move': {
       const to = columnLabel(ctx.to ?? '');
-      const done = ctx.to === 'done' ? ' It counts as finished, and tasks waiting on it may start.' : '';
-      const ready = ctx.to === 'ready' ? ' An agent may start on it: the one named on it, or the gateway’s default agent if it has one.' : '';
-      return { title: `Move ${task} to ${to}?`, body: `${ctx.gateway} moves it to ${to}.${done}${ready}${stops}`, button: `Move to ${to}`, destructive: false };
+      let what = '';
+      if (ctx.to === 'done') what = ' It counts as finished, with your note as its summary, and tasks waiting on it may start.';
+      else if (ctx.to === 'ready') what = ` ${MAY_START.charAt(0).toUpperCase()}${MAY_START.slice(1)}`;
+      else if (ctx.to === 'todo') what = ` The gateway moves it on to Ready by itself once the tasks it waits on are done, straight away if it waits on none, and then ${MAY_START}`;
+      else if (ctx.to === 'triage') what = ` ${triageWords(ctx.autoDecompose)}`;
+      return { title: `Move ${task} to ${to}?`, body: `${ctx.gateway} moves it to ${to}.${what}${stops}`, button: `Move to ${to}`, destructive: false };
     }
     case 'archive':
-      return { title: `Archive ${task}?`, body: `${ctx.gateway} hides it from the board. It can be brought back from the gateway’s dashboard.${stops}`, button: 'Archive', destructive: false };
+      return {
+        title: `Archive ${task}?`,
+        body: `${ctx.gateway} hides it from the board and deletes its scratch workspace, if it has one. The task can be brought back from the gateway’s dashboard.${stops}${releases}`,
+        button: 'Archive',
+        destructive: false,
+      };
     case 'delete':
-      return { title: `Delete ${task}?`, body: `It is removed from ${ctx.gateway} with its comments and history. This can’t be undone.${stops}`, button: 'Delete', destructive: true };
+      return { title: `Delete ${task}?`, body: `It is removed from ${ctx.gateway} with its comments and history. This can’t be undone.${stops}${releases}`, button: 'Delete', destructive: true };
   }
 }
 
@@ -398,6 +503,25 @@ export function kanbanTurnedOff(status: number | undefined, message: string): bo
   return status === 404 && /^plugin not found/i.test(message.trim());
 }
 
+/**
+ * A 404 from GET /board that means the board itself can't be read: Kanban
+ * turned off ("Plugin not found"), a Hermes without the route, or a proxy's
+ * bare 404. Any other 404 names something on a route that exists, such as
+ * "board 'x' is archived" (plugin_api.py _resolve_board).
+ */
+export function kanbanMissing(status: number | undefined, message: string): boolean {
+  if (status !== 404) return false;
+  const m = message.trim();
+  return m === '' || /^plugin not found/i.test(m) || /^no such api endpoint\b/i.test(m) || /^not found\.?$/i.test(m) || /failed with HTTP 404\.$/.test(m);
+}
+
+/** The words for a board the gateway won't open (plugin_api.py _resolve_board), or Hermes's own. */
+export function boardRefusal(message: string): string {
+  if (/^board\b.*\bis archived/i.test(message.trim())) return 'This board is archived on the gateway. Show the current board, or pick another.';
+  if (/^board\b.*\bdoes not exist/i.test(message.trim())) return 'This board is no longer on the gateway. Show the current board, or pick another.';
+  return message;
+}
+
 export const TASK_GONE = 'This task is no longer on the gateway. Pull to refresh the board.';
 export const KANBAN_OFF = 'Tasks are turned off on this gateway. Turning on its Kanban plugin brings them back.';
 
@@ -408,6 +532,12 @@ export interface KanbanSource {
    * with the plugin turned off (D141). Read once and kept for a while.
    */
   offered(): Promise<boolean>;
+  /**
+   * The gateway's own moves (GET /orchestration), read with `offered` and kept
+   * as long. Null when it can't be read: confirms then assume the gateway may
+   * act by itself, as Hermes does by default.
+   */
+  orchestration(): Promise<KanbanOrchestration | null>;
   /** Null when the gateway has no Kanban board. */
   boards(): Promise<BoardChoice[] | null>;
   /** Null when the gateway has no Kanban board. `board` is a slug; left out, the gateway's current board. */
@@ -415,7 +545,7 @@ export interface KanbanSource {
   /** Null when the task is gone. */
   task(id: string, board?: string | null): Promise<KanbanTaskDetail | null>;
   create(draft: TaskDraft, board?: string | null): Promise<KanbanTask>;
-  /** `edits` from taskEdits, or `{status}` for a move. */
+  /** `edits` from taskEdits, `{status}` for a move, or doneEdits for a move to Done. */
   update(id: string, edits: TaskEdits, board?: string | null): Promise<KanbanTask>;
   /** Moves the task to the archive (PATCH status "archived"). */
   archive(id: string, board?: string | null): Promise<void>;

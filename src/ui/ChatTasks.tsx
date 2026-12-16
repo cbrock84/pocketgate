@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 
@@ -6,8 +6,12 @@ import { chatTasksLine, tasksForChat, type KanbanSource, type KanbanTask } from 
 import { usePoll } from './serverKit';
 import { font, radius, themed, useTheme } from './theme';
 
-/** How often a chat looks at the board again while it is open. */
-const POLL_MS = 60_000;
+/**
+ * How often a chat looks at the board again while it is open and on screen.
+ * The whole board comes back each time, so it is read seldom: the line is a
+ * pointer to the board, not a live view of it.
+ */
+const POLL_MS = 5 * 60_000;
 
 async function chatTasks(source: KanbanSource, chatId: string): Promise<KanbanTask[]> {
   // A gateway without Kanban is asked once in a while, not on every chat (KanbanSource.offered).
@@ -18,23 +22,25 @@ async function chatTasks(source: KanbanSource, chatId: string): Promise<KanbanTa
 
 /**
  * Whether the gateway in use has a Kanban board, for showing the way to Tasks
- * only where they exist (D141). False until known, and when the read fails.
+ * only where they exist (D141). False until known, and when the read fails;
+ * a failed read is tried again the next time the screen comes into view.
  */
 export function useTasksOffered(source: KanbanSource | undefined): boolean {
-  const [offered, setOffered] = useState(false);
+  const focused = useIsFocused();
+  const [answer, setAnswer] = useState<{ source: KanbanSource; offered: boolean } | null>(null);
+  const known = answer !== null && answer.source === source;
   useEffect(() => {
-    setOffered(false);
-    if (!source) return;
+    if (!source || !focused || known) return;
     let live = true;
     source.offered().then(
-      (yes) => live && setOffered(yes),
+      (offered) => live && setAnswer({ source, offered }),
       () => undefined,
     );
     return () => {
       live = false;
     };
-  }, [source]);
-  return offered;
+  }, [source, focused, known]);
+  return known ? answer.offered : false;
 }
 
 /**
@@ -46,7 +52,9 @@ export function useTasksOffered(source: KanbanSource | undefined): boolean {
 export function ChatTasks({ source, chatId, title }: { source: KanbanSource; chatId: string; title: string }) {
   const styles = useStyles();
   const t = useTheme();
-  const [loaded] = usePoll(() => chatTasks(source, chatId), POLL_MS, [source, chatId]);
+  // Read only while the chat is on screen: a chat left open under another screen doesn't keep reading the board.
+  const focused = useIsFocused();
+  const [loaded] = usePoll(() => chatTasks(source, chatId), POLL_MS, [source, chatId], focused);
   const line = loaded.status === 'ok' ? chatTasksLine(loaded.value) : null;
   if (!line) return null;
   return (

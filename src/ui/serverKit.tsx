@@ -20,9 +20,10 @@ export type Loaded<T> = Polled<T>;
  * Calls `load` now and every `everyMs` while the app is in the foreground.
  * A failed poll keeps the last good value, marked stale (D54), so a blip does
  * not blank the screen. New deps (another usage window) start from loading, so
- * old figures never sit under the new label.
+ * old figures never sit under the new label. With `active` false (a screen
+ * that isn't focused) nothing is read; it reads at once when it turns true.
  */
-export function usePoll<T>(load: () => Promise<T>, everyMs: number | null, deps: readonly unknown[]): [Loaded<T>, () => Promise<void>] {
+export function usePoll<T>(load: () => Promise<T>, everyMs: number | null, deps: readonly unknown[], active = true): [Loaded<T>, () => Promise<void>] {
   const [state, setState] = useState<Loaded<T>>({ status: 'loading' });
   // Only the newest request writes: a slow answer for the last window never lands under the new one's label.
   const guard = useRef(latestOnly()).current;
@@ -43,6 +44,7 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number | null, deps:
       shown.current = run;
       setState({ status: 'loading' });
     }
+    if (!active) return () => guard.cancel();
     void run();
     if (everyMs === null) return () => guard.cancel();
     let timer: ReturnType<typeof setInterval> | null = setInterval(() => void run(), everyMs);
@@ -60,7 +62,7 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number | null, deps:
       if (timer) clearInterval(timer);
       sub.remove();
     };
-  }, [run, everyMs, guard]);
+  }, [run, everyMs, guard, active]);
 
   return [state, run];
 }

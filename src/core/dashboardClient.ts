@@ -99,21 +99,32 @@ import {
 } from './cronJobs';
 import {
   boardQuery,
+  boardRefusal,
   createTaskBody,
   KANBAN_OFF,
+  kanbanMissing,
   kanbanTurnedOff,
   parseBoard,
   parseBoards,
+  parseOrchestration,
   parseReturnedTask,
   parseTaskDetail,
   TASK_GONE,
-  TASK_PATCH_FIELDS,
   taskNotFound,
+  taskPatchProblem,
+  type KanbanOrchestration,
   type KanbanSource,
   type KanbanTask,
 } from './kanban';
 import { BLOCKED_COMMANDS, parseCatalog, parseDirective, parseRoutes, resolveRoute, splitCommand, type CommandResult, type CommandRoutes, type SlashCommand } from './slashCommands';
 import { RpcError, RpcRefused, RpcSocket, type OpenSocket, type RpcEvent, type ServerRequest } from './rpcSocket';
+
+/** Kanban's offer and orchestration settings, read together (D141, D144). */
+interface KanbanProbe {
+  at: number;
+  offered: Promise<boolean>;
+  orchestration: Promise<KanbanOrchestration | null>;
+}
 
 export interface DashboardClientOptions {
   baseUrl: string;
@@ -561,7 +572,23 @@ export class DashboardClient implements Gateway {
   };
 
   /** Kanban's offer, read once per client and kept for a while (D141): every chat asks it. */
-  private kanbanOffer: { at: number; offered: Promise<boolean> } | null = null;
+  private kanbanOffer: KanbanProbe | null = null;
+
+  /** The offer and the gateway's own moves, read together and kept for five minutes. */
+  private kanbanProbe(): KanbanProbe {
+    const hit = this.kanbanOffer;
+    if (hit && Date.now() - hit.at < 5 * 60_000) return hit;
+    // A read that fails for another reason (offline) is not an answer: it is asked again next time.
+    const offered = this.optional(`${this.kanbanBase}/boards`, () => true).then((v) => v === true);
+    // Not readable (an older plugin, offline): null, and the confirms assume Hermes's default.
+    const orchestration = offered.then((yes) => (yes ? this.optional(`${this.kanbanBase}/orchestration`, parseOrchestration) : null)).catch(() => null);
+    const probe = { at: Date.now(), offered, orchestration };
+    this.kanbanOffer = probe;
+    offered.catch(() => {
+      if (this.kanbanOffer === probe) this.kanbanOffer = null;
+    });
+    return probe;
+  }
 
   private readonly kanbanBase = '/api/plugins/kanban';
 
@@ -587,19 +614,19 @@ export class DashboardClient implements Gateway {
 
   /** Tasks on the Hermes Kanban board (1.4, D76). Wire shapes: plugins/kanban/dashboard/plugin_api.py at v1.0.0; see kanban.ts. */
   readonly kanban: KanbanSource = {
-    offered: () => {
-      const hit = this.kanbanOffer;
-      if (hit && Date.now() - hit.at < 5 * 60_000) return hit.offered;
-      // A read that fails for another reason (offline) is not an answer: it is asked again next time.
-      const offered = this.optional(`${this.kanbanBase}/boards`, () => true).then((v) => v === true);
-      this.kanbanOffer = { at: Date.now(), offered };
-      offered.catch(() => {
-        if (this.kanbanOffer?.offered === offered) this.kanbanOffer = null;
-      });
-      return offered;
-    },
+    offered: () => this.kanbanProbe().offered,
+    orchestration: () => this.kanbanProbe().orchestration,
     boards: () => this.optional(`${this.kanbanBase}/boards`, parseBoards),
-    board: (board) => this.optional(`${this.kanbanBase}/board${boardQuery(board)}`, parseBoard),
+    board: async (board) => {
+      try {
+        return parseBoard(await this.request('GET', `${this.kanbanBase}/board${boardQuery(board)}`));
+      } catch (e) {
+        // Only Kanban itself missing hides the board; "board 'x' is archived" and the like are said as they are.
+        if (e instanceof HermesError && (kanbanMissing(e.status, e.message) || notJsonPage(e.status, e.code))) return null;
+        if (e instanceof HermesError && e.status === 404) throw new HermesError(boardRefusal(e.message), 404);
+        throw e;
+      }
+    },
     task: async (id, board) => {
       try {
         return parseTaskDetail(await this.request('GET', `${this.kanbanBase}/tasks/${encodeURIComponent(id)}${boardQuery(board)}`));
@@ -611,10 +638,9 @@ export class DashboardClient implements Gateway {
     },
     create: (draft, board) => this.kanbanCall('POST', `/tasks${boardQuery(board)}`, createTaskBody(draft), (b) => this.returnedTask(b)),
     update: (id, edits, board) => {
-      // Only title, description, priority and a move ever go out: assignee, model and the rest stay as the gateway has them.
-      const stray = Object.keys(edits).filter((k) => !TASK_PATCH_FIELDS.has(k));
-      if (stray.length > 0) return Promise.reject(new HermesError(`Pocketgate won’t send ${stray.join(', ')} to the gateway.`));
-      if (Object.keys(edits).length === 0) return Promise.reject(new HermesError('Nothing changed.'));
+      // Only title, description, priority, a move and a Done move's note ever go out: assignee, model and the rest stay as the gateway has them.
+      const problem = taskPatchProblem(edits);
+      if (problem) return Promise.reject(new HermesError(problem));
       return this.kanbanCall('PATCH', `/tasks/${encodeURIComponent(id)}${boardQuery(board)}`, edits, (b) => this.returnedTask(b));
     },
     archive: async (id, board) => {

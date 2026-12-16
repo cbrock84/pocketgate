@@ -1,8 +1,19 @@
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
-import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
+import { useRef, useState } from 'react';
+import { Alert, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { columnLabel, moveTargets, taskConfirm, type KanbanSource, type KanbanTaskDetail, type TaskAction } from '../../core/kanban';
+import {
+  columnLabel,
+  DONE_NOTE,
+  doneEdits,
+  doneNoteProblem,
+  moveTargets,
+  taskConfirm,
+  taskHasChildren,
+  type KanbanSource,
+  type KanbanTaskDetail,
+  type TaskAction,
+} from '../../core/kanban';
 import { formatAgo } from '../../core/serverStats';
 import { Button } from '../../ui/Button';
 import { haptic } from '../../ui/haptics';
@@ -31,25 +42,24 @@ function when(ms: number): string {
   return new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-type Pending = { action: TaskAction; to?: string };
+type Pending = { action: TaskAction; to?: string; note?: string };
 
 function TaskView({ tasks, id, board, demo, gatewayName }: { tasks: KanbanSource; id: string; board: string | null; demo: boolean; gatewayName: string }) {
   const t = useTheme();
   const styles = useStyles();
   const server = useServerStyles();
-  const [loaded, reload] = usePoll(() => tasks.task(id, board), 30_000, [tasks, id, board]);
+  // Read only while on screen; back from the editor, it reads at once.
+  const focused = useIsFocused();
+  const [loaded, reload] = usePoll(() => tasks.task(id, board), 30_000, [tasks, id, board], focused);
+  // Whether the gateway starts on Triage tasks by itself, for the confirms (D144). Unknown until read.
+  const [orchestration] = usePoll(() => tasks.orchestration(), null, [tasks]);
   const [busy, setBusy] = useState<Pending | null>(null);
   const [note, setNote] = useState<{ title: string; body: string } | null>(null);
+  // The note a Done move sends as the task's summary, while it is being written; null when not moving to Done.
+  const [doneNote, setDoneNote] = useState<string | null>(null);
+  const [doneProblem, setDoneProblem] = useState<string | null>(null);
   // A confirm on screen, or a change in flight: a second tap stacks nothing.
   const asking = useRef(false);
-
-  const focused = useRef(false);
-  useFocusEffect(
-    useCallback(() => {
-      if (focused.current) void reload();
-      focused.current = true;
-    }, [reload]),
-  );
 
   if (loaded.status === 'loading') return <ServerPage><Loading label="Loading task" /></ServerPage>;
   if (loaded.status === 'error') return <ServerPage onRefresh={reload}><Notice title="Couldn’t load this task" body={loaded.message} /></ServerPage>;
@@ -62,7 +72,10 @@ function TaskView({ tasks, id, board, demo, gatewayName }: { tasks: KanbanSource
     setBusy(p);
     setNote(null);
     try {
-      if (p.action === 'move' && p.to) await tasks.update(task.id, { status: p.to }, board);
+      if (p.action === 'move' && p.to === 'done') {
+        await tasks.update(task.id, doneEdits(p.note ?? '', task.result), board);
+        setDoneNote(null);
+      } else if (p.action === 'move' && p.to) await tasks.update(task.id, { status: p.to }, board);
       else if (p.action === 'archive' || p.action === 'delete') {
         await (p.action === 'archive' ? tasks.archive(task.id, board) : tasks.remove(task.id, board));
         haptic.success();
@@ -85,7 +98,8 @@ function TaskView({ tasks, id, board, demo, gatewayName }: { tasks: KanbanSource
     const done = () => {
       asking.current = false;
     };
-    const c = taskConfirm(p.action, { gateway: gatewayName, title: task.title, to: p.to, from: task.status });
+    const autoDecompose = orchestration.status === 'ok' ? (orchestration.value?.autoDecompose ?? null) : null;
+    const c = taskConfirm(p.action, { gateway: gatewayName, title: task.title, to: p.to, from: task.status, autoDecompose, hasChildren: taskHasChildren(detail) });
     Alert.alert(
       c.title,
       c.body,
@@ -102,6 +116,18 @@ function TaskView({ tasks, id, board, demo, gatewayName }: { tasks: KanbanSource
       ],
       { cancelable: true, onDismiss: done },
     );
+  };
+
+  // Done asks for a note first: Hermes won't mark a task done without one (kanban.ts).
+  const pick = (to: string) => {
+    if (to !== 'done') return ask({ action: 'move', to });
+    setDoneProblem(null);
+    setDoneNote((n) => n ?? DONE_NOTE);
+  };
+  const confirmDone = () => {
+    const problem = doneNoteProblem(doneNote ?? '');
+    if (problem) return setDoneProblem(problem);
+    ask({ action: 'move', to: 'done', note: doneNote ?? '' });
   };
 
   const targets = moveTargets(task.status);
@@ -209,7 +235,7 @@ function TaskView({ tasks, id, board, demo, gatewayName }: { tasks: KanbanSource
                   accessibilityLabel={`Move to ${columnLabel(to)}`}
                   accessibilityState={{ busy: sending, disabled: !!busy }}
                   disabled={!!busy}
-                  onPress={() => ask({ action: 'move', to })}
+                  onPress={() => pick(to)}
                   style={({ pressed }) => [styles.chip, (pressed || sending) && { backgroundColor: t.raised, borderColor: t.accent }, !!busy && !sending && { opacity: 0.5 }]}
                 >
                   <Text style={styles.chipText}>{sending ? 'Moving…' : columnLabel(to)}</Text>
@@ -217,7 +243,32 @@ function TaskView({ tasks, id, board, demo, gatewayName }: { tasks: KanbanSource
               );
             })}
           </View>
-          {task.status === 'running' ? <Text style={server.small}>An agent is working on this task. Moving it stops that work.</Text> : null}
+          {task.status === 'running' ? <Text style={server.small}>An agent is working on this task. Moving it ends that work.</Text> : null}
+        </Card>
+      ) : null}
+
+      {doneNote !== null && targets.includes('done') ? (
+        <Card title="Move to Done">
+          <Text style={server.small}>A short note on what was done. The gateway keeps it as the task’s summary, and won’t mark a task done without one.</Text>
+          <TextInput
+            value={doneNote}
+            onChangeText={(v) => {
+              setDoneNote(v);
+              setDoneProblem(null);
+            }}
+            accessibilityLabel="Note for Done"
+            maxLength={2000}
+            multiline
+            placeholderTextColor={t.muted}
+            style={styles.input}
+          />
+          {doneProblem ? (
+            <Text accessibilityRole="alert" style={[server.small, { color: t.error }]}>
+              {doneProblem}
+            </Text>
+          ) : null}
+          <Button label="Move to Done" busy={busy?.action === 'move' && busy.to === 'done'} disabled={!!busy} onPress={confirmDone} />
+          <Button label="Cancel" variant="quiet" disabled={!!busy} onPress={() => setDoneNote(null)} />
         </Card>
       ) : null}
 
@@ -242,5 +293,18 @@ const useStyles = themed((t) =>
     chipText: { fontFamily: font.semibold, fontSize: 15, color: t.text },
     link: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 10 },
     linkTitle: { fontFamily: font.semibold, fontSize: 15, color: t.text },
+    input: {
+      minHeight: 48,
+      borderRadius: radius.input,
+      borderWidth: 1,
+      borderColor: t.controlBorder,
+      backgroundColor: t.fieldBg,
+      color: t.text,
+      fontFamily: font.medium,
+      fontSize: 16,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      textAlignVertical: 'top',
+    },
   }),
 );
