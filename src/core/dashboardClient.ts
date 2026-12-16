@@ -874,6 +874,8 @@ export class DashboardClient implements Gateway {
   async deleteSession(id: string): Promise<void> {
     await this.request('DELETE', await this.sessionRoute(id, `/api/sessions/${encodeURIComponent(id)}`));
     this.chatProfiles.forget(id);
+    this.unsaved.delete(id);
+    for (const [name, made] of this.agentChatsMade) if (made === id) this.agentChatsMade.delete(name);
   }
 
   /**
@@ -1188,7 +1190,11 @@ export class DashboardClient implements Gateway {
   private async findOrMakeAgentChat(name: string, profile: string | null): Promise<string> {
     const socket = await this.connection();
     const named = profile ? { profile } : {};
-    let id: string | null = this.agentChatsMade.get(name) ?? null;
+    // A chat this client made is reused only while it is still unsaved (Hermes's lazy create has no row to find yet);
+    // once saved, or deleted, the lookup finds the current one (Codex on PR 58).
+    const made = this.agentChatsMade.get(name);
+    if (made && !this.unsaved.has(made)) this.agentChatsMade.delete(name);
+    let id: string | null = made && this.unsaved.has(made) ? made : null;
     if (!id) {
       try {
         id = canonicalChatId(await socket.call('session.list', { ...named, title: CANONICAL_CHAT_TITLE, include_hidden: true }));
@@ -1198,8 +1204,8 @@ export class DashboardClient implements Gateway {
       }
     }
     if (!id) {
-      const made = obj(await socket.call('session.create', { ...named, title: CANONICAL_CHAT_TITLE, hidden: true, follow_profile_config: true }));
-      id = str(made.stored_session_id) ?? str(made.session_id) ?? null;
+      const created = obj(await socket.call('session.create', { ...named, title: CANONICAL_CHAT_TITLE, hidden: true, follow_profile_config: true }));
+      id = str(created.stored_session_id) ?? str(created.session_id) ?? null;
       if (!id) throw new HermesError('The gateway made the agent’s chat but did not say which it is. Open Agents again.');
       this.unsaved.add(id);
       this.agentChatsMade.set(name, id);

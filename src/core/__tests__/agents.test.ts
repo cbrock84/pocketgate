@@ -331,6 +331,20 @@ describe('agents on a dashboard (D150)', () => {
     expect(creates).toBe(1);
   });
 
+  it('forgets the chat it made once that chat is deleted, so the next open finds or makes the current one (Codex on PR 58)', async () => {
+    const server = new FakeServer();
+    let creates = 0;
+    server.handlers['session.create'] = () => {
+      creates += 1;
+      return { session_id: `rt-${creates}`, stored_session_id: `st-${creates}` };
+    };
+    const c = client(server, okFetch({}));
+    const research = { name: 'research', label: 'Research', isHome: false, reachable: true, chat: null };
+    expect(await c.openAgentChat(research)).toBe('st-1');
+    await c.deleteSession('st-1');
+    expect(await c.openAgentChat(research)).toBe('st-2');
+  });
+
   it('remembers the chat it made, and two opens at once make one chat (legacy create is lazy and titles are not unique)', async () => {
     const server = new FakeServer();
     let creates = 0;
