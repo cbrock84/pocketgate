@@ -1804,9 +1804,18 @@ export class DashboardClient implements Gateway {
         // D148: a gateway session takes `api_text`, the model-facing text of this one turn, while the stored message
         // stays `text` (gateway/session_cli_turn.py, run_turn_runner.py `_prepare_turn_message`). A legacy dashboard
         // session has no such field and refuses an unknown key, so there the instruction is not sent, and said so.
+        // Hermes sets the turn's message to `api_text` (run_turn_runner.py:1059-1065) after its inbound step built it
+        // (run_inbound.py `_prepare_inbound_message_text`): with an image or PDF staged (a PDF goes as page images),
+        // that text holds the image's description for a model without vision, so `api_text` would drop it. Such a
+        // message goes without the instruction. Decided from this send's own files only, which a resend repeats
+        // (D147), so the same message always carries the same payload. A text file's `@file:` reference is kept:
+        // Hermes expands the references in `api_text` too (session_context_refs.py `turn_references`).
         const gatewaySession = this.generations.has(runtimeId);
-        const told = submit.instruction && gatewaySession ? { api_text: withInstruction(submit.instruction, text) } : {};
-        if (submit.instruction) onEvent({ type: 'instruction.carried', carried: gatewaySession });
+        const withheld = gatewaySession && images;
+        const told = submit.instruction && gatewaySession && !withheld ? { api_text: withInstruction(submit.instruction, text) } : {};
+        if (submit.instruction) {
+          onEvent(withheld ? { type: 'instruction.carried', carried: false, withheld: 'attachment' } : { type: 'instruction.carried', carried: gatewaySession });
+        }
         if (key && !sid) {
           // Remember the new connection's staging, so a second resend on it stages nothing again (QC round 2).
           this.stagedFor.delete(key);

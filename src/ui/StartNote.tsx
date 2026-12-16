@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { startLine, type ChatStart } from '../core/startInstruction';
+import { SKIPPED_LINE, startLine, type ChatStart } from '../core/startInstruction';
 import { haptic } from './haptics';
 import { themed, font } from './theme';
 
@@ -13,7 +13,8 @@ import { themed, font } from './theme';
 export function StartNote({ start }: { start: ChatStart }) {
   const styles = useStyles();
   const [open, setOpen] = useState(false);
-  const line = startLine(start.status);
+  // The newest message went without it (an image or PDF on a gateway session): said under the status (D148).
+  const line = start.skipped ? `${startLine(start.status)} ${SKIPPED_LINE}` : startLine(start.status);
   return (
     <View style={styles.wrap}>
       <Pressable

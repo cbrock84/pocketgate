@@ -524,6 +524,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
             setSplit((st) => dropChat(st, s.id));
             // A deleted chat keeps no pin. (The other way round never happens: unpinning deletes nothing.)
             chats.marks.unpin(s.id);
+            // Nor its copy of the starting instruction (D148).
+            chats.starts.drop(s.id);
             return load();
           }, (e: Error) => setError(e.message)),
       },

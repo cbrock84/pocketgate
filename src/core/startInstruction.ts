@@ -14,7 +14,10 @@
  *   sent with every message of the chat.
  * - Hermes 1.0 gateway sessions: `prompt.submit` `api_text`, the model-facing
  *   text of that one turn while the stored message stays as typed, sent with
- *   every message of the chat.
+ *   every message of the chat, except a message that stages an image or PDF:
+ *   Hermes puts `api_text` in place of the text its inbound step annotated
+ *   (an image's description for a model without vision, a PDF's pages), so
+ *   such a message goes without the instruction, and the chat says so.
  * - A legacy dashboard session has neither, so the instruction is not sent and
  *   the chat says so. It is never added to the person's visible message.
  *
@@ -40,6 +43,11 @@ export interface ChatStart {
   /** The instruction exactly as it was when the chat started. */
   text: string;
   status: StartStatus;
+  /**
+   * The newest message the gateway took went without it because it staged an image or PDF (a gateway session's
+   * `api_text` would replace Hermes's notes on those files). Cleared by the next message that carries it.
+   */
+  skipped?: true;
 }
 
 export interface SavedStarts {
@@ -108,12 +116,31 @@ export function instructionFor(saved: SavedStarts, chatId: string): string | und
 
 /**
  * The gateway took a message that carried the instruction (`carried`), or told the app it could not carry it.
- * Only a chat still `waiting` changes: once settled, the first answer stands.
+ * The status changes only while `waiting`: once settled, the first answer stands. A carried message also clears
+ * a skip left by an earlier message with an image or PDF.
  */
 export function settleStart(saved: SavedStarts, chatId: string, carried: boolean): SavedStarts {
   const start = startOf(saved, chatId);
-  if (!start || start.status !== 'waiting') return saved;
-  return withChat(saved, chatId, { ...start, status: carried ? 'sent' : 'not-sent' });
+  if (!start || start.status === 'not-sent') return saved;
+  if (start.status === 'sent' && (!carried || !start.skipped)) return saved;
+  const { skipped: _skipped, ...rest } = start;
+  return withChat(saved, chatId, carried ? { ...rest, status: 'sent' } : { ...rest, status: 'not-sent' });
+}
+
+/**
+ * The gateway took a message that went without the instruction because it staged an image or PDF (D148). The
+ * chat's status stays as it was; the note says this message went without it.
+ */
+export function skipStart(saved: SavedStarts, chatId: string): SavedStarts {
+  const start = startOf(saved, chatId);
+  if (!start || start.status === 'not-sent' || start.skipped) return saved;
+  return withChat(saved, chatId, { ...start, skipped: true });
+}
+
+/** A chat deleted from the app: its copy goes with it. */
+export function forgetChat(saved: SavedStarts, chatId: string): SavedStarts {
+  if (!startOf(saved, chatId)) return saved;
+  return { ...saved, chats: saved.chats.filter(([id]) => id !== chatId) };
 }
 
 /**
@@ -128,7 +155,7 @@ export function withInstruction(instruction: string, text: string): string {
 export function startLine(status: StartStatus): string {
   switch (status) {
     case 'waiting':
-      return 'Goes to your agent with your first message.';
+      return 'Goes to your agent with your next message.';
     case 'sent':
       return 'Told to your agent with each message in this chat.';
     case 'not-sent':
@@ -136,25 +163,48 @@ export function startLine(status: StartStatus): string {
   }
 }
 
+/** The note's extra line while the newest message went without the instruction (D148). */
+export const SKIPPED_LINE = 'Not sent with your last message: it had an image or PDF attached.';
+
 const STATUSES: readonly StartStatus[] = ['waiting', 'sent', 'not-sent'];
 
-/** Read a stored record. Anything unreadable is nothing saved; a bad chat entry is left out. */
+/**
+ * Read a stored record. Anything unreadable is nothing saved; a bad chat entry is left out. Each distinct text
+ * is stored once (`texts`) and chats name it by its place (`t`); the record the first build of D148 wrote,
+ * with each chat's text inline, still reads.
+ */
 export function readSavedStarts(raw: unknown): SavedStarts {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return emptyStarts;
   const o = raw as Record<string, unknown>;
   const instruction = typeof o.instruction === 'string' ? cleanInstruction(o.instruction) : '';
+  const texts = Array.isArray(o.texts) ? o.texts.map((t) => (typeof t === 'string' ? cleanInstruction(t) : '')) : [];
   const chats: [string, ChatStart][] = [];
   for (const entry of Array.isArray(o.chats) ? o.chats : []) {
     if (!Array.isArray(entry) || typeof entry[0] !== 'string' || entry[0] === '') continue;
     const s = entry[1] as Record<string, unknown> | null;
-    if (!s || typeof s.text !== 'string' || s.text === '' || !STATUSES.includes(s.status as StartStatus)) continue;
-    chats.push([entry[0], { text: cleanInstruction(s.text), status: s.status as StartStatus }]);
+    if (!s || !STATUSES.includes(s.status as StartStatus)) continue;
+    const text = typeof s.t === 'number' ? texts[s.t] : typeof s.text === 'string' ? cleanInstruction(s.text) : undefined;
+    if (!text) continue;
+    const start: ChatStart = { text, status: s.status as StartStatus };
+    if (s.skipped === true && start.status !== 'not-sent') start.skipped = true;
+    chats.push([entry[0], start]);
   }
   return { instruction, chats: chats.slice(-MAX_START_CHATS) };
 }
 
+/** The stored record: each distinct text once, every chat naming its own by place. */
 export function writeSavedStarts(saved: SavedStarts): string {
-  return JSON.stringify({ v: 1, instruction: saved.instruction, chats: saved.chats });
+  const texts: string[] = [];
+  const place = new Map<string, number>();
+  const chats = saved.chats.map(([id, start]) => {
+    let t = place.get(start.text);
+    if (t === undefined) {
+      t = texts.push(start.text) - 1;
+      place.set(start.text, t);
+    }
+    return [id, { t, status: start.status, ...(start.skipped ? { skipped: true } : {}) }];
+  });
+  return JSON.stringify({ v: 2, instruction: saved.instruction, texts, chats });
 }
 
 /** Where a gateway's starting instruction and its chats' copies are kept between launches. Never a secret store. */
@@ -226,6 +276,15 @@ export class ChatStarts {
 
   settle(chatId: string, carried: boolean): void {
     this.change((s) => settleStart(s, chatId, carried));
+  }
+
+  skip(chatId: string): void {
+    this.change((s) => skipStart(s, chatId));
+  }
+
+  /** The chat was deleted: its copy goes too. */
+  drop(chatId: string): void {
+    this.change((s) => forgetChat(s, chatId));
   }
 
   of(chatId: string): ChatStart | null {

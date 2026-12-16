@@ -15,11 +15,16 @@ import {
   ChatStarts,
   cleanInstruction,
   emptyStarts,
+  forgetChat,
   instructionFor,
   MAX_INSTRUCTION,
+  MAX_START_CHATS,
   readSavedStarts,
   setInstruction,
   settleStart,
+  skipStart,
+  SKIPPED_LINE,
+  startLine,
   startOf,
   withInstruction,
   writeSavedStarts,
@@ -135,19 +140,21 @@ interface Sent {
 }
 
 function scripted() {
-  const sends: Sent[] = [];
+  const sends: (Sent & { files: readonly Attachment[]; options?: Record<string, unknown> })[] = [];
   let n = 0;
   const gateway = {
     kind: 'hermes',
     createSession: async (): Promise<SessionSummary> => ({ id: `new-${++n}`, title: null, preview: null, lastActive: 0, messageCount: 0 }),
     getMessages: async () => [],
-    sendMessage(_id: string, text: string, on: (e: ChatEvent) => void, _f: readonly Attachment[] = [], options?: { instruction?: string }): StreamHandle {
+    sendMessage(_id: string, text: string, on: (e: ChatEvent) => void, files: readonly Attachment[] = [], options?: { instruction?: string }): StreamHandle {
       let end!: () => void;
       const done = new Promise<void>((r) => (end = r));
-      sends.push({ text, instruction: options?.instruction, emit: on, end });
+      sends.push({ text, instruction: options?.instruction, emit: on, end, files, options: options as Record<string, unknown> | undefined });
       return { done, abort: () => end() };
     },
     locateTurn: async () => ({ count: 2, beforeRowId: 3, rowId: 3 }),
+    locateReply: async () => ({ through: 2, before: 0, promptText: 'hello', throughRowId: 2, beforeRowId: null }),
+    canReplace: async () => true,
     forkChat: async () => ({ sessionId: 'copy', title: 'Copy' }),
     stopRun: async () => undefined,
     resolveApproval: async () => undefined,
@@ -292,5 +299,194 @@ describe('the dashboard (D148)', () => {
     expect(submitted).toEqual([{ session_id: 'rt-1', text: 'hello' }]);
     expect(events).toContainEqual({ type: 'instruction.carried', carried: false });
     expect(events.filter((e) => e.type === 'error')).toEqual([]);
+  });
+});
+
+describe('how each chat’s copy is kept (QC on PR 57)', () => {
+  const withIt = setInstruction(emptyStarts, 'Be brief.');
+
+  it('keeps the newest 300 chats’ copies and lets the oldest go', () => {
+    let s = withIt;
+    for (let i = 0; i <= MAX_START_CHATS; i++) s = beginChat(s, `c${i}`);
+    expect(s.chats).toHaveLength(MAX_START_CHATS);
+    expect(startOf(s, 'c0')).toBeNull();
+    expect(startOf(s, 'c1')?.text).toBe('Be brief.');
+    expect(startOf(s, `c${MAX_START_CHATS}`)?.text).toBe('Be brief.');
+    // A stored record past the cap reads back to the newest 300 too.
+    const raw = JSON.parse(writeSavedStarts(s)) as { chats: unknown[] };
+    raw.chats.unshift(['older', { t: 0, status: 'sent' }]);
+    expect(readSavedStarts(raw).chats.map(([id]) => id)).toEqual(s.chats.map(([id]) => id));
+  });
+
+  it('stores each distinct text once, with chats naming theirs, and reads it back', () => {
+    let s = beginChat(withIt, 'a');
+    s = beginChat(s, 'b');
+    s = setInstruction(s, 'Answer in French.');
+    s = beginChat(s, 'c');
+    s = skipStart(settleStart(s, 'c', true), 'c');
+    const raw = JSON.parse(writeSavedStarts(s)) as { texts: string[]; chats: [string, { t: number }][] };
+    expect(raw.texts).toEqual(['Be brief.', 'Answer in French.']);
+    expect(raw.chats.map(([, c]) => c.t)).toEqual([0, 0, 1]);
+    expect(readSavedStarts(raw)).toEqual(s);
+    // The first build's record, each chat's text inline, still reads.
+    expect(readSavedStarts({ v: 1, instruction: 'x', chats: [['a', { text: 'Be brief.', status: 'sent' }]] }).chats).toEqual([
+      ['a', { text: 'Be brief.', status: 'sent' }],
+    ]);
+  });
+
+  it('drops a deleted chat’s copy, and only that one', async () => {
+    const m = memoryStore(beginChat(beginChat(withIt, 'a'), 'b'));
+    const starts = new ChatStarts(() => undefined, m.store);
+    m.release();
+    await starts.ready;
+    starts.drop('a');
+    expect(m.current().chats.map(([id]) => id)).toEqual(['b']);
+    expect(forgetChat(m.current(), 'gone')).toBe(m.current());
+  });
+});
+
+describe('a message with an image or PDF (QC on PR 57)', () => {
+  const image: Attachment = { kind: 'image', name: 'a.png', mime: 'image/png', base64: 'aGk=', bytes: 2 };
+  const pdf: Attachment = { kind: 'pdf', name: 'a.pdf', mime: 'application/pdf', base64: 'aGk=', bytes: 2 };
+  const textFile: Attachment = { kind: 'file', name: 'a.txt', mime: 'text/plain', base64: 'aGk=', bytes: 2 };
+
+  function gatewaySession() {
+    const server = new FakeServer();
+    const submitted: Record<string, unknown>[] = [];
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, execution_generation: 3, prompts: [] });
+    server.handlers['image.attach_bytes'] = () => ({ attached: true });
+    server.handlers['pdf.attach'] = () => ({ attached: true, pages: 1 });
+    server.handlers['file.attach'] = () => ({ ref_text: '@file:/up/a.txt' });
+    server.handlers['prompt.submit'] = (p, sock) => {
+      submitted.push(p);
+      sock.event('message.complete', 'rt-1', submitted.length, { text: 'ok', status: 'complete' });
+      return { admission_id: `a${submitted.length}`, status: 'started' };
+    };
+    return { server, submitted };
+  }
+
+  it('sends a gateway session no api_text with an image or a PDF, and says this message went without it', async () => {
+    for (const file of [image, pdf]) {
+      const { server, submitted } = gatewaySession();
+      const { events, on } = collect();
+      await client(server).sendMessage('s', 'look', on, [file], { instruction: 'Be brief.' }).done;
+      expect(submitted[0]).toMatchObject({ text: 'look' });
+      expect(submitted[0]).not.toHaveProperty('api_text');
+      expect(events).toContainEqual({ type: 'instruction.carried', carried: false, withheld: 'attachment' });
+    }
+  });
+
+  it('keeps it with a text file, whose @file reference Hermes expands in api_text too', async () => {
+    const { server, submitted } = gatewaySession();
+    await client(server).sendMessage('s', 'read', () => undefined, [textFile], { instruction: 'Be brief.' }).done;
+    expect(submitted[0]).toMatchObject({ text: 'read\n@file:/up/a.txt', api_text: withInstruction('Be brief.', 'read\n@file:/up/a.txt') });
+  });
+
+  it('sends a resend of the same message exactly the same payload, with or without an image (D147)', async () => {
+    for (const files of [[image], [] as Attachment[]]) {
+      const { server, submitted } = gatewaySession();
+      const c = client(server);
+      await c.sendMessage('s', 'again', () => undefined, files, { instruction: 'Be brief.', submissionId: 'p1' }).done;
+      await c.sendMessage('s', 'again', () => undefined, files, { instruction: 'Be brief.', submissionId: 'p1' }).done;
+      expect(submitted).toHaveLength(2);
+      expect(submitted[1]).toEqual(submitted[0]);
+      expect('api_text' in submitted[0]!).toBe(files.length === 0);
+    }
+  });
+
+  it('notes the skip on the chat without settling it, and clears it when a message carries it', async () => {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    chats.starts.setInstruction('Be brief.');
+    const made = await chats.createChat();
+    chats.send(made.id, 'look');
+    s.sends[0]!.emit({ type: 'instruction.carried', carried: false, withheld: 'attachment' });
+    expect(chats.starts.of(made.id)?.skipped).toBeUndefined();
+    s.sends[0]!.emit({ type: 'prompt.accepted' });
+    expect(chats.starts.of(made.id)).toEqual({ text: 'Be brief.', status: 'waiting', skipped: true });
+    s.sends[0]!.emit({ type: 'done' });
+    s.sends[0]!.end();
+    await flush();
+    // Withheld for one message is not a gateway that can't take it: the next message still carries it.
+    chats.send(made.id, 'and now');
+    expect(s.sends[1]!.instruction).toBe('Be brief.');
+    s.sends[1]!.emit({ type: 'instruction.carried', carried: true });
+    s.sends[1]!.emit({ type: 'prompt.accepted' });
+    expect(chats.starts.of(made.id)).toEqual({ text: 'Be brief.', status: 'sent' });
+  });
+
+  it('says so on the note in plain words', () => {
+    expect(SKIPPED_LINE).toBe('Not sent with your last message: it had an image or PDF attached.');
+    expect(startLine('waiting')).toBe('Goes to your agent with your next message.');
+  });
+});
+
+describe('chats made from another, and Replace from here (QC on PR 57)', () => {
+  async function chatWithReply() {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    chats.starts.setInstruction('Be brief.');
+    const made = await chats.createChat();
+    chats.send(made.id, 'hello');
+    s.sends[0]!.emit({ type: 'assistant.delta', delta: 'Hi.' });
+    s.sends[0]!.emit({ type: 'done' });
+    s.sends[0]!.end();
+    await flush();
+    chats.starts.setInstruction('Newer.');
+    const items = chats.get(made.id).items;
+    return { s, chats, made, reply: items.find((i) => i.kind === 'assistant')!, user: items.find((i) => i.kind === 'user')! };
+  }
+
+  it('gives a branch the source chat’s copy', async () => {
+    const { chats, made, reply } = await chatWithReply();
+    const fork = await chats.branchFrom(made.id, reply.id);
+    expect(chats.starts.of(fork.sessionId)?.text).toBe('Be brief.');
+  });
+
+  it('gives a regenerate the source chat’s copy and sends it with the asked-again message', async () => {
+    const { s, chats, made, reply } = await chatWithReply();
+    const fork = await chats.regenerateAsNewChat(made.id, reply.id);
+    expect(chats.starts.of(fork.sessionId)?.text).toBe('Be brief.');
+    expect(s.sends.at(-1)).toMatchObject({ text: 'hello', instruction: 'Be brief.' });
+  });
+
+  it('sends Replace from here with the chat’s copy, and records a gateway that can’t take it', async () => {
+    const { s, chats, made, user } = await chatWithReply();
+    const done = chats.replaceFrom(made.id, user.id, 'hello, edited');
+    await flush();
+    const last = s.sends.at(-1)!;
+    expect(last).toMatchObject({ text: 'hello, edited', instruction: 'Be brief.' });
+    expect(last.options).toMatchObject({ truncateBeforeRowId: 3 });
+    last.emit({ type: 'instruction.carried', carried: false });
+    last.emit({ type: 'prompt.accepted' });
+    last.emit({ type: 'assistant.delta', delta: 'Hello.' });
+    await done;
+    expect(chats.starts.of(made.id)?.status).toBe('not-sent');
+  });
+});
+
+describe('a resend after the chat’s copy is gone (QC on PR 57)', () => {
+  it('sends exactly what the first send carried', async () => {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    chats.starts.setInstruction('Be brief.');
+    const made = await chats.createChat();
+    chats.send(made.id, 'hello');
+    // The stream closes with nothing back from the gateway: no reply (D147).
+    s.sends[0]!.emit({ type: 'done' });
+    s.sends[0]!.end();
+    await flush();
+    // Enough newer chats that this one's copy is evicted.
+    for (let i = 0; i < MAX_START_CHATS; i++) await chats.createChat();
+    expect(chats.starts.of(made.id)).toBeNull();
+    expect(chats.resendUnconfirmed(made.id)).toBe(true);
+    const [first, again] = [s.sends[0]!, s.sends.at(-1)!];
+    expect(again).not.toBe(first);
+    expect({ text: again.text, instruction: again.instruction, options: again.options }).toEqual({
+      text: first.text,
+      instruction: first.instruction,
+      options: first.options,
+    });
+    expect(again.instruction).toBe('Be brief.');
   });
 });

@@ -12,7 +12,7 @@ import { BLOCKED_COMMANDS, splitCommand, type SlashCommand } from './slashComman
 import { ChatMarks, type MarksStore } from './chatMarks';
 import { ChatSeen, type SeenStore } from './chatSeen';
 import { JOB_READ_ONLY_CODE, JobRows } from './jobInbox';
-import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
+import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import type { Attachment, CompressResult, Gateway, HistoryMessage, SessionSummary, StreamHandle } from './gateway';
 import { chatReducer, historyToItems, initialChatState, type ChatAction, type ChatState } from './transcript';
 import { MAX_ATTACHMENTS } from './attachmentRules';
@@ -943,7 +943,19 @@ export class ChatStore {
     this.dispatch(sessionId, { type: 'local.send', text: display ?? trimmed, attachments: files.map((f) => f.name) });
     const itemId = this.get(sessionId).items.at(-1)?.id ?? '';
     const shown = display ?? trimmed;
-    this.transmit(sessionId, { itemId, text: trimmed, shown, files, submissionId: newSubmissionId(), sentAt: Date.now(), took: false, ended: false });
+    // D148: the chat's own copy of its starting instruction, kept on the record so a resend carries the same.
+    const instruction = this.starts.for(sessionId);
+    this.transmit(sessionId, {
+      itemId,
+      text: trimmed,
+      shown,
+      files,
+      submissionId: newSubmissionId(),
+      ...(instruction ? { instruction } : {}),
+      sentAt: Date.now(),
+      took: false,
+      ended: false,
+    });
     return true;
   }
 
@@ -953,19 +965,15 @@ export class ChatStore {
     this.sent.set(sessionId, record);
     this.sending.set(sessionId, record.text);
     let reload = false;
-    // D148: the chat's own copy of its starting instruction, with every message; settled once the gateway takes one.
-    const instruction = this.starts.for(sessionId);
-    let carried: boolean | null = null;
+    // D148: the record's starting instruction, with every message; settled once the gateway takes one.
+    const instruction = record.instruction;
+    const carried = this.followStart(sessionId);
     const handle = this.gateway.sendMessage(
       sessionId,
       record.text,
       (event) => {
         if (event.type === 'history.reload') reload = true;
-        if (event.type === 'instruction.carried') {
-          carried = event.carried;
-          if (!carried) this.starts.settle(sessionId, false);
-        }
-        if (event.type === 'prompt.accepted' && carried === true) this.starts.settle(sessionId, true);
+        carried(event);
         if (TOOK_IT.has(event.type) && this.sent.get(sessionId) === record) this.forgetSent(sessionId);
         // The gateway answered and turned it down: said as such, never as a message that may be lost.
         if (event.type === 'error' && event.refused && this.sent.get(sessionId) === record) record.endedBy = 'refused';
@@ -987,6 +995,24 @@ export class ChatStore {
       );
     }
     this.own(sessionId, handle, () => reload);
+  }
+
+  /**
+   * Follows one send's word on the starting instruction (D148): settled `sent` once the gateway takes a message
+   * that carried it, `not-sent` as soon as the gateway is found unable to take it, and noted as skipped when the
+   * gateway took a message that went without it for its image or PDF.
+   */
+  private followStart(sessionId: string): (event: ChatEvent) => void {
+    let carried: boolean | 'withheld' | null = null;
+    return (event) => {
+      if (event.type === 'instruction.carried') {
+        carried = event.withheld ? 'withheld' : event.carried;
+        if (carried === false) this.starts.settle(sessionId, false);
+      }
+      if (event.type !== 'prompt.accepted') return;
+      if (carried === true) this.starts.settle(sessionId, true);
+      else if (carried === 'withheld') this.starts.skip(sessionId);
+    };
   }
 
   private clearQuiet(sessionId: string): void {
@@ -1274,16 +1300,20 @@ export class ChatStore {
     this.dispatch(sessionId, { type: 'local.send', text: trimmed });
     let settle: { ok: () => void; fail: (e: Error) => void } | null = null;
     const accepted = new Promise<void>((ok, fail) => (settle = { ok, fail }));
+    // D148: the edit carries the chat's copy as any message does, and the gateway's word on it is recorded the same way.
+    const instruction = this.starts.for(sessionId);
+    const carried = this.followStart(sessionId);
     const handle = this.gateway.sendMessage(
       sessionId,
       trimmed,
       (event) => {
+        carried(event);
         if (event.type === 'error') settle?.fail(new Error(event.message));
         else if (ANSWERING.has(event.type)) settle?.ok();
         this.dispatch(sessionId, event);
       },
       [],
-      { truncateBeforeRowId: address.rowId, ...(this.starts.for(sessionId) ? { instruction: this.starts.for(sessionId) } : {}) },
+      { truncateBeforeRowId: address.rowId, ...(instruction ? { instruction } : {}) },
     );
     // Whatever happens, read the chat back from the gateway after: the cut happened there, not only here.
     this.own(sessionId, handle, () => true);
