@@ -41,6 +41,7 @@ import { readableAnswer } from './questions';
 import { parseEffort, type Effort, type EffortReading } from './modelPicker';
 import { parseContextUsage, type ContextUsage } from './contextUsage';
 import { checkDashboard } from './diagnostics';
+import { logsPath, parseConnectors, parseLimits, parseLogs, parseModels, parseProviders, parseSkills, type GatewayInfoSource } from './gatewayInfo';
 import { parseAlertsView, parseCapabilities, versionAtLeast, type HostAlertsSource } from './hostAlerts';
 import type {
   ApprovalChoice,
@@ -551,7 +552,52 @@ export class DashboardClient implements Gateway {
     getCronJobs: () => this.optional('/api/cron/jobs', parseCronJobs),
     getStatus: () => this.optional('/api/status', parseStatus),
     jobs: this.cronJobs,
+    info: this.gatewayInfo(),
   };
+
+  /** One /api/model/options answer serves Providers, Models and the plan limits; it is slow, so it is shared for a short while. */
+  private modelOptions: { at: number; body: Promise<unknown | null> } | null = null;
+
+  private readModelOptions(): Promise<unknown | null> {
+    const hit = this.modelOptions;
+    if (hit && Date.now() - hit.at < 30_000) return hit.body;
+    const body = this.optional('/api/model/options', (b) => b);
+    this.modelOptions = { at: Date.now(), body };
+    body.catch(() => {
+      if (this.modelOptions?.body === body) this.modelOptions = null;
+    });
+    return body;
+  }
+
+  /** The Gateway section's read-only parts (1.4, D82). Routes and shapes: gatewayInfo.ts. Only GETs and one read-only socket call. */
+  private gatewayInfo(): GatewayInfoSource {
+    return {
+      providers: async () => {
+        const [options, accounts] = await Promise.all([this.readModelOptions(), this.optional('/api/providers/oauth', (b) => b).catch(() => null)]);
+        return options === null && accounts === null ? null : parseProviders(options, accounts);
+      },
+      models: async () => {
+        const options = await this.readModelOptions();
+        return options === null ? null : parseModels(options);
+      },
+      limits: async () => {
+        const options = await this.readModelOptions();
+        return options === null ? null : parseLimits(options);
+      },
+      skills: () => this.optional('/api/skills', parseSkills),
+      connectors: async () => {
+        const [config, status] = await Promise.all([
+          this.optional('/api/mcp/servers', (b) => b),
+          // Cached state only: Hermes never connects or starts a sign-in for this call (methods_tools.py).
+          this.connection()
+            .then((socket) => socket.call('mcp.servers.status', {}, 5000))
+            .catch(() => null),
+        ]);
+        return config === null && status === null ? null : parseConnectors(status, config);
+      },
+      logs: ({ file, level }) => this.optional(logsPath(file, level), (b) => parseLogs(b, file, level)),
+    };
+  }
 
   /** The Pocketgate plugin's routes (D59). Behind the same sign-in as every other dashboard call. */
   readonly hostAlerts: HostAlertsSource = {

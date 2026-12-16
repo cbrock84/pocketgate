@@ -65,3 +65,20 @@ describe('statusSlot with a missing model (1.2)', () => {
     expect(statusSlot({ othersNeeding: 0, usage })).toMatchObject({ kind: 'context' });
   });
 });
+
+describe('statusSlot with a near plan limit (1.4)', () => {
+  const limit = { provider: 'p', providerName: 'P', label: 'Weekly', usedPercent: 86, resetsAt: null, paused: false, pauseReason: null };
+  it('puts the dot on the low-context slot', () => {
+    expect(statusSlot({ othersNeeding: 0, usage: { used: 80, max: 100, percent: 80 }, limit })).toEqual({ kind: 'context', level: 'low', percent: 80, limit });
+  });
+  it('shows the ring with its dot when context is fine or unknown', () => {
+    const usage = { used: 10, max: 100, percent: 10 };
+    expect(statusSlot({ othersNeeding: 0, usage, limit })).toEqual({ kind: 'limit', limit, usage });
+    expect(statusSlot({ othersNeeding: 0, limit })).toEqual({ kind: 'limit', limit });
+  });
+  it('ranks after other chats and a missing model, and shows nothing without a limit', () => {
+    expect(statusSlot({ othersNeeding: 1, limit })).toEqual({ kind: 'needs', count: 1 });
+    expect(statusSlot({ othersNeeding: 0, modelMissing: 'm', limit })).toEqual({ kind: 'model', model: 'm' });
+    expect(statusSlot({ othersNeeding: 0, limit: null })).toBeNull();
+  });
+});

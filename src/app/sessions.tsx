@@ -1054,7 +1054,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
                     state: c.id === appearance ? ('on' as const) : ('off' as const),
                   })),
                 },
-                ...(gateway.server ? [{ id: 'server', title: 'Gateway', image: 'server.rack' }] : []),
+                // D82: the Gateway section lives in Settings; this stays as the one-tap way to the gateway's health.
+                ...(gateway.server ? [{ id: 'server', title: 'Gateway status', image: 'server.rack' }] : []),
                 { id: 'settings', title: 'Settings', image: 'gearshape' },
               ]}
               onPressAction={({ nativeEvent }) => {

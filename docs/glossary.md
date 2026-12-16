@@ -9,7 +9,7 @@ not comments or code.
 | --- | --- | --- |
 | **Chat** | One conversation with your agent. Hermes calls it a session. | session, thread, conversation (in labels) |
 | **Agent** | What you talk to: your Hermes Agent, and later each of its profiles. | bot, assistant |
-| **Gateway** | The computer running Hermes, and the address Pocketgate connects to. The Gateway screen shows its stats. | server, host, instance, box |
+| **Gateway** | The computer running Hermes, and the address Pocketgate connects to. Settings has a Gateway section with its stats, usage, jobs, providers, models, skills, connectors and logs (D143). | server, host, instance, box |
 | **Needs you** | A chat waiting on your answer or approval. | needs input, blocked, pending |
 | **Working** | A chat whose agent is running now. | live, busy, running (in labels) |
 | **Approval** | A command the agent may run only after you hold Allow. | permission, request |

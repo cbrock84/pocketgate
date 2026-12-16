@@ -37,6 +37,7 @@ import { finalReplyIds, toRows } from '../core/rows';
 import { stopSpeaking } from '../platform/speech';
 import { modelNotice } from '../core/modelPicker';
 import { cachedModels } from './modelCache';
+import { useLimitNear } from './planLimits';
 import { TaskList } from './TaskList';
 import { visibleTodos } from '../core/todos';
 import { confirmAllow } from '../platform/allowLock';
@@ -463,13 +464,22 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   // Say so when the gateway no longer offers this chat's model (1.2). Checked on open and when a run ends; never resumes the chat.
   // Only a chat's own model counts (forChat): the gateway default says nothing about this chat.
   const [modelMissing, setModelMissing] = useState<string | null>(null);
+  const [chatProvider, setChatProvider] = useState<string | null>(null);
+  // Another chat's provider says nothing about this one.
+  useEffect(() => setChatProvider(null), [gateway, id]);
   useFocusEffect(
     useCallback(() => {
       setModelMissing(null);
       if (!gateway.listModels || state.busy) return;
       let live = true;
       cachedModels(gateway, id).then(
-        (list) => live && setModelMissing(list.forChat && modelNotice(list) ? list.model : null),
+        (list) => {
+          if (!live) return;
+          setModelMissing(list.forChat && modelNotice(list) ? list.model : null);
+          // A chat not yet live reports the gateway default, not its own provider: no provider then, so the
+          // ring counts a limit on any provider (D143).
+          setChatProvider(list.forChat ? list.provider || null : null);
+        },
         () => undefined,
       );
       return () => {
@@ -477,7 +487,9 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
       };
     }, [gateway, id, state.busy]),
   );
-  const slot = statusSlot({ othersNeeding, usage: state.usage, modelMissing });
+  // A plan limit near on the chat's provider puts a dot on the context ring (1.4).
+  const limit = useLimitNear(gateway.server, chatProvider);
+  const slot = statusSlot({ othersNeeding, usage: state.usage, modelMissing, limit });
 
   // Tell a screen reader when a reply finishes, once, not on every token.
   const wasBusy = useRef(state.busy);
@@ -554,7 +566,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
         ]
       : []),
     { id: 'options', title: 'Chat options', image: symbol('slider.horizontal.3') },
-    ...(state.usage || gateway.compress ? [{ id: 'context', title: 'Context', image: symbol('gauge.with.needle') }] : []),
+    ...(state.usage || gateway.compress || limit ? [{ id: 'context', title: 'Context', image: symbol('gauge.with.needle') }] : []),
   ];
   const onMenu = (action: string) => {
     if (action === 'photo') void attach(pickPhoto);
@@ -1234,7 +1246,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
         onClose={() => setSheet(null)}
         onOpen={(other, otherTitle) => onOpenChat?.(other, otherTitle)}
       />
-      <ContextSheet id={id} visible={sheet === 'context'} onClose={() => setSheet(null)} />
+      <ContextSheet id={id} visible={sheet === 'context'} onClose={() => setSheet(null)} limit={limit} />
     </KeyboardAvoidingView>
     </FileLinksContext.Provider>
   );

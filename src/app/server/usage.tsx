@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Text } from 'react-native';
 
+import { LIMIT_NEAR_PERCENT, isNear, windowLine } from '../../core/gatewayInfo';
 import { formatCost, formatTokens } from '../../core/serverStats';
 import { shareOf } from '../../core/uiRules';
 import { ShareRow, StackedBars, type BarSeries } from '../../ui/charts';
@@ -24,16 +25,36 @@ export default function ServerUsage() {
   const width = useCardWidth();
   const [days, setDays] = useState<number>(30);
   const [usage, reload] = usePoll(() => (server ? server.getUsage(days) : Promise.resolve(null)), null, [server, days]);
+  // Plan limits (1.4): shown only when a provider reports any; never a made-up allowance.
+  const [limits, reloadLimits] = usePoll(() => (server?.info ? server.info.limits().catch(() => null) : Promise.resolve(null)), null, [server]);
 
   if (!server) return <ServerPage><Notice title="Not available in Basic mode" body="Usage comes from the Hermes dashboard." /></ServerPage>;
 
   const u = usage.status === 'ok' ? usage.value : null;
+  const plan = limits.status === 'ok' ? limits.value : null;
+  const now = Date.now();
   const topModel = Math.max(0, ...(u?.models ?? []).map((m) => m.tokens));
   const topTool = Math.max(0, ...(u?.tools ?? []).map((x) => x.count));
 
   return (
-    <ServerPage onRefresh={reload}>
+    <ServerPage onRefresh={() => Promise.all([reload(), reloadLimits()]).then(() => undefined)}>
       {demo ? <DemoNote /> : null}
+      {plan && (plan.windows.length > 0 || plan.limited.length > 0) ? (
+        <Card title="Plan limits">
+          {plan.limited.map((l) => (
+            <Stat key={`paused-${l.provider}`} label={l.providerName} value={l.reason === 'plan' ? 'Plan paused' : 'Paused for a rate limit'} />
+          ))}
+          {plan.windows.map((w) => (
+            <ShareRow
+              key={`${w.provider}-${w.accountIndex ?? ''}-${w.label}`}
+              label={`${w.providerName} · ${w.label}${w.account ? ` (${w.account})` : ''}`}
+              value={`${windowLine(w, now)}${isNear(w.usedPercent) ? ' · near' : ''}`}
+              share={w.usedPercent / 100}
+            />
+          ))}
+          <Text style={styles.small}>As your providers report them to the gateway. The context ring in a chat shows a dot above {LIMIT_NEAR_PERCENT}% used.</Text>
+        </Card>
+      ) : null}
       <Segmented options={WINDOWS} value={days} onChange={setDays} />
       {usage.status === 'loading' ? <Loading label="Loading usage" /> : null}
       {usage.status === 'error' ? <Notice title="Couldn’t load usage" body={usage.message} /> : null}

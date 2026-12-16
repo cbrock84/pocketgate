@@ -36,6 +36,17 @@ const HELP_LINKS = [
   { label: 'Help and support', url: 'https://chrisbrockllc.com/support/pocketgate' },
   { label: 'Report a problem', url: 'https://github.com/cbrock84/pocketgate/issues' },
 ];
+// D82: the Gateway section, one row per read-only screen. `info`: needs the 1.4 reads (a dashboard or the demo).
+const GATEWAY_ROWS = [
+  { label: 'Status & stats', path: '/server', hint: 'Shows health, uptime and load', info: false },
+  { label: 'Usage', path: '/server/usage', hint: 'Shows tokens, cost and plan limits', info: false },
+  { label: 'Scheduled jobs', path: '/server/activity', hint: 'Shows the jobs Hermes runs on a schedule', info: false },
+  { label: 'Providers', path: '/server/providers', hint: 'Shows which providers are signed in or have a key set', info: true },
+  { label: 'Models', path: '/server/models', hint: 'Shows the models on offer and the default', info: true },
+  { label: 'Skills', path: '/server/skills', hint: 'Shows the agent’s skills', info: true },
+  { label: 'Connectors', path: '/server/connectors', hint: 'Shows connectors and their state', info: true },
+  { label: 'Logs', path: '/server/logs', hint: 'Shows recent log lines', info: true },
+] as const;
 const ABOUT_LINKS = [{ label: 'Source code', url: 'https://github.com/cbrock84/pocketgate' }];
 
 export default function Settings() {
@@ -251,6 +262,25 @@ export default function Settings() {
             busy={checking}
             onPress={() => void runCheck()}
           />
+        </Section>
+      ) : null}
+
+      {gateway?.server ? (
+        <Section title="Gateway" footer="What the gateway in use reports about itself. Read-only: nothing here changes the gateway.">
+          <View style={styles.card}>
+            {GATEWAY_ROWS.filter((r) => !r.info || gateway.server?.info).map((r, i) => (
+              <Pressable
+                key={r.path}
+                accessibilityRole="button"
+                accessibilityHint={r.hint}
+                onPress={() => router.push(r.path)}
+                style={({ pressed }) => [styles.row, styles.linkRow, i > 0 && styles.rowDivider, pressed && { opacity: 0.6 }]}
+              >
+                <Text style={styles.value}>{r.label}</Text>
+                <Text style={styles.chevron}>›</Text>
+              </Pressable>
+            ))}
+          </View>
         </Section>
       ) : null}
 
