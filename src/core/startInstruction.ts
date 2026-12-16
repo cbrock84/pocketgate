@@ -245,6 +245,11 @@ export class ChatStarts {
   private disposed = false;
   readonly ready: Promise<void>;
 
+  /** Whether the saved record has been read (or there is none to read), so `for` answers from it. */
+  get isLoaded(): boolean {
+    return this.early === null;
+  }
+
   constructor(
     private readonly onChange: () => void,
     private readonly store?: StartStore,

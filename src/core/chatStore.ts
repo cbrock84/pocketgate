@@ -943,19 +943,28 @@ export class ChatStore {
     this.dispatch(sessionId, { type: 'local.send', text: display ?? trimmed, attachments: files.map((f) => f.name) });
     const itemId = this.get(sessionId).items.at(-1)?.id ?? '';
     const shown = display ?? trimmed;
-    // D148: the chat's own copy of its starting instruction, kept on the record so a resend carries the same.
-    const instruction = this.starts.for(sessionId);
-    this.transmit(sessionId, {
-      itemId,
-      text: trimmed,
-      shown,
-      files,
-      submissionId: newSubmissionId(),
-      ...(instruction ? { instruction } : {}),
-      sentAt: Date.now(),
-      took: false,
-      ended: false,
-    });
+    const go = () => {
+      // D148: the chat's own copy of its starting instruction, kept on the record so a resend carries the same.
+      const instruction = this.starts.for(sessionId);
+      this.transmit(sessionId, {
+        itemId,
+        text: trimmed,
+        shown,
+        files,
+        submissionId: newSubmissionId(),
+        ...(instruction ? { instruction } : {}),
+        sentAt: Date.now(),
+        took: false,
+        ended: false,
+      });
+    };
+    // Right after launch or a gateway switch the saved instructions may not be read yet: the message waits for
+    // them, so a chat that has one never sends without it (Codex on PR 57). The read settles either way.
+    if (this.starts.isLoaded) go();
+    else
+      void this.starts.ready.then(() => {
+        if (!this.disposed) go();
+      });
     return true;
   }
 
@@ -1209,6 +1218,8 @@ export class ChatStore {
     if (trimmed === '') throw new Error('Type the edited message first.');
     if (!this.gateway.forkChat) throw new Error('This gateway can’t make an edited copy of a chat.');
     const address = await this.locateEdit(sessionId, itemId);
+    // The chat's saved instruction must be read before the edit goes (D148).
+    await this.starts.ready;
     // As the reply menu hides Branch (replyChoices): a chat whose gateway refused a copy for good.
     if (address.count > 0 && this.gateway.canFork && !this.gateway.canFork(sessionId)) {
       throw new Error('Your gateway can’t copy this chat, so the edit can’t go to a new chat with what came before. Copy your edited message into a new chat instead.');

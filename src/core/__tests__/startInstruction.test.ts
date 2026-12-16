@@ -95,6 +95,10 @@ describe('which chats are told', () => {
   });
 });
 
+function startsChat(saved: SavedStarts, chatId: string): SavedStarts {
+  return beginChat(saved, chatId);
+}
+
 function memoryStore(initial: SavedStarts = emptyStarts) {
   let current = initial;
   const saves: SavedStarts[] = [];
@@ -417,6 +421,20 @@ describe('a message with an image or PDF (QC on PR 57)', () => {
       expect(submitted[1]).toEqual(submitted[0]);
       expect('api_text' in submitted[0]!).toBe(files.length === 0);
     }
+  });
+
+  it('holds a message until the saved instructions are read, so it never goes without its own (Codex on PR 57)', async () => {
+    const s = scripted();
+    const saved = startsChat(setInstruction(emptyStarts, 'Be brief.'), 'old');
+    const m = memoryStore(saved);
+    const chats = new ChatStore(s.gateway, undefined, undefined, undefined, m.store);
+    expect(chats.send('old', 'hi')).toBe(true);
+    expect(s.sends).toHaveLength(0);
+    m.release();
+    await chats.starts.ready;
+    await flush();
+    expect(s.sends).toHaveLength(1);
+    expect(s.sends[0]!.options).toMatchObject({ instruction: 'Be brief.' });
   });
 
   it('notes the skip on the chat without settling it, and clears it when a message carries it', async () => {
