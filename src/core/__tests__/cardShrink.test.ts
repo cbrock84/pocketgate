@@ -5,6 +5,10 @@ import type { ApprovalRequest, PromptKind } from '../events';
 import {
   allowWhenConfirmed,
   approvalPlace,
+  cachedWaitingCardKeys,
+  dropScopes,
+  QUEUED_APPROVAL,
+  scopeOfKey,
   cardKey,
   dockPrompt,
   itemCardKey,
@@ -23,6 +27,7 @@ import {
   saveDraft,
   shrink,
 } from '../cardShrink';
+import { isScopeOf } from '../gatewayBook';
 
 const A = cardKey('gw-1', 'chat-a', 'run-1', 'req-1');
 const A2 = cardKey('gw-1', 'chat-a', 'run-1', 'req-2');
@@ -207,8 +212,12 @@ describe('approvalPlace', () => {
   it('is the pill while shrunk', () => {
     expect(approvalPlace({ ...base, shrunk: true })).toBe('pill');
   });
-  it('keeps the pill while the other pane holds the sheet, rather than leaving nothing', () => {
-    expect(approvalPlace({ ...base, sheetAllowed: false })).toBe('pill');
+  it('is a plain queued note, not a pill, when never shrunk and the other pane holds the sheet', () => {
+    expect(approvalPlace({ ...base, sheetAllowed: false })).toBe('queued');
+    expect(approvalPlace({ ...base, sheetAllowed: false, status: 'sending' })).toBe('none');
+    expect(QUEUED_APPROVAL).toBe("Approval waiting. Answer the other chat's first.");
+  });
+  it('keeps the pill for a shrunk approval while the other pane holds the sheet, so it can be restored', () => {
     expect(approvalPlace({ ...base, shrunk: true, sheetAllowed: false })).toBe('pill');
   });
   it('is nowhere when put off, being sent, or with no gateway to name', () => {
@@ -290,7 +299,29 @@ describe('ShrinkStore.follow', () => {
     source.emit();
     expect(draftFor(store.read(), A)).toEqual(draft);
   });
-  it('reset drops every pill and draft (Forget gateway, Sign out)', () => {
+  it('drops what was kept under another scope when it starts following one', () => {
+    const other = cardKey('gw-2 https://b', 'chat-a', 'run-1', 'req-1');
+    const store = new ShrinkStore();
+    store.update((s) => shrink(saveDraft(saveDraft(s, A, draft), other, draft), other, 'question'));
+    store.follow(fakeChats({}), 'gw-1');
+    expect(draftFor(store.read(), A)).toEqual(draft);
+    expect(draftFor(store.read(), other)).toBeUndefined();
+    expect(isShrunk(store.read(), other)).toBe(false);
+  });
+  it('forgetScopes drops only the forgotten gateway, at any address it has had', () => {
+    const open = cardKey('gw-1 https://a', 'chat-a', 'run-1', 'req-1');
+    const moved = cardKey('gw-2 https://old', 'chat-a', 'run-1', 'req-1');
+    const gone = cardKey('gw-2 https://b', 'chat-b', 'run-1', 'req-1');
+    const store = new ShrinkStore();
+    store.update((s) => shrink(saveDraft(saveDraft(saveDraft(s, open, draft), gone, draft), moved, draft), open, 'question'));
+    store.forgetScopes((scope) => isScopeOf(scope, 'gw-2'));
+    expect(draftFor(store.read(), open)).toEqual(draft);
+    expect(isShrunk(store.read(), open)).toBe(true);
+    expect(draftFor(store.read(), gone)).toBeUndefined();
+    expect(draftFor(store.read(), moved)).toBeUndefined();
+    expect(isScopeOf('gw-22 https://a', 'gw-2')).toBe(false);
+  });
+  it('reset drops every pill and draft (Sign out)', () => {
     const store = new ShrinkStore();
     let heard = 0;
     store.subscribe(() => heard++);
@@ -298,5 +329,27 @@ describe('ShrinkStore.follow', () => {
     store.reset();
     expect(store.read()).toEqual(EMPTY_SHRINK);
     expect(heard).toBe(2);
+  });
+});
+
+describe('scopes', () => {
+  it('reads the scope back from a key, whatever the scope holds', () => {
+    expect(scopeOfKey(cardKey('gw-1 https://a/"x"\u0000', 'c', 'r', 'q'))).toBe('gw-1 https://a/"x"\u0000');
+    expect(scopeOfKey('nonsense')).toBe(null);
+  });
+  it('dropScopes returns the same state when nothing goes', () => {
+    const s = saveDraft(EMPTY_SHRINK, A, draft);
+    expect(dropScopes(s, () => false)).toBe(s);
+  });
+});
+
+describe('cachedWaitingCardKeys', () => {
+  it('scans a transcript items array once per scope and chat', () => {
+    const items: ChatItem[] = [promptItem('r1', 'req-1')];
+    const first = cachedWaitingCardKeys('gw-1', 'chat-a', items);
+    expect(first).toEqual(waitingCardKeys('gw-1', 'chat-a', items));
+    expect(cachedWaitingCardKeys('gw-1', 'chat-a', items)).toBe(first);
+    expect(cachedWaitingCardKeys('gw-1', 'chat-b', items)).not.toBe(first);
+    expect(cachedWaitingCardKeys('gw-1', 'chat-a', [...items])).not.toBe(first);
   });
 });

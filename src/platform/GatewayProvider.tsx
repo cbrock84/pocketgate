@@ -24,6 +24,7 @@ import {
   forgetGateway,
   GATEWAY_LIMIT_MESSAGE,
   chatScope,
+  isScopeOf,
   leave,
   nameTakenBy,
   NameTakenError,
@@ -524,8 +525,8 @@ export function GatewayProvider({ children }: { children: ReactNode }) {
         noteResult(result);
         const next = result.book;
         forgetGatewayData(id);
-        // Nothing picked or typed on a card outlives a forgotten gateway (D146).
-        shrinkStore.reset();
+        // Nothing picked or typed on a card outlives a forgotten gateway (D146); other gateways' cards are left alone.
+        shrinkStore.forgetScopes((scope) => isScopeOf(scope, id));
         // A signed-in dashboard also ends this device's session on the gateway, best effort.
         if (removed?.login) {
           const tokens = { accessToken: removed.secret, refreshToken: removed.login.refreshToken, provider: removed.login.provider };

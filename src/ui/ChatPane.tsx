@@ -53,7 +53,7 @@ import { ApprovalSheet } from './ApprovalSheet';
 import { Button } from './Button';
 import { ChatItemView } from './ChatItemView';
 import { questionNumber } from '../core/questions';
-import { allowWhenConfirmed, approvalPlace, dockPrompt, draftFor, isShrunk, itemCardKey, mayAnswer, restore, saveDraft, sheetChoiceTarget, shrink, type CardItem, type QuestionDraft } from '../core/cardShrink';
+import { allowWhenConfirmed, approvalPlace, dockPrompt, QUEUED_APPROVAL, draftFor, isShrunk, itemCardKey, mayAnswer, restore, saveDraft, sheetChoiceTarget, shrink, type CardItem, type QuestionDraft } from '../core/cardShrink';
 import type { ChatItem } from '../core/transcript';
 import { readShrink, updateShrink, useShrink } from '../platform/cardShrinkStore';
 import { ShrunkPill } from './ShrunkPill';
@@ -448,15 +448,16 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   useEffect(() => (onWaiting ? () => onWaiting(false) : undefined), [onWaiting]);
   const sheetAllowed = split ? split.sheetTurn : true;
   const sheetShown = !!(host && sheetAllowed && sheetItem);
-  // The pill stays while the approval is shrunk, and while the other pane holds the one sheet (D114).
-  const approvalPill =
-    approvalPlace({
-      host: !!host,
-      status: pendingApproval ? (pendingApproval.status as 'pending' | 'sending') : null,
-      dismissed: !!pendingApproval && dismissed.has(pendingApproval.id),
-      shrunk: approvalShrunk,
-      sheetAllowed,
-    }) === 'pill';
+  // The pill stays while the approval is shrunk; one not shrunk while the other pane holds the one sheet (D114)
+  // shows a plain note that it waits its turn, not a pill whose tap could do nothing.
+  const approvalWhere = approvalPlace({
+    host: !!host,
+    status: pendingApproval ? (pendingApproval.status as 'pending' | 'sending') : null,
+    dismissed: !!pendingApproval && dismissed.has(pendingApproval.id),
+    shrunk: approvalShrunk,
+    sheetAllowed,
+  });
+  const approvalPill = approvalWhere === 'pill';
   useEffect(() => {
     onSheetShown?.(sheetShown);
   }, [onSheetShown, sheetShown]);
@@ -1076,6 +1077,12 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
       </View>
       <View style={[styles.composerWrap, { paddingBottom: keyboardUp ? 10 : Math.max(insets.bottom, 10), paddingHorizontal: composerSide }]}>
         {approvalPill && approvalKey ? <ShrunkPill kind="approval" onRestore={() => updateShrink((s) => restore(s, approvalKey))} /> : null}
+        {approvalWhere === 'queued' ? (
+          <View accessibilityLiveRegion="polite" style={styles.dock}>
+            <View style={styles.dockDot} />
+            <Text style={styles.dockText}>{QUEUED_APPROVAL}</Text>
+          </View>
+        ) : null}
         {showDock ? (
           <View accessibilityLiveRegion="polite" style={styles.dock}>
             <View style={styles.dockDot} />

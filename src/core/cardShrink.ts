@@ -79,6 +79,20 @@ export function waitingCardKeys(scope: string, chatId: string, items: readonly C
   return out;
 }
 
+const waitingCache = new WeakMap<readonly ChatItem[], { readonly scope: string; readonly chatId: string; readonly keys: readonly string[] }>();
+
+/**
+ * `waitingCardKeys`, kept per transcript items array: a chat's items are replaced, never changed in place, so a
+ * streaming update to one chat does not rescan every other chat the store holds.
+ */
+export function cachedWaitingCardKeys(scope: string, chatId: string, items: readonly ChatItem[]): readonly string[] {
+  const hit = waitingCache.get(items);
+  if (hit && hit.scope === scope && hit.chatId === chatId) return hit.keys;
+  const keys = waitingCardKeys(scope, chatId, items);
+  waitingCache.set(items, { scope, chatId, keys });
+  return keys;
+}
+
 /** What the pill says and the one thing it does. It has no allow, deny or answer: only restore. */
 export interface Pill {
   readonly label: string;
@@ -181,8 +195,30 @@ export function observe(state: ShrinkState, prefix: string, waiting: Iterable<st
 /** `observe` for every chat given, each with the transcript items it holds now. */
 export function observeChats(state: ShrinkState, scope: string, chats: Iterable<readonly [string, readonly ChatItem[]]>): ShrinkState {
   let next = state;
-  for (const [chatId, items] of chats) next = observe(next, chatPrefix(scope, chatId), waitingCardKeys(scope, chatId, items));
+  for (const [chatId, items] of chats) next = observe(next, chatPrefix(scope, chatId), cachedWaitingCardKeys(scope, chatId, items));
   return next;
+}
+
+/** The scope (`chatScope`) a card key was made under. */
+export function scopeOfKey(key: string): string | null {
+  const end = key.indexOf('\u0000');
+  if (end < 0) return null;
+  try {
+    const head: unknown = JSON.parse(key.slice(0, end));
+    return Array.isArray(head) && typeof head[0] === 'string' ? head[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Drop every pill, draft and seen mark whose scope `gone` says goes. Returns the same state when none does. */
+export function dropScopes(state: ShrinkState, gone: (scope: string | null) => boolean): ShrinkState {
+  const drop = (k: string) => gone(scopeOfKey(k));
+  const shrunk = without(state.shrunk, drop);
+  const drafts = without(state.drafts, drop);
+  const seen = without(state.seen, drop);
+  if (!shrunk && !drafts && !seen) return state;
+  return { shrunk: shrunk ?? state.shrunk, drafts: drafts ?? state.drafts, seen: seen ?? state.seen };
 }
 
 /**
@@ -217,15 +253,26 @@ export async function allowWhenConfirmed(o: {
   await o.send();
 }
 
+/** What a pane says, as plain text and not a button, while its approval waits for the other pane's sheet (D114). */
+export const QUEUED_APPROVAL = "Approval waiting. Answer the other chat's first.";
+
 /**
- * Where a waiting approval shows in its pane: the sheet, the pill, or nowhere (no gateway to name, none waiting,
- * put off with Decide later, or being sent). A shrunk approval shows its pill. So does one restored while the
- * other pane holds the one sheet (D114): it waits its turn behind the pill rather than leaving no trace, and the
- * sheet comes up once the turn is its own.
+ * Where a waiting approval shows in its pane: the sheet, the pill, a queued note, or nowhere (no gateway to name,
+ * none waiting, put off with Decide later, or being sent). A shrunk approval shows its pill, which restores it.
+ * One not shrunk while the other pane holds the one sheet (D114) is `queued`: a plain note that it waits its turn,
+ * not a pill, since there is nothing to restore and a tap could do nothing; the sheet comes up once the turn is
+ * its own.
  */
-export function approvalPlace(o: { host: boolean; status: 'pending' | 'sending' | null; dismissed: boolean; shrunk: boolean; sheetAllowed: boolean }): 'sheet' | 'pill' | 'none' {
+export function approvalPlace(o: {
+  host: boolean;
+  status: 'pending' | 'sending' | null;
+  dismissed: boolean;
+  shrunk: boolean;
+  sheetAllowed: boolean;
+}): 'sheet' | 'pill' | 'queued' | 'none' {
   if (!o.host || o.status === null || o.dismissed) return 'none';
-  if (o.shrunk || !o.sheetAllowed) return o.status === 'pending' ? 'pill' : 'none';
+  if (o.shrunk) return o.status === 'pending' ? 'pill' : 'none';
+  if (!o.sheetAllowed) return o.status === 'pending' ? 'queued' : 'none';
   return 'sheet';
 }
 
@@ -259,7 +306,7 @@ export class ShrinkStore {
     for (const l of this.listeners) l();
   }
 
-  /** Every pill and draft goes: on Forget gateway and Sign out. */
+  /** Every pill and draft goes: on Sign out. Forget gateway drops only that gateway's (`forgetScopes`). */
   reset(): void {
     this.update(() => EMPTY_SHRINK);
   }
@@ -271,12 +318,20 @@ export class ShrinkStore {
     };
   };
 
+  /** Drop the pills and drafts of one forgotten gateway (`gone` says which scopes are its), keeping the rest. */
+  forgetScopes(gone: (scope: string | null) => boolean): void {
+    this.update((s) => dropScopes(s, gone));
+  }
+
   /**
    * Settle and restore from every chat the store holds, on every change, whether or not the chat is open: a
    * request answered from an alert, or expired while the person is elsewhere, drops its pill and draft then and
-   * there. A chat whose transcript is not read yet is left as it is. Returns a teardown.
+   * there. A chat whose transcript is not read yet is left as it is. Starting to follow a scope drops everything
+   * kept under any other: what was picked and typed does not survive switching gateway away and back (D146).
+   * Returns a teardown.
    */
   follow(chats: ChatsSource, scope: string): () => void {
+    this.update((s) => dropScopes(s, (sc) => sc !== scope));
     const sync = () =>
       this.update((s) =>
         observeChats(
