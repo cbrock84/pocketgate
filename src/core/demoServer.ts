@@ -16,6 +16,7 @@ import {
   type CronJobsSource,
   type JobRef,
 } from './cronJobs';
+import { parseConnectors, parseLimits, parseLogs, parseModels, parseProviders, parseSkills, type GatewayInfoSource } from './gatewayInfo';
 import { HermesError } from './hermesClient';
 import { parseCronJobs, parseStatus, parseSystemStats, parseUsage, type ServerSource } from './serverStats';
 
@@ -90,6 +91,76 @@ export function demoServer(now: () => number): ServerSource {
       return parseStatus({ version: '0.21.1', gateway_running: true, active_sessions: 0, overall: 'ok' });
     },
     jobs: jobs.source,
+    info: demoInfo(now),
+  };
+}
+
+/**
+ * Demo Gateway section (1.4, D82): every screen has something to show for App
+ * Review, built as Hermes's raw shapes and run through the real parsers. The
+ * plan window sits at 84% so the context ring's dot and its line show too.
+ */
+export function demoInfo(now: () => number): GatewayInfoSource {
+  const iso = (secs: number) => new Date(secs * 1000).toISOString();
+  const options = () => ({
+    model: 'demo-large',
+    provider: 'demo-provider',
+    providers: [
+      {
+        slug: 'demo-provider', name: 'Demo Provider', is_current: true, authenticated: true, auth_type: 'oauth_device_code',
+        models: ['demo-large', 'demo-small', 'demo-vision'], total_models: 3,
+        usage: { windows: [
+          { label: 'Weekly', used_percent: 84, resets_at: iso(now() + 2 * 86400 + 3 * 3600), scope: 'account' },
+          { label: 'Today', used_percent: 37, resets_at: iso(now() + 9 * 3600), scope: 'account' },
+        ] },
+      },
+      { slug: 'demo-keys', name: 'Demo Keys', is_current: false, authenticated: true, auth_type: 'api_key', models: ['demo-fast', 'demo-code'], total_models: 2 },
+      { slug: 'home-lab', name: 'Home lab (custom)', is_current: false, authenticated: true, is_user_defined: true, models: ['local-8b'], total_models: 1 },
+    ],
+  });
+  const accounts = {
+    providers: [
+      { id: 'demo-provider', name: 'Demo Provider', status: { logged_in: true, token_preview: '…demo' } },
+      { id: 'demo-other', name: 'Demo Other', status: { logged_in: false } },
+    ],
+  };
+  const skills = [
+    { name: 'calendar', description: 'Reads and adds events in your calendar.', category: 'productivity', enabled: true, provenance: 'bundled' },
+    { name: 'mail', description: 'Sorts and drafts mail.', category: 'productivity', enabled: true, provenance: 'hub' },
+    { name: 'repo-digest', description: 'Summarizes what changed in your repositories.', category: 'software', enabled: true, provenance: 'agent' },
+    { name: 'weather', description: 'Looks up the forecast.', category: 'web', enabled: false, provenance: 'bundled' },
+  ];
+  const connectors = {
+    status: { servers: [
+      { name: 'files', transport: 'stdio', tools: 6, connected: true, disabled: false, status: 'connected' },
+      { name: 'github', transport: 'http', tools: 24, connected: false, disabled: false, status: 'failed', needs_auth: true },
+      { name: 'notes', transport: 'stdio', tools: 0, connected: false, disabled: true, status: 'disabled' },
+    ] },
+    config: { servers: [
+      { name: 'files', transport: 'stdio', enabled: true, description: 'Reads and writes files in your home folder.' },
+      { name: 'github', transport: 'http', enabled: true },
+      { name: 'notes', transport: 'stdio', enabled: false },
+    ] },
+  };
+  const logLines = () => {
+    const t0 = now();
+    const at = (ago: number) => new Date((t0 - ago) * 1000).toISOString().replace('T', ' ').slice(0, 19);
+    return [
+      `${at(3600)} INFO gateway.run: Gateway started (demo)`,
+      `${at(2400)} INFO cron.scheduler: Ran "Morning briefing" in 48 s`,
+      `${at(1800)} WARNING tools.web: Search took 9.2 s, longer than usual`,
+      `${at(1200)} INFO agent.loop: Chat finished: 6 steps`,
+      `${at(600)} ERROR mcp.github: Sign-in was refused; reconnect it on the gateway`,
+      `${at(60)} INFO agent.loop: Demo log line. Nothing here came from a real gateway.`,
+    ];
+  };
+  return {
+    providers: async () => parseProviders(options(), accounts),
+    models: async () => parseModels(options()),
+    limits: async () => parseLimits(options()),
+    skills: async () => parseSkills(skills),
+    connectors: async () => parseConnectors(connectors.status, connectors.config),
+    logs: async ({ file, level }) => parseLogs({ file, lines: file === 'errors' ? logLines().filter((l) => l.includes(' ERROR ')) : logLines() }, file, level),
   };
 }
 

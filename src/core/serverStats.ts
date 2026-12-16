@@ -11,6 +11,7 @@
  */
 
 import type { CronJobsSource } from './cronJobs';
+import type { GatewayInfoSource } from './gatewayInfo';
 
 type Json = Record<string, unknown>;
 
@@ -112,6 +113,8 @@ export interface ServerSource {
   getStatus(): Promise<GatewayStatus | null>;
   /** Scheduled jobs in full, and the changes to them (1.4). Absent where jobs can only be listed. */
   readonly jobs?: CronJobsSource;
+  /** Providers, models, skills, connectors, logs and plan limits (1.4, D82). Absent in Basic mode. */
+  readonly info?: GatewayInfoSource;
 }
 
 // ── Parsers ──────────────────────────────────────────────────────────────────

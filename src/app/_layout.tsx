@@ -128,9 +128,14 @@ function RootStack() {
             name="whats-new"
             options={{ presentation: 'formSheet', headerShown: false, sheetAllowedDetents: [0.6, 1], sheetGrabberVisible: true, sheetCornerRadius: 28 }}
           />
-          <Stack.Screen name="server/index" options={{ title: 'Gateway' }} />
+          <Stack.Screen name="server/index" options={{ title: 'Status & stats' }} />
           <Stack.Screen name="server/usage" options={{ title: 'Usage' }} />
-          <Stack.Screen name="server/activity" options={{ title: 'Activity' }} />
+          <Stack.Screen name="server/activity" options={{ title: 'Scheduled jobs' }} />
+          <Stack.Screen name="server/providers" options={{ title: 'Providers' }} />
+          <Stack.Screen name="server/models" options={{ title: 'Models' }} />
+          <Stack.Screen name="server/skills" options={{ title: 'Skills' }} />
+          <Stack.Screen name="server/connectors" options={{ title: 'Connectors' }} />
+          <Stack.Screen name="server/logs" options={{ title: 'Logs' }} />
           <Stack.Screen name="server/job" options={{ title: 'Scheduled job' }} />
           <Stack.Screen name="server/job-edit" options={{ title: 'Edit job' }} />
         </Stack.Protected>

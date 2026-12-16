@@ -4,6 +4,7 @@ import Svg, { Circle } from 'react-native-svg';
 
 import type { ActiveChat } from '../core/chatStore';
 import { contextLevel, type ContextUsage, type StatusSlot } from '../core/contextUsage';
+import { limitLine, type LimitNear } from '../core/gatewayInfo';
 import type { SessionSummary } from '../core/gateway';
 import { useChats, useGateway } from '../platform/GatewayProvider';
 import { Button } from './Button';
@@ -22,13 +23,18 @@ export function StatusSlotBar({ slot, onPress }: { slot: StatusSlot; onPress(): 
     ? `${slot.count} other ${slot.count === 1 ? 'chat needs' : 'chats need'} you`
     : slot.kind === 'model'
       ? `${slot.model} isn’t available · Change model`
-      : slot.level === 'full'
-      ? `Context ${slot.percent}% full · Compress now`
-      : `Context ${slot.percent}% full`;
+      : slot.kind === 'limit'
+        ? limitLine(slot.limit, Date.now())
+        : slot.level === 'full'
+          ? `Context ${slot.percent}% full · Compress now`
+          : `Context ${slot.percent}% full`;
+  const ringUsage: ContextUsage | null =
+    slot.kind === 'context' ? { used: slot.percent, max: 100, percent: slot.percent } : slot.kind === 'limit' ? (slot.usage ?? { used: 0, max: 100, percent: 0 }) : null;
+  const limit = slot.kind === 'context' || slot.kind === 'limit' ? slot.limit : undefined;
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={label}
+      accessibilityLabel={slot.kind === 'context' && limit ? `${label}. ${limitLine(limit, Date.now())}` : label}
       accessibilityHint={needs ? 'Shows the chats that are waiting or working' : slot.kind === 'model' ? 'Opens chat options to pick another model' : 'Shows context details'}
       onPress={() => {
         haptic.tap();
@@ -40,9 +46,9 @@ export function StatusSlotBar({ slot, onPress }: { slot: StatusSlot; onPress(): 
         <View style={styles.slotDot} />
       ) : slot.kind === 'model' ? (
         <View style={styles.slotWarn} />
-      ) : (
-        <ContextRing usage={{ used: slot.percent, max: 100, percent: slot.percent }} size={18} stroke={3} />
-      )}
+      ) : ringUsage ? (
+        <ContextRing usage={ringUsage} size={18} stroke={3} dot={!!limit} />
+      ) : null}
       <Text numberOfLines={1} style={[styles.slotText, { color: needs ? t.amberText : t.text }]}>
         {label}
       </Text>
@@ -50,28 +56,38 @@ export function StatusSlotBar({ slot, onPress }: { slot: StatusSlot; onPress(): 
   );
 }
 
-export function ContextRing({ usage, size, stroke }: { usage: ContextUsage; size: number; stroke: number }) {
+/** How full the chat's context is. `dot`: a plan limit on the gateway is near (1.4, gatewayInfo.ts nearLimit). */
+export function ContextRing({ usage, size, stroke, dot = false }: { usage: ContextUsage; size: number; stroke: number; dot?: boolean }) {
   const t = useTheme();
   const level = contextLevel(usage);
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
   const fill = Math.max(0, Math.min(1, usage.percent / 100));
   const color = level === 'full' ? t.error : level === 'low' ? t.amberOutline : t.accent;
+  const d = Math.max(5, Math.round(size * 0.3));
   return (
-    <Svg width={size} height={size} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-      <Circle cx={size / 2} cy={size / 2} r={r} stroke={t.divider} strokeWidth={stroke} fill="none" />
-      <Circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        stroke={color}
-        strokeWidth={stroke}
-        fill="none"
-        strokeLinecap="round"
-        strokeDasharray={`${c * fill} ${c}`}
-        transform={`rotate(-90 ${size / 2} ${size / 2})`}
-      />
-    </Svg>
+    <View style={{ width: size, height: size }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Svg width={size} height={size}>
+        <Circle cx={size / 2} cy={size / 2} r={r} stroke={t.divider} strokeWidth={stroke} fill="none" />
+        <Circle
+          cx={size / 2}
+          cy={size / 2}
+          r={r}
+          stroke={color}
+          strokeWidth={stroke}
+          fill="none"
+          strokeLinecap="round"
+          strokeDasharray={`${c * fill} ${c}`}
+          transform={`rotate(-90 ${size / 2} ${size / 2})`}
+        />
+      </Svg>
+      {dot ? (
+        <View
+          testID="limit-dot"
+          style={{ position: 'absolute', top: -1, right: -1, width: d, height: d, borderRadius: d / 2, backgroundColor: t.error, borderWidth: 1, borderColor: t.raised }}
+        />
+      ) : null}
+    </View>
   );
 }
 
@@ -180,7 +196,7 @@ export function ActiveChatsSheet({
 const fmt = (n: number) => (n >= 1000 ? `${Math.round(n / 100) / 10}k` : String(n));
 
 /** One context ring for the chat: how full it is, the gateway's cache hit rate, and Compress now. */
-export function ContextSheet({ id, visible, onClose }: { id: string; visible: boolean; onClose(): void }) {
+export function ContextSheet({ id, visible, onClose, limit }: { id: string; visible: boolean; onClose(): void; limit?: LimitNear | null }) {
   const styles = useStyles();
   const chats = useChats();
   const gateway = useGateway();
@@ -217,7 +233,7 @@ export function ContextSheet({ id, visible, onClose }: { id: string; visible: bo
       {usage ? (
         <>
           <View style={styles.ringRow}>
-            <ContextRing usage={usage} size={96} stroke={9} />
+            <ContextRing usage={usage} size={96} stroke={9} dot={!!limit} />
             <View style={{ flex: 1, gap: 4 }}>
               <Text style={styles.big}>{Math.round(usage.percent)}% full</Text>
               <Text style={styles.muted}>
@@ -233,6 +249,12 @@ export function ContextSheet({ id, visible, onClose }: { id: string; visible: bo
       ) : (
         <Text style={styles.empty}>Your gateway has not reported context figures for this chat yet. They appear after the agent replies.</Text>
       )}
+      {limit ? (
+        <View accessible accessibilityRole="text" style={styles.limitRow}>
+          <View style={styles.limitDot} />
+          <Text style={styles.limitText}>{limitLine(limit, Date.now())}</Text>
+        </View>
+      ) : null}
       {typeof gateway.compress === 'function' ? (
         <View style={{ gap: 8, marginTop: 8 }}>
           <Button label="Compress now" variant="secondary" busy={compressing} disabled={busy} onPress={compress} />
@@ -312,6 +334,9 @@ const useStyles = themed((t) =>
     chip: { fontFamily: font.bold, fontSize: 12, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
     chipWorking: { color: t.accent, borderWidth: 1, borderColor: t.accent, paddingVertical: 1 },
     ringRow: { flexDirection: 'row', alignItems: 'center', gap: 18, paddingVertical: 8 },
+    limitRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 4 },
+    limitDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.error },
+    limitText: { flex: 1, fontSize: 15, lineHeight: 21, color: t.text },
     big: { fontFamily: font.heavy, fontSize: 26, color: t.text },
     muted: { fontSize: 14, lineHeight: 20, color: t.muted },
     facts: { borderRadius: 12, backgroundColor: t.surface, overflow: 'hidden' },

@@ -6,6 +6,8 @@
  * normal case and show nothing.
  */
 
+import type { LimitNear } from './gatewayInfo';
+
 export interface ContextUsage {
   used: number;
   max: number;
@@ -57,21 +59,26 @@ export function contextLevel(usage: ContextUsage | undefined): ContextLevel {
 
 export type StatusSlot =
   | { kind: 'needs'; count: number }
-  | { kind: 'context'; level: 'low' | 'full'; percent: number }
+  /** `limit`: a plan limit is near too, so the ring carries its dot (1.4). */
+  | { kind: 'context'; level: 'low' | 'full'; percent: number; limit?: LimitNear }
+  /** A plan limit is near while context is fine: the ring with its dot (1.4, gatewayInfo.ts nearLimit). */
+  | { kind: 'limit'; limit: LimitNear; usage?: ContextUsage }
   /** The chat's model is not offered by the gateway any more (1.2). */
   | { kind: 'model'; model: string };
 
 /**
  * The one status line under a chat's header. Other chats waiting on the person
- * come first; a missing model second (replies will fail); low context third;
- * otherwise nothing.
+ * come first; a missing model second (replies will fail); low context third,
+ * marked when a plan limit is near too; a near plan limit fourth; otherwise nothing.
  */
-export function statusSlot(input: { othersNeeding: number; usage?: ContextUsage; modelMissing?: string | null }): StatusSlot | null {
+export function statusSlot(input: { othersNeeding: number; usage?: ContextUsage; modelMissing?: string | null; limit?: LimitNear | null }): StatusSlot | null {
   if (input.othersNeeding > 0) return { kind: 'needs', count: input.othersNeeding };
   if (input.modelMissing) return { kind: 'model', model: input.modelMissing };
   const level = contextLevel(input.usage);
   if ((level === 'low' || level === 'full') && input.usage) {
-    return { kind: 'context', level, percent: Math.round(input.usage.percent) };
+    const slot: StatusSlot = { kind: 'context', level, percent: Math.round(input.usage.percent) };
+    return input.limit ? { ...slot, limit: input.limit } : slot;
   }
+  if (input.limit) return input.usage ? { kind: 'limit', limit: input.limit, usage: input.usage } : { kind: 'limit', limit: input.limit };
   return null;
 }

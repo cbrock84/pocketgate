@@ -158,6 +158,17 @@ export function DemoNote() {
   return <Text style={styles.small}>Demo data. Connect your own gateway in Settings to see its stats.</Text>;
 }
 
+/** One plain line where a gateway's Hermes does not offer a part (1.4): an older Hermes hides it, nothing more. */
+export function NotServed({ what }: { what: string }) {
+  const styles = useStyles();
+  return <Text style={[styles.small, { paddingHorizontal: 4 }]}>This gateway’s Hermes doesn’t report {what}.</Text>;
+}
+
+/** What a Gateway section screen says in Basic mode. */
+export function BasicModeNotice({ what }: { what: string }) {
+  return <Notice title="Not available in Basic mode" body={`${what} come from the Hermes dashboard. Add this gateway again with its dashboard address to see them.`} />;
+}
+
 export function Notice({ title, body }: { title: string; body: string }) {
   const styles = useStyles();
   return (
