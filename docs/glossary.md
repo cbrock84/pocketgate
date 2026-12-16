@@ -19,6 +19,7 @@ not comments or code.
 | **Project** | The Chats filter that shows one working folder's recent chats, picked from the folders the list rows name (1.3, D118). "Folder not known" holds chats whose row named none. | workspace, folder group |
 | **All gateways** | The Chats list showing every saved gateway's chats together, each row marked with its gateway (1.3, D123). The gateway name at the top picks All gateways or one. | all hosts, everywhere, combined |
 | **Step** | One thing the agent did in a chat, such as running a command or reading a file: one tool call. Chat rows and the chat's steps chip count them (1.3, D117). | tool call, action (in labels) |
+| **Shrink** | Make a waiting approval or question card small, to read the chat behind it. The pill it leaves ("Approval waiting", "Question waiting") only brings the card back (1.4, D146). | minimize, collapse |
 | **Files** | What your agent made (1.2). | artifacts, library |
 
 Allowed phrases that keep the banned words: "API server" (Hermes's own name for

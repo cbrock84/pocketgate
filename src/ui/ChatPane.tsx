@@ -47,12 +47,16 @@ import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { takeVoiceFor } from '../platform/quickActions';
 import { dictationAvailable, useDictation } from '../platform/dictation';
 import { useKeyCommands } from '../platform/keyCommands';
-import { useApprovalHost, useApprovalOwner, useChats, useGateway } from '../platform/GatewayProvider';
+import { useApprovalHost, useApprovalOwner, useChats, useGateway, useGatewayScope } from '../platform/GatewayProvider';
 import { FileLinksContext, type FileLinks } from './fileLinks';
 import { ApprovalSheet } from './ApprovalSheet';
 import { Button } from './Button';
 import { ChatItemView } from './ChatItemView';
 import { questionNumber } from '../core/questions';
+import { cardKey, chatPrefix, draftFor, isShrunk, mayAnswer, observe, restore, saveDraft, shrink, type QuestionDraft } from '../core/cardShrink';
+import type { ChatItem } from '../core/transcript';
+import { readShrink, updateShrink, useShrink } from './cardShrinkStore';
+import { ShrunkPill } from './ShrunkPill';
 import { ActiveChatsSheet, ContextSheet, StatusSlotBar } from './ChatStatus';
 import { haptic } from './haptics';
 import { CloseIcon, MicIcon, PlusIcon, SidebarIcon, SplitIcon, StopIcon, SwapIcon } from './Icons';
@@ -135,6 +139,9 @@ export interface SplitPane {
   beside?: { choices: BesideChoice[]; onPick(id: string): void; onNew(): void };
 }
 
+/** A waiting card that can shrink to a pill (D146). */
+type ShrinkItem = Extract<ChatItem, { kind: 'approval' | 'prompt' }>;
+
 /** SF Symbols exist on iOS only; Android menus go without icons. */
 const symbol = (name: string) => (Platform.OS === 'ios' ? name : undefined);
 
@@ -177,6 +184,14 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
     [chatFolder, gateway, id],
   );
   const chats = useChats();
+  const scope = useGatewayScope() ?? '';
+  // One card per gateway, chat and run (D146): the request id when the gateway sent one, else the row.
+  const shrinkKey = (item: ShrinkItem) =>
+    item.kind === 'approval'
+      ? cardKey(scope, id, item.approval.runId, item.approval.requestId ?? item.id)
+      : cardKey(scope, id, item.prompt.runId, item.prompt.requestId || item.id);
+  const shrinkKeyRef = useRef(shrinkKey);
+  shrinkKeyRef.current = shrinkKey;
   // The gateway every approval in this chat runs on (D111): the pane keeps the store of the gateway it was
   // opened for, so once another gateway is in use (a full-screen chat outlives a switch) this is null, and no
   // approval is named or shown. Never read from an approval.
@@ -189,7 +204,13 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   const [ownDismissed, setOwnDismissed] = useState<ReadonlySet<string>>(new Set());
   const dismissed = decideLater?.dismissed ?? ownDismissed;
   const dismiss = (itemId: string) => (decideLater ? decideLater.dismiss(itemId) : setOwnDismissed((d) => new Set(d).add(itemId)));
-  const review = (itemId: string) =>
+  const review = (itemId: string) => {
+    // Review in the transcript brings a shrunk approval back too (D146).
+    const item = chats.get(id).items.find((i) => i.id === itemId);
+    if (item?.kind === 'approval') updateShrink((s) => restore(s, shrinkKeyRef.current(item)));
+    reviewSheet(itemId);
+  };
+  const reviewSheet = (itemId: string) =>
     decideLater
       ? decideLater.review(itemId)
       : setOwnDismissed((d) => {
@@ -414,7 +435,23 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
     (i) => i.kind === 'approval' && (i.status === 'pending' || i.status === 'sending'),
   );
   const pendingApproval = pending?.kind === 'approval' ? pending : null;
-  const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) ? pendingApproval : null;
+  // Shrunk to a pill (D146): the sheet leaves and the pill above the message box brings it back. Kept per
+  // gateway, chat and run outside the pane, so a swap (D114) or leaving the chat keeps it.
+  const shrinkState = useShrink();
+  const approvalKey = pendingApproval ? shrinkKey(pendingApproval) : null;
+  const approvalShrunk = !!(approvalKey && isShrunk(shrinkState, approvalKey));
+  const sheetItem = pendingApproval && !dismissed.has(pendingApproval.id) && !approvalShrunk ? pendingApproval : null;
+  const approvalPill = !!(host && pendingApproval && pendingApproval.status === 'pending' && approvalShrunk && !dismissed.has(pendingApproval.id));
+  // A card no longer waiting loses its pill and what was typed; a new one brings every shrunk card here back.
+  const waitingCards = state.items
+    .filter((i) => (i.kind === 'approval' || (i.kind === 'prompt' && i.prompt.kind === 'clarify')) && (i.status === 'pending' || i.status === 'sending'))
+    .map((i) => shrinkKey(i as ShrinkItem))
+    .join('\n');
+  const chatLoaded = chats.isLoaded(id);
+  useEffect(() => {
+    if (!chatLoaded) return;
+    updateShrink((s) => observe(s, chatPrefix(scope, id), waitingCards ? waitingCards.split('\n') : []));
+  }, [chatLoaded, waitingCards, scope, id]);
   // Two chats on screen: the screen hands the one approval sheet to one pane at a time (D114).
   // The pane reports whenever it is asked anew (two chats back on screen), not only when this changes, so a
   // report from before a collapse never holds the sheet.
@@ -722,12 +759,28 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
     input.current?.focus();
   };
 
+  const rowsExtra = useMemo(() => [acts.quote, shrinkState.shrunk], [acts.quote, shrinkState.shrunk]);
+  const questionShrinkFor = (item: Extract<ChatItem, { kind: 'prompt' }>) => {
+    const key = shrinkKey(item);
+    return {
+      shrunk: isShrunk(shrinkState, key),
+      onShrink: () => {
+        haptic.light();
+        updateShrink((s) => shrink(s, key, 'question'));
+      },
+      onRestore: () => updateShrink((s) => restore(s, key)),
+      draft: draftFor(shrinkState, key),
+      onDraft: (d: QuestionDraft) => updateShrink((s) => saveDraft(s, key, d)),
+    };
+  };
+
   // A question waiting on the person stays reachable while they read further up (1.2.x).
   const waitingPrompt = state.items.find((i) => i.kind === 'prompt' && (i.status === 'pending' || i.status === 'sending'));
   const promptIndex = waitingPrompt ? rows.findIndex((r) => r.id === waitingPrompt.id) : -1;
   const goToPrompt = () => {
     if (!waitingPrompt || promptIndex < 0) return;
     haptic.tap();
+    if (waitingPrompt.kind === 'prompt') updateShrink((s) => restore(s, shrinkKey(waitingPrompt)));
     list.current?.scrollToIndex({ index: promptIndex, animated: true, viewPosition: 0.2 });
     // Focus once the scroll has brought the card on screen.
     const target = waitingPrompt.id;
@@ -907,8 +960,9 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
         <FlatList
           ref={list}
           data={rows}
-          // Rows redraw when Quote's place changes (a run's Reply loading or starting, D145).
-          extraData={acts.quote}
+          // Rows redraw when Quote's place changes (a run's Reply loading or starting, D145), and when a card
+          // shrinks or comes back (D146); a question's draft is read as its card mounts, so typing redraws no rows.
+          extraData={rowsExtra}
           keyExtractor={(r) => r.id}
           contentContainerStyle={[styles.list, { paddingHorizontal: side }]}
           keyboardDismissMode="interactive"
@@ -1002,6 +1056,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
                 onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
                 focusSignal={promptFocus && promptFocus.id === item.id ? promptFocus.signal : undefined}
                 questionNumber={item.kind === 'prompt' ? questionNumber(state.items, item.id) : undefined}
+                questionShrink={item.kind === 'prompt' && item.prompt.kind === 'clarify' ? questionShrinkFor(item) : undefined}
                 host={host?.text}
                 onReview={review}
               />
@@ -1022,6 +1077,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
       ) : null}
       </View>
       <View style={[styles.composerWrap, { paddingBottom: keyboardUp ? 10 : Math.max(insets.bottom, 10), paddingHorizontal: composerSide }]}>
+        {approvalPill && approvalKey ? <ShrunkPill kind="approval" onRestore={() => updateShrink((s) => restore(s, approvalKey))} /> : null}
         {showDock ? (
           <View accessibilityLiveRegion="polite" style={styles.dock}>
             <View style={styles.dockDot} />
@@ -1292,6 +1348,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
           // Only this pane's sheet, while it may be on screen, and only the request it is showing (D114).
           const target = choiceTarget(displayed, sheetItem, sheetAllowed);
           if (!target) return;
+          // Never from a shrunk card, or a hold that lands as the card shrinks away (D146).
+          if (!mayAnswer(readShrink(), shrinkKey(target))) return;
           // Allow already confirmed with its own haptic in the hold button.
           if (choice === 'deny') {
             haptic.light();
@@ -1305,6 +1363,12 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
           });
         }}
         onDismiss={() => sheetItem && dismiss(sheetItem.id)}
+        onShrink={() => {
+          if (!sheetItem) return;
+          haptic.light();
+          const key = shrinkKey(sheetItem);
+          updateShrink((s) => shrink(s, key, 'approval'));
+        }}
         onGone={() => {
           const owed = cursorBack.current;
           cursorBack.current = false;
