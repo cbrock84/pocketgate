@@ -132,13 +132,18 @@ export function ActiveChatsSheet({
     if (!visible) return;
     let live = true;
     gateway.listSessions().then(
-      (list: SessionSummary[]) => live && setTitles(new Map(list.map((s) => [s.id, s.title ?? '']))),
+      (list: SessionSummary[]) => {
+        if (!live) return;
+        setTitles(new Map(list.map((s) => [s.id, s.title ?? ''])));
+        // A run listed here opens with Reply, not a message box Hermes would refuse (D145).
+        chats.noteJobResults(list);
+      },
       () => undefined,
     );
     return () => {
       live = false;
     };
-  }, [visible, gateway]);
+  }, [visible, gateway, chats]);
 
   const active = chats.activeChats();
   const titleOf = (id: string) => chats.get(id).title || titles.get(id) || null;

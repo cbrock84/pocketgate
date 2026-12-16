@@ -39,6 +39,27 @@ describe('dashboard client (D11)', () => {
     ]);
   });
 
+  it('leaves scheduled jobs’ runs out of the chat listing with exclude_sources=cron (D145)', async () => {
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const server = new FakeServer();
+    const c = client(server, okFetch({ '/api/sessions': { sessions: [] } }, seen));
+    await c.listSessions();
+    const url = new URL(seen.find((s) => s.url.includes('/api/sessions'))!.url);
+    expect(url.searchParams.get('exclude_sources')).toBe('cron');
+    expect(url.searchParams.get('source')).toBeNull();
+  });
+
+  it('carries the gateway’s refusal code from error_surface on a failed turn (D145)', async () => {
+    const server = new FakeServer();
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      sock.event('message.complete', 'rt-1', 1, { text: '', status: 'error', error: 'Read only', error_surface: { code: 'cron_session_read_only' } });
+      return {};
+    };
+    const { events, on } = collect();
+    await client(server).sendMessage('s', 'x', on).done;
+    expect(events).toContainEqual({ type: 'run.terminal', runId: 'rt-1', status: 'failed', error: 'Read only', code: 'cron_session_read_only' });
+  });
+
   it('asks for scheduled jobs’ runs as the desktop app does, with source=cron (D145)', async () => {
     const seen: { url: string; headers: Record<string, string> }[] = [];
     const server = new FakeServer();

@@ -4,7 +4,29 @@ import { ChatStore } from '../chatStore';
 import { DemoGateway } from '../demoGateway';
 import type { Gateway, SessionSummary } from '../gateway';
 import { toSessionSummary } from '../hermesClient';
-import { isJobResult, jobName, jobResultText, jobRowTitle, REPLY_QUOTE_MAX, replySeed, splitInbox } from '../jobInbox';
+import { inboxScope } from '../chatsAcross';
+import { DashboardClient } from '../dashboardClient';
+import {
+  chatActions,
+  chatsForAll,
+  INBOX_EMPTY,
+  INBOX_FAILED,
+  inboxChip,
+  inboxEmptyText,
+  inboxOfferedIn,
+  isJobResult,
+  JOB_REFUSED_NOTE,
+  jobName,
+  jobResultText,
+  JobRows,
+  jobRowTitle,
+  nextInbox,
+  NOTED_JOBS_MAX,
+  REPLY_QUOTE_MAX,
+  replySeed,
+  splitInbox,
+} from '../jobInbox';
+import { client, FakeServer } from './fakeDashboard';
 
 const row = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary => ({ id, title: null, preview: null, lastActive: 1, messageCount: 1, ...extra });
 
@@ -73,7 +95,7 @@ describe('replySeed: the new chat’s message box text (D145)', () => {
     expect(seed).toContain('…');
   });
 
-  it('quotes the run’s last reply, or the row’s text when the chat is not read yet', () => {
+  it('quotes only the run’s last agent reply from its transcript, never the row’s preview (often the prompt)', () => {
     const items = [
       { kind: 'user', text: 'prompt' },
       { kind: 'assistant', text: 'first' },
@@ -82,9 +104,9 @@ describe('replySeed: the new chat’s message box text (D145)', () => {
       { kind: 'assistant', text: '  ' },
     ];
     expect(jobResultText(items)).toBe('the result');
-    expect(jobResultText([], { lastReply: 'newest', preview: 'prompt' })).toBe('newest');
-    expect(jobResultText([], { preview: 'prompt' })).toBe('prompt');
-    expect(jobResultText([], null)).toBeNull();
+    // Not read yet, or no reply: nothing is quoted, rather than the job's prompt as if it were the result.
+    expect(jobResultText([{ kind: 'user', text: 'Summarize my mail' }])).toBeNull();
+    expect(jobResultText([])).toBeNull();
   });
 });
 
@@ -113,5 +135,145 @@ describe('ChatStore: which chats are job results, so their chat shows Reply (D14
     expect(told).toBe(1);
     store.noteJobResults([row('j1', { source: 'cron' })]);
     expect(told).toBe(1);
+  });
+});
+
+describe('nextInbox: a failed job listing never reads as an empty Inbox (D145)', () => {
+  const chatsRows = [row('c1', { source: 'tui', lastActive: 9 })];
+  const runs = [row('j1', { source: 'cron', lastActive: 5 }), row('j2', { source: 'cron', lastActive: 4 })];
+
+  it('keeps the last runs read, marked failed, and keeps them out of All', () => {
+    const first = nextInbox(null, chatsRows, runs);
+    expect(first.listing).toEqual({ runs, failed: false });
+    const failed = nextInbox(first.listing, chatsRows, 'failed');
+    expect(failed.listing?.runs.map((s) => s.id)).toEqual(['j1', 'j2']);
+    expect(failed.listing?.failed).toBe(true);
+    expect(failed.chats.map((s) => s.id)).toEqual(['c1']);
+    // The next good listing clears the mark.
+    expect(nextInbox(failed.listing, chatsRows, [runs[0]!]).listing).toEqual({ runs: [runs[0]], failed: false });
+  });
+
+  it('with nothing read before, offers an Inbox that says it could not load, not "No results"', () => {
+    const out = nextInbox(null, chatsRows, 'failed');
+    expect(out.listing).toEqual({ runs: [], failed: true });
+    expect(inboxEmptyText(out.listing)).toBe(INBOX_FAILED);
+    expect(inboxEmptyText({ runs: [], failed: false })).toBe(INBOX_EMPTY);
+    expect(INBOX_EMPTY).toBe('No results from scheduled jobs yet.');
+  });
+
+  it('on a gateway whose rows say nothing of their source, a failure offers no Inbox at all', () => {
+    expect(nextInbox(null, [row('c1')], 'failed').listing).toBeNull();
+    expect(nextInbox(null, [row('c1')], null).listing).toBeNull();
+  });
+});
+
+describe('where runs show: they leave All only where the Inbox holds them (D145, D123)', () => {
+  const gateways = [
+    { id: 'a', name: 'A', baseUrl: 'https://a' },
+    { id: 'b', name: 'B', baseUrl: 'https://b' },
+  ];
+
+  it('reads the scope as chatsAcross does', () => {
+    expect(inboxScope(gateways.slice(0, 1), 'a', 'all')).toBe('single');
+    expect(inboxScope(gateways, null, 'all')).toBe('single');
+    expect(inboxScope(gateways, 'a', 'all')).toBe('all');
+    expect(inboxScope(gateways, 'a', { gatewayId: 'a' })).toBe('open');
+    expect(inboxScope(gateways, 'a', { gatewayId: 'b' })).toBe('other');
+    // A filter naming a gateway no longer saved shows every gateway.
+    expect(inboxScope(gateways, 'a', { gatewayId: 'gone' })).toBe('all');
+  });
+
+  it('offers the Inbox under every gateway too, and not while another gateway alone is shown', () => {
+    expect(inboxOfferedIn(true, 'single')).toBe(true);
+    expect(inboxOfferedIn(true, 'all')).toBe(true);
+    expect(inboxOfferedIn(true, 'open')).toBe(true);
+    expect(inboxOfferedIn(true, 'other')).toBe(false);
+    expect(inboxOfferedIn(false, 'all')).toBe(false);
+  });
+
+  it('keeps runs in All, newest first, wherever the Inbox is not offered, so none is unreachable', () => {
+    const split = splitInbox([row('c1', { source: 'tui', lastActive: 9 }), row('c2', { source: 'tui', lastActive: 2 })], [row('j1', { source: 'cron', lastActive: 5 })]);
+    expect(chatsForAll(split, true).map((s) => s.id)).toEqual(['c1', 'c2']);
+    expect(chatsForAll(split, false).map((s) => s.id)).toEqual(['c1', 'j1', 'c2']);
+  });
+});
+
+describe('chatActions: what a job’s run offers (D145)', () => {
+  const ordinary = { job: false, loaded: true, loadFailed: false, edit: true, branch: true, regenerate: true, draftChoices: true };
+
+  it('leaves an ordinary chat as it was', () => {
+    expect(chatActions(ordinary)).toEqual({ composer: true, edit: true, branch: true, regenerate: true, draftChoices: true, quote: 'composer', replyReady: false });
+  });
+
+  it('gives a run no message box, Edit, Branch or Regenerate, and routes Quote into Reply', () => {
+    const a = chatActions({ ...ordinary, job: true });
+    expect(a).toMatchObject({ composer: false, edit: false, branch: false, regenerate: false, draftChoices: false, quote: 'reply' });
+  });
+
+  it('holds Reply until the transcript is read (or could not be), so it never quotes the prompt', () => {
+    expect(chatActions({ ...ordinary, job: true, loaded: false }).replyReady).toBe(false);
+    expect(chatActions({ ...ordinary, job: true, loaded: true }).replyReady).toBe(true);
+    expect(chatActions({ ...ordinary, job: true, loaded: false, loadFailed: true }).replyReady).toBe(true);
+  });
+});
+
+describe('JobRows: a full listing replaces, other listings add (D145)', () => {
+  it('forgets a run the next full listing no longer has, and keeps one noted from search', () => {
+    const jobs = new JobRows();
+    expect(jobs.replaceListed([row('j1', { source: 'cron' }), row('j2', { source: 'cron' }), row('c1', { source: 'tui' })])).toBe(true);
+    expect(jobs.has('c1')).toBe(false);
+    expect(jobs.note([row('old', { source: 'cron' })])).toBe(true);
+    expect(jobs.replaceListed([row('j2', { source: 'cron' })])).toBe(true);
+    expect(jobs.has('j1')).toBe(false);
+    expect(jobs.has('j2')).toBe(true);
+    expect(jobs.has('old')).toBe(true);
+    expect(jobs.replaceListed([row('j2', { source: 'cron' })])).toBe(false);
+  });
+
+  it('holds at most NOTED_JOBS_MAX noted runs, the oldest noted going first', () => {
+    const jobs = new JobRows();
+    for (let i = 0; i <= NOTED_JOBS_MAX; i++) jobs.note([row(`n${i}`, { source: 'cron' })]);
+    expect(jobs.has('n0')).toBe(false);
+    expect(jobs.has(`n${NOTED_JOBS_MAX}`)).toBe(true);
+  });
+
+  it('marks a chat the gateway refused as a run, once', () => {
+    const jobs = new JobRows();
+    expect(jobs.mark('x', 'Backup · Dec 16 02:00')).toBe(true);
+    expect(jobs.get('x')).toMatchObject({ id: 'x', title: 'Backup · Dec 16 02:00', source: 'cron' });
+    expect(jobs.mark('x', null)).toBe(false);
+  });
+});
+
+describe('Inbox chip: unread runs, shown and spoken (D145)', () => {
+  it('shows the unread count and says it', () => {
+    expect(inboxChip(3)).toEqual({ text: 'Inbox 3', label: 'Inbox, results from scheduled jobs, 3 unread' });
+    expect(inboxChip(0)).toEqual({ text: 'Inbox', label: 'Inbox, results from scheduled jobs, none unread' });
+  });
+});
+
+describe('a message refused as a job’s run turns the chat into one with Reply (D145)', () => {
+  it('reads Hermes’s cron_session_read_only, says so calmly, and stops offering the message box', async () => {
+    const server = new FakeServer();
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      sock.event('message.complete', 'rt-1', 1, {
+        text: '',
+        status: 'error',
+        error: 'gateway.errors.cron_session_read_only',
+        error_surface: { layer: 'gateway', code: 'cron_session_read_only', retryable: false },
+      });
+      return {};
+    };
+    const gateway: DashboardClient = client(server);
+    const store = new ChatStore(gateway);
+    expect(store.jobResult('stored-1')).toBeUndefined();
+    expect(store.send('stored-1', 'thanks, now do the same for tomorrow')).toBe(true);
+    for (let i = 0; i < 200 && store.get('stored-1').busy; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(store.jobResult('stored-1')).toMatchObject({ id: 'stored-1', source: 'cron' });
+    const last = store.get('stored-1').items.at(-1);
+    expect(last).toMatchObject({ kind: 'notice', text: JOB_REFUSED_NOTE, tone: 'info' });
+    // Nothing more goes to the gateway from this chat, and it offers no Branch.
+    expect(store.send('stored-1', 'again')).toBe(false);
+    expect(store.replyChoices('stored-1', 'any')).toEqual({ branch: false, regenerate: false });
   });
 });

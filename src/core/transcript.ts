@@ -9,6 +9,7 @@ import type { ContextUsage } from './contextUsage';
 import type { TodoState } from './todos';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptRequest } from './events';
 import type { HistoryMessage } from './gateway';
+import { JOB_READ_ONLY_CODE, JOB_REFUSED_NOTE } from './jobInbox';
 
 /** The notice left when an answer reached the gateway after it had stopped waiting for one. */
 export const PROMPT_EXPIRED_NOTICE = 'Your gateway stopped waiting before your answer arrived, so the agent carried on without it.';
@@ -373,6 +374,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         case 'interrupted':
           return notice(ended, 'The gateway restarted and interrupted this run.', 'error');
         case 'failed':
+          // A message typed into a scheduled job's run: said calmly, with the way on (D145).
+          if (action.code === JOB_READ_ONLY_CODE) return notice(ended, JOB_REFUSED_NOTE, 'info');
           return notice(ended, action.error ?? action.reason ?? 'The run failed.', 'error');
       }
       return ended;

@@ -33,7 +33,7 @@ import { choiceTarget, composerTakesFocus, cursorBackAfterSheet, cursorOwedOnClo
 import { admit, MAX_ATTACHMENTS, sizeLabel } from '../core/attachmentRules';
 import { detectLongPaste, pastedFile, putBack, removePasted, type PastedSpan } from '../core/longPaste';
 import { withQuote } from '../core/quote';
-import { JOB_CHAT_NOTE, jobName, jobResultText, replySeed } from '../core/jobInbox';
+import { chatActions, JOB_CHAT_NOTE, jobName, jobResultText, replySeed } from '../core/jobInbox';
 import { finalReplyIds, toRows } from '../core/rows';
 import { stopSpeaking } from '../platform/speech';
 import { modelNotice } from '../core/modelPicker';
@@ -335,13 +335,16 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   const [replying, setReplying] = useState(false);
   const [replyError, setReplyError] = useState<string | null>(null);
   useEffect(() => setReplyError(null), [id]);
-  async function replyToJob() {
+  // Quote a message (from its menu) to quote it in place of the run's last reply.
+  async function replyToJob(quoted?: string) {
     if (!job || replying) return;
     setReplying(true);
     setReplyError(null);
     try {
       const made = await gateway.createSession();
-      chats.setDraft(made.id, replySeed({ job: jobName(job), result: jobResultText(state.items, job), folder: job.folder ?? null }));
+      // Only a reply read from the transcript is quoted: a row's preview is often the job's prompt, not its result.
+      const result = quoted ?? (chats.isLoaded(id) ? jobResultText(state.items) : null);
+      chats.setDraft(made.id, replySeed({ job: jobName(job), result, folder: job.folder ?? null }));
       haptic.light();
       if (onOpenChat) onOpenChat(made.id, 'New chat');
       else router.push({ pathname: '/chat/[id]', params: { id: made.id, title: 'New chat' } });
@@ -355,7 +358,17 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   const rows = useMemo(() => toRows(state.items), [state.items]);
   const finalReplies = useMemo(() => finalReplyIds(rows, state.busy), [rows, state.busy]);
   // Edit and resend (D75): the newest message gets a visible Edit; any message opens it with a long press.
-  const canEdit = typeof gateway.locateTurn === 'function' && !state.busy;
+  // A job's run offers none of it, nor Branch, and Quote starts a Reply (D145, `chatActions`).
+  const acts = chatActions({
+    job: !!job,
+    loaded: chats.isLoaded(id),
+    loadFailed: !!loadError,
+    edit: typeof gateway.locateTurn === 'function' && !state.busy,
+    branch: true,
+    regenerate: true,
+    draftChoices: !state.busy,
+  });
+  const canEdit = acts.edit;
   // Review choices go only under the newest reply, and only once the turn has ended.
   const lastReplyId = useMemo(() => {
     // Only when that reply is the last thing in the chat: after a failed turn or a newer message, the choices go away.
@@ -956,12 +969,16 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
                 onEdit={canEdit ? (itemId) => router.push({ pathname: '/edit-message', params: { id, item: itemId } }) : undefined}
                 editAction={item.id === lastUserId}
                 onQuote={(text) => {
+                  if (acts.quote === 'reply') {
+                    void replyToJob(text);
+                    return;
+                  }
                   // Read the box as it is now: a list cell can hold an older render's closure.
                   setDraft(withQuote(draftRef.current, text));
                   input.current?.focus();
                 }}
                 onDraft={
-                  item.id === lastReplyId && !state.busy
+                  item.id === lastReplyId && acts.draftChoices
                     ? (text) => {
                         // Never throw away what the person already typed: add the choice after it.
                         setDraft(draft.trim() === '' ? text : `${draft.trimEnd()}\n\n${text}`);
@@ -969,8 +986,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
                       }
                     : undefined
                 }
-                onBranch={choices?.branch ? (itemId) => newChatFrom(itemId, 'branch') : undefined}
-                onRegenerate={choices?.regenerate ? (itemId) => newChatFrom(itemId, 'regenerate') : undefined}
+                onBranch={choices?.branch && acts.branch ? (itemId) => newChatFrom(itemId, 'branch') : undefined}
+                onRegenerate={choices?.regenerate && acts.regenerate ? (itemId) => newChatFrom(itemId, 'regenerate') : undefined}
                 onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
                 focusSignal={promptFocus && promptFocus.id === item.id ? promptFocus.signal : undefined}
                 questionNumber={item.kind === 'prompt' ? questionNumber(state.items, item.id) : undefined}
@@ -1180,7 +1197,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
             <Button label="Queue" compact onPress={queueDraft} accessibilityLabel="Queue: send after this turn" />
           </View>
         ) : null}
-        {job ? (
+        {!acts.composer ? (
           <View style={styles.jobReply}>
             <Text style={styles.jobReplyText}>{JOB_CHAT_NOTE}</Text>
             {replyError ? (
@@ -1188,7 +1205,13 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
                 {replyError}
               </Text>
             ) : null}
-            <Button label="Reply" busy={replying} onPress={() => void replyToJob()} accessibilityLabel="Reply in a new chat with this result quoted" />
+            <Button
+              label="Reply"
+              busy={replying}
+              disabled={!acts.replyReady}
+              onPress={() => void replyToJob()}
+              accessibilityLabel={acts.replyReady ? 'Reply in a new chat with this result quoted' : 'Reply, waiting for the result to load'}
+            />
           </View>
         ) : (
         <View style={styles.composer}>

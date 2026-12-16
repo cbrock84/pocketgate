@@ -92,7 +92,15 @@ export type ChatEvent =
   /** `snapshot`: the server's whole current list (from a resume), kept whatever its revision: a rebuilt agent counts from 1 again. */
   | { type: 'todo.updated'; todos: TodoItem[]; revision: number; snapshot?: true }
   | { type: 'assistant.completed'; runId?: string; content: string }
-  | { type: 'run.terminal'; runId?: string; status: TerminalStatus; error?: string; reason?: string }
+  | {
+      type: 'run.terminal';
+      runId?: string;
+      status: TerminalStatus;
+      error?: string;
+      reason?: string;
+      /** The gateway's own refusal code (`error_surface.code`), e.g. `cron_session_read_only` (D145). */
+      code?: string;
+    }
   | { type: 'error'; message: string }
   /** Events were missed (expired or truncated backlog): the stored transcript is the record. */
   | { type: 'history.reload' }

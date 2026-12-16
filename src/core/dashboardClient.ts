@@ -1882,7 +1882,10 @@ export class DashboardClient implements Gateway {
       if (usage) onEvent({ type: 'session.usage', runId: e.sessionId, usage });
       const status = terminalOf(p.status);
       const error = str(p.error) ?? str(p.failure_reason);
-      onEvent({ type: 'run.terminal', runId: e.sessionId, status, ...(error ? { error } : {}) });
+      // A refusal the gateway describes itself (`error_surface`, session_settlement_recovery.completion_payload),
+      // such as a message typed into a scheduled job's run (`cron_session_read_only`, D145).
+      const code = str(obj(p.error_surface).code);
+      onEvent({ type: 'run.terminal', runId: e.sessionId, status, ...(error ? { error } : {}), ...(code ? { code } : {}) });
       return true;
     }
     if (e.type === 'error') {

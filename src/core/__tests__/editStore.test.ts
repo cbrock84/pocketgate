@@ -141,6 +141,16 @@ describe('ChatStore branch from here and regenerate as a new chat (D96)', () => 
     expect(store.replyChoices(id, replyItem(store, id, 'r3'))).toEqual({ branch: false, regenerate: false });
   });
 
+  it('offers neither on a scheduled job’s run: a copy keeps its policy and refuses messages too (D145)', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const store = new ChatStore(demo);
+    const id = await chatWithTurns(demo);
+    await store.load(id);
+    store.noteJobResults([{ id, title: 'Backup · Dec 16 02:00', preview: null, lastActive: 1, messageCount: 6, source: 'cron' }]);
+    expect(store.replyChoices(id, replyItem(store, id, 'r3'))).toEqual({ branch: false, regenerate: false });
+    expect(store.replyChoices(id, replyItem(store, id, 'r1'))).toEqual({ branch: false, regenerate: false });
+  });
+
   it('offers neither while a send is busy on the chat', async () => {
     const demo = new DemoGateway({ stepMs: 0 });
     const store = new ChatStore(demo);
