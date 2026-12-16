@@ -73,6 +73,8 @@ export interface ChatState {
 
 export type LocalAction =
   | { type: 'local.send'; text: string; attachments?: string[] }
+  /** Resend a message already shown (D147): the run starts again under its existing row, which is not added twice. */
+  | { type: 'local.resend' }
   | { type: 'local.steered'; text: string }
   | { type: 'local.note'; text: string; tone?: 'info' | 'error' }
   | { type: 'local.command'; text: string }
@@ -161,6 +163,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         })),
         busy: true,
       };
+
+    case 'local.resend':
+      return { ...state, busy: true };
 
     case 'local.steered':
       // A note into the running turn: shown where it was sent, and the run carries on.
@@ -398,6 +403,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return state.reconnecting === reconnecting ? state : { ...state, reconnecting };
     }
 
+    case 'prompt.accepted':
     case 'unknown':
       return state;
   }

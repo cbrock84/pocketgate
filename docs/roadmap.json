@@ -138,7 +138,7 @@
         { "title": "Chat rows show file counts, once your gateway's chat list is shown to carry them", "status": "planned" },
         { "title": "All profiles' chats together in Chats, once Pocketgate names the profile on every request for another profile's chat and that has been tried on a live gateway with two profiles", "status": "planned" },
         { "title": "Live gateways: other saved gateways stay fully connected while the app is open, so their chats update as they run and their approvals reach you without switching", "status": "planned" },
-        { "title": "Delivery check for a prompt with no reply: Check, Resend (warns it may arrive twice) or Edit; nothing resends by itself", "status": "planned" },
+        { "title": "Delivery check for a prompt with no reply: Check, Resend (warns it may arrive twice) or Edit; nothing resends by itself: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
         { "title": "Shrink an approval or question card to a pill to read the chat behind it; it keeps what you picked and typed, and the pill cannot allow: built, waiting on a device try", "status": "in-progress" },
         { "title": "A starting instruction per gateway, told to every new chat and shown in the chat", "status": "planned" },
         { "title": "What fills the context window, in the context ring and the Gateway section", "status": "planned" },

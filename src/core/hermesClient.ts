@@ -332,10 +332,19 @@ export class HermesClient implements Gateway {
     return data.map(toHistoryMessage).filter((m): m is HistoryMessage => m !== null);
   }
 
-  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void): StreamHandle {
+  /** Whether this gateway's API server takes `POST /v1/runs`, which keeps an `Idempotency-Key` (D147); null until a send says. */
+  private runsRoute: boolean | null = null;
+
+  sendMessage(
+    sessionId: string,
+    text: string,
+    onEvent: (event: ChatEvent) => void,
+    _attachments?: readonly unknown[],
+    options?: { submissionId?: string },
+  ): StreamHandle {
     const controller = new AbortController();
     const waker = new Waker();
-    const done = this.runTurn(sessionId, text, onEvent, controller.signal, waker);
+    const done = this.runTurn(sessionId, text, onEvent, controller.signal, waker, options?.submissionId);
     return {
       done,
       abort: () => {
@@ -344,6 +353,11 @@ export class HermesClient implements Gateway {
       },
       wake: () => waker.wake(),
     };
+  }
+
+  /** A resend goes to `POST /v1/runs` with the same `Idempotency-Key`; the session stream keeps none. */
+  repeatSafe(): boolean {
+    return this.runsRoute === true;
   }
 
   private delay(failures: number): number {
@@ -362,20 +376,27 @@ export class HermesClient implements Gateway {
     onEvent: (event: ChatEvent) => void,
     signal: AbortSignal,
     waker: Waker,
+    submissionId?: string,
   ): Promise<void> {
     let runId: string;
     try {
       const res = await this.fetchImpl(`${this.baseUrl}/v1/runs`, {
         method: 'POST',
-        headers: this.headers({ 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }),
+        // D147: the prompt's own id, the same on a resend, so the API server answers a repeat with the run it already made.
+        headers: this.headers({ 'Content-Type': 'application/json', 'Idempotency-Key': submissionId ?? idempotencyKey() }),
         body: JSON.stringify({ input: text, session_id: sessionId }),
         signal,
       });
-      if (res.status === 404 || res.status === 405) return this.stream(sessionId, text, onEvent, signal);
+      if (res.status === 404 || res.status === 405) {
+        this.runsRoute = false;
+        return this.stream(sessionId, text, onEvent, signal);
+      }
+      this.runsRoute = true;
       if (!res.ok) throw refusal(await errorFrom(res, `The gateway refused the message (HTTP ${res.status}).`));
       const id = str(asObject(JSON.parse((await res.text()) || '{}')).run_id);
       if (!id) throw new HermesError('The gateway accepted the message but did not return a run id.');
       runId = id;
+      onEvent({ type: 'prompt.accepted' });
     } catch (e) {
       if (!signal.aborted) onEvent({ type: 'error', message: messageOf(e) });
       onEvent({ type: 'done' });
@@ -520,6 +541,7 @@ export class HermesClient implements Gateway {
       if (!res.ok) {
         throw refusal(await errorFrom(res, `The gateway refused the message (HTTP ${res.status}).`));
       }
+      emit({ type: 'prompt.accepted' });
       if (!res.body) throw new HermesError('The gateway response has no stream body.');
       const reader = res.body.getReader();
       const decoder = new TextDecoder();

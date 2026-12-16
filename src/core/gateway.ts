@@ -140,9 +140,17 @@ export interface Gateway {
     text: string,
     onEvent: (event: ChatEvent) => void,
     attachments?: readonly Attachment[],
-    /** Replace from here (D75): cut the chat before this stored user row, then send. Only when canReplace() said yes. */
-    options?: { truncateBeforeRowId?: number },
+    /**
+     * Replace from here (D75): cut the chat before this stored user row, then send. Only when canReplace() said yes.
+     * `submissionId` (D147): the prompt's own id, the same on a resend, for a gateway that drops a copy it already has.
+     */
+    options?: { truncateBeforeRowId?: number; submissionId?: string },
   ): StreamHandle;
+  /**
+   * True when this gateway is known to drop a resent prompt it already has, by the id sent with it (D147):
+   * Hermes's gateway sessions (`submission_id`) and the API server's runs (`Idempotency-Key`). Absent or false: a resend may arrive twice.
+   */
+  repeatSafe?(sessionId: string): boolean;
   stopRun(runId: string): Promise<void>;
   /**
    * Add a note to the running turn without stopping it (Hermes `session.steer`): the agent

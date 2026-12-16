@@ -151,6 +151,8 @@ describe('dashboard client (D11)', () => {
       { type: 'assistant.delta', runId: 'rt-1', delta: 'there' },
       { type: 'assistant.completed', runId: 'rt-1', content: 'Hi there' },
       { type: 'run.terminal', runId: 'rt-1', status: 'completed' },
+      // D147: the submit's own answer; this fake server sends the turn's events before it.
+      { type: 'prompt.accepted' },
       { type: 'done' },
     ]);
   });

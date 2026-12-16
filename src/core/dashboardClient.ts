@@ -344,6 +344,8 @@ interface Submit {
   attachments: readonly Attachment[];
   /** Replace from here: Hermes cuts the chat before this stored user row (destructive; confirmed by the person). */
   truncateBeforeRowId?: number;
+  /** The prompt's own id (D147), sent as `submission_id` where the gateway keeps it; the same on a resend. */
+  submissionId?: string;
 }
 
 /** How long a folder change waits after Hermes schedules an interrupted reply to continue (it waits up to 120 s). */
@@ -1578,9 +1580,25 @@ export class DashboardClient implements Gateway {
     text: string,
     onEvent: (event: ChatEvent) => void,
     attachments?: readonly Attachment[],
-    options?: { truncateBeforeRowId?: number },
+    options?: { truncateBeforeRowId?: number; submissionId?: string },
   ): StreamHandle {
-    return this.watchTurn(sessionId, { text, attachments: attachments ?? [], truncateBeforeRowId: options?.truncateBeforeRowId }, onEvent);
+    return this.watchTurn(
+      sessionId,
+      { text, attachments: attachments ?? [], truncateBeforeRowId: options?.truncateBeforeRowId, submissionId: options?.submissionId },
+      onEvent,
+    );
+  }
+
+  /**
+   * A gateway session (Hermes 1.0's default relay, D86) admits a prompt once per sign-in, chat and
+   * `submission_id`: the same id again returns the admission it already made (gateway/session_authority.py,
+   * persistence/sqlite/authority/_admission_store.py). A legacy in-process dashboard refuses the unknown key
+   * (tui_gateway/contracts/base.py `extra="forbid"`), so the id is sent only to a gateway session, and only
+   * there is a resend safe. Known once this chat has been resumed on this connection.
+   */
+  repeatSafe(sessionId: string): boolean {
+    const known = this.runtimeIds.get(sessionId);
+    return known !== undefined && this.generations.has(known);
   }
 
   /** Watch a run this app did not start, or lost when it was closed. Ends at once when nothing is running. */
@@ -1683,6 +1701,8 @@ export class DashboardClient implements Gateway {
       }
       onEvent({ type: 'run.started', runId: runtimeId, sessionId: storedId });
 
+      // Ends the current watch at once, as a detach does (D147: a resend the gateway already had).
+      let endWatch = () => undefined as void;
       // Settled by message.complete, or by the socket closing.
       const watch = (s: RpcSocket) =>
         new Promise<'complete' | 'closed'>((resolve) => {
@@ -1712,10 +1732,11 @@ export class DashboardClient implements Gateway {
             offRequest();
             offClose();
           };
-          setDetach(() => {
+          endWatch = () => {
             cleanup();
             resolve('closed');
-          });
+          };
+          setDetach(endWatch);
         });
 
       const firstWatch = watch(socket);
@@ -1727,7 +1748,25 @@ export class DashboardClient implements Gateway {
         }
         const cut =
           submit.truncateBeforeRowId !== undefined ? { truncate_before_row_id: submit.truncateBeforeRowId, confirm_truncate: true } : {};
-        await socket.call('prompt.submit', { session_id: runtimeId, text, ...cut });
+        // D147: the gateway's idempotency key, only where it is known (a legacy dashboard refuses an unknown key).
+        const sid = submit.submissionId && this.generations.has(runtimeId) ? submit.submissionId : undefined;
+        const id = sid ? { submission_id: sid } : {};
+        let receipt: Json;
+        try {
+          receipt = obj(await socket.call('prompt.submit', { session_id: runtimeId, text, ...cut, ...id }));
+        } catch (e) {
+          // The same id with another payload (files staged again on a resend): the first copy is the one on the gateway.
+          if (!sid || !(e instanceof RpcError) || refusalReason(e.data, e.message) !== 'admission_conflict') throw e;
+          receipt = { status: 'terminal' };
+        }
+        // The gateway answered the submit: it has the prompt, whatever happens to this socket next.
+        onEvent({ type: 'prompt.accepted' });
+        if (sid && str(receipt.status) === 'terminal') {
+          // A resend of a prompt whose turn already ended: no events will come. The stored chat has what happened.
+          finished = true;
+          stale = true;
+          endWatch();
+        }
       } else {
         const partial = str(obj(resumed.inflight).assistant);
         if (partial) onEvent({ type: 'assistant.delta', runId: runtimeId, delta: partial });

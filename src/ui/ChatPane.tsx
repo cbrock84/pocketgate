@@ -57,6 +57,8 @@ import { allowWhenConfirmed, approvalPlace, dockPrompt, QUEUED_APPROVAL, draftFo
 import type { ChatItem } from '../core/transcript';
 import { readShrink, updateShrink, useShrink } from '../platform/cardShrinkStore';
 import { ShrunkPill } from './ShrunkPill';
+import { DeliveryNotice } from './DeliveryNotice';
+import { resendWarning } from '../core/deliveryCheck';
 import { ActiveChatsSheet, ContextSheet, StatusSlotBar } from './ChatStatus';
 import { haptic } from './haptics';
 import { CloseIcon, MicIcon, PlusIcon, SidebarIcon, SplitIcon, StopIcon, SwapIcon } from './Icons';
@@ -754,6 +756,36 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
     input.current?.focus();
   };
 
+  // A sent message the gateway never showed it took (D147): Check, Resend or Edit. Nothing resends by itself.
+  const delivery = chats.delivery(id);
+  const checkDelivery = () => {
+    haptic.tap();
+    void chats.checkDelivery(id).then((found) => {
+      if (found === 'arrived') AccessibilityInfo.announceForAccessibility('It reached your gateway. No reply yet.');
+      else if (found === 'replied') AccessibilityInfo.announceForAccessibility('It reached your gateway, and the reply is in the chat.');
+    });
+  };
+  const resendDelivery = () => {
+    haptic.tap();
+    Alert.alert('Send this message again?', resendWarning(delivery.repeatSafe), [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Resend',
+        onPress: () => {
+          if (chats.resendUnconfirmed(id)) haptic.light();
+          else haptic.error();
+        },
+      },
+    ]);
+  };
+  const editDelivery = () => {
+    haptic.tap();
+    const text = chats.takeBackUnconfirmed(id);
+    // Never drops what was typed meanwhile: the message goes in front of it.
+    if (text !== undefined) setDraft(draft.trim() === '' ? text : `${text}\n\n${draft}`);
+    input.current?.focus();
+  };
+
   const rowsExtra = useMemo(() => [acts.quote, shrinkState.shrunk], [acts.quote, shrinkState.shrunk]);
   const questionShrinkFor = (item: Extract<ChatItem, { kind: 'prompt' }>) => {
     const key = shrinkKey(item);
@@ -1211,6 +1243,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
             ))}
           </View>
         ) : null}
+        <DeliveryNotice delivery={delivery} onCheck={checkDelivery} onResend={resendDelivery} onEdit={editDelivery} />
         {held !== undefined ? (
           <View style={styles.queuedRow}>
             <Text style={styles.queuedLabel}>Sends when reconnected</Text>

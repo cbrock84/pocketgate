@@ -65,6 +65,8 @@ export type TerminalStatus = 'completed' | 'failed' | 'cancelled' | 'interrupted
 
 export type ChatEvent =
   | { type: 'run.started'; runId: string; sessionId?: string }
+  /** The gateway answered the submit: it has the prompt (D147). Said by the client, never parsed from a frame. */
+  | { type: 'prompt.accepted' }
   | { type: 'assistant.delta'; runId?: string; delta: string }
   | { type: 'assistant.commentary'; runId?: string; text: string; alreadyStreamed: boolean }
   | { type: 'assistant.reasoning'; runId?: string; delta: string }
