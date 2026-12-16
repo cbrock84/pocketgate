@@ -40,6 +40,7 @@ import { cachedModels } from './modelCache';
 import { useLimitNear } from './planLimits';
 import { TaskList } from './TaskList';
 import { visibleTodos } from '../core/todos';
+import { ChatTasks } from './ChatTasks';
 import { confirmAllow } from '../platform/allowLock';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
 import { takeVoiceFor } from '../platform/quickActions';
@@ -978,6 +979,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
             <Button label="Answer" variant="amber" compact onPress={goToPrompt} accessibilityLabel="Answer: go to the agent’s question" />
           </View>
         ) : null}
+        {gateway.server?.tasks ? <ChatTasks source={gateway.server.tasks} chatId={id} title={title} /> : null}
         {visibleTodos(state) ? <TaskList items={state.todos!.items} /> : null}
         {fileError || dictation.error ? (
           <Text accessibilityLiveRegion="polite" style={styles.composerError}>

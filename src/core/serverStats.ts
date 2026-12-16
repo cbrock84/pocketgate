@@ -10,6 +10,7 @@
  * `null`, never a throw, so a different Hermes version degrades to empty cards.
  */
 
+import type { KanbanSource } from './kanban';
 import type { CronJobsSource } from './cronJobs';
 import type { GatewayInfoSource } from './gatewayInfo';
 
@@ -115,6 +116,8 @@ export interface ServerSource {
   readonly jobs?: CronJobsSource;
   /** Providers, models, skills, connectors, logs and plan limits (1.4, D82). Absent in Basic mode. */
   readonly info?: GatewayInfoSource;
+  /** Tasks on the Hermes Kanban board (1.4, D76). Absent in Basic mode; `offered()` says whether this gateway has it. */
+  readonly tasks?: KanbanSource;
 }
 
 // ── Parsers ──────────────────────────────────────────────────────────────────

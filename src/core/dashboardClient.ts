@@ -97,8 +97,34 @@ import {
   type CronJobsSource,
   type JobRef,
 } from './cronJobs';
+import {
+  boardQuery,
+  boardRefusal,
+  createTaskBody,
+  KANBAN_OFF,
+  kanbanMissing,
+  kanbanTurnedOff,
+  parseBoard,
+  parseBoards,
+  parseOrchestration,
+  parseReturnedTask,
+  parseTaskDetail,
+  TASK_GONE,
+  taskNotFound,
+  taskPatchProblem,
+  type KanbanOrchestration,
+  type KanbanSource,
+  type KanbanTask,
+} from './kanban';
 import { BLOCKED_COMMANDS, parseCatalog, parseDirective, parseRoutes, resolveRoute, splitCommand, type CommandResult, type CommandRoutes, type SlashCommand } from './slashCommands';
 import { RpcError, RpcRefused, RpcSocket, type OpenSocket, type RpcEvent, type ServerRequest } from './rpcSocket';
+
+/** Kanban's offer and orchestration settings, read together (D141, D144). */
+interface KanbanProbe {
+  at: number;
+  offered: Promise<boolean>;
+  orchestration: Promise<KanbanOrchestration | null>;
+}
 
 export interface DashboardClientOptions {
   baseUrl: string;
@@ -545,6 +571,86 @@ export class DashboardClient implements Gateway {
     },
   };
 
+  /** Kanban's offer, read once per client and kept for a while (D141): every chat asks it. */
+  private kanbanOffer: KanbanProbe | null = null;
+
+  /** The offer and the gateway's own moves, read together and kept for five minutes. */
+  private kanbanProbe(): KanbanProbe {
+    const hit = this.kanbanOffer;
+    if (hit && Date.now() - hit.at < 5 * 60_000) return hit;
+    // A read that fails for another reason (offline) is not an answer: it is asked again next time.
+    const offered = this.optional(`${this.kanbanBase}/boards`, () => true).then((v) => v === true);
+    // Not readable (an older plugin, offline): null, and the confirms assume Hermes's default.
+    const orchestration = offered.then((yes) => (yes ? this.optional(`${this.kanbanBase}/orchestration`, parseOrchestration) : null)).catch(() => null);
+    const probe = { at: Date.now(), offered, orchestration };
+    this.kanbanOffer = probe;
+    offered.catch(() => {
+      if (this.kanbanOffer === probe) this.kanbanOffer = null;
+    });
+    return probe;
+  }
+
+  private readonly kanbanBase = '/api/plugins/kanban';
+
+  /** A Kanban call that changes the board: a gone task and a plugin turned off say so in plain words. */
+  private async kanbanCall<T>(method: string, path: string, body: unknown, parse: (b: unknown) => T): Promise<T> {
+    try {
+      return parse(await this.request(method, `${this.kanbanBase}${path}`, body));
+    } catch (e) {
+      if (e instanceof HermesError && taskNotFound(e.status, e.message)) throw new HermesError(TASK_GONE, 404);
+      if (e instanceof HermesError && (kanbanTurnedOff(e.status, e.message) || notJsonPage(e.status, e.code))) {
+        this.kanbanOffer = null;
+        throw new HermesError(KANBAN_OFF, 404);
+      }
+      throw e;
+    }
+  }
+
+  private returnedTask(body: unknown): KanbanTask {
+    const task = parseReturnedTask(body);
+    if (!task) throw new HermesError('The gateway made the change but did not send the task back. Pull to refresh.');
+    return task;
+  }
+
+  /** Tasks on the Hermes Kanban board (1.4, D76). Wire shapes: plugins/kanban/dashboard/plugin_api.py at v1.0.0; see kanban.ts. */
+  readonly kanban: KanbanSource = {
+    offered: () => this.kanbanProbe().offered,
+    orchestration: () => this.kanbanProbe().orchestration,
+    boards: () => this.optional(`${this.kanbanBase}/boards`, parseBoards),
+    board: async (board) => {
+      try {
+        return parseBoard(await this.request('GET', `${this.kanbanBase}/board${boardQuery(board)}`));
+      } catch (e) {
+        // Only Kanban itself missing hides the board; "board 'x' is archived" and the like are said as they are.
+        if (e instanceof HermesError && (kanbanMissing(e.status, e.message) || notJsonPage(e.status, e.code))) return null;
+        if (e instanceof HermesError && e.status === 404) throw new HermesError(boardRefusal(e.message), 404);
+        throw e;
+      }
+    },
+    task: async (id, board) => {
+      try {
+        return parseTaskDetail(await this.request('GET', `${this.kanbanBase}/tasks/${encodeURIComponent(id)}${boardQuery(board)}`));
+      } catch (e) {
+        if (e instanceof HermesError && taskNotFound(e.status, e.message)) return null;
+        if (e instanceof HermesError && (kanbanTurnedOff(e.status, e.message) || notJsonPage(e.status, e.code))) throw new HermesError(KANBAN_OFF, 404);
+        throw e;
+      }
+    },
+    create: (draft, board) => this.kanbanCall('POST', `/tasks${boardQuery(board)}`, createTaskBody(draft), (b) => this.returnedTask(b)),
+    update: (id, edits, board) => {
+      // Only title, description, priority, a move and a Done move's note ever go out: assignee, model and the rest stay as the gateway has them.
+      const problem = taskPatchProblem(edits);
+      if (problem) return Promise.reject(new HermesError(problem));
+      return this.kanbanCall('PATCH', `/tasks/${encodeURIComponent(id)}${boardQuery(board)}`, edits, (b) => this.returnedTask(b));
+    },
+    archive: async (id, board) => {
+      await this.kanbanCall('PATCH', `/tasks/${encodeURIComponent(id)}${boardQuery(board)}`, { status: 'archived' }, () => undefined);
+    },
+    remove: async (id, board) => {
+      await this.kanbanCall('DELETE', `/tasks/${encodeURIComponent(id)}${boardQuery(board)}`, undefined, () => undefined);
+    },
+  };
+
   readonly server: ServerSource = {
     getSystemStats: () => this.optional('/api/system/stats', parseSystemStats),
     getUsage: (days) =>
@@ -553,6 +659,7 @@ export class DashboardClient implements Gateway {
     getStatus: () => this.optional('/api/status', parseStatus),
     jobs: this.cronJobs,
     info: this.gatewayInfo(),
+    tasks: this.kanban,
   };
 
   /** One /api/model/options answer serves Providers, Models and the plan limits; it is slow, so it is shared for a short while. */

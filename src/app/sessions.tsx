@@ -91,6 +91,7 @@ import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
 import { settleSpring, useReduceMotion } from '../ui/motion';
 import { useHover } from '../ui/useHover';
 import { useLayout } from '../ui/useLayout';
+import { useTasksOffered } from '../ui/ChatTasks';
 
 function pushChat(id: string, title: string | null) {
   router.push({ pathname: '/chat/[id]', params: { id, title: title ?? '' } });
@@ -126,6 +127,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const gateway = useGateway();
+  const tasksOffered = useTasksOffered(gateway.server?.tasks);
   const updates = useUpdateNotices(gateway);
   const chats = useChats();
   // Everything under Needs you waits on the gateway in use: the section names it, by saved name only (D111),
@@ -1056,12 +1058,15 @@ function ChatsScreen({ scope }: { scope: string | null }) {
                 },
                 // D82: the Gateway section lives in Settings; this stays as the one-tap way to the gateway's health.
                 ...(gateway.server ? [{ id: 'server', title: 'Gateway status', image: 'server.rack' }] : []),
+                // 1.4 (D76, D82): the Kanban board, without a tab of its own; only where the gateway has one (D141).
+                ...(tasksOffered ? [{ id: 'tasks', title: 'Tasks', image: 'checklist' }] : []),
                 { id: 'settings', title: 'Settings', image: 'gearshape' },
               ]}
               onPressAction={({ nativeEvent }) => {
                 const id = nativeEvent.event;
                 if (id === 'new') void newChat();
                 else if (id === 'server') router.push('/server');
+                else if (id === 'tasks') router.push('/server/tasks');
                 else if (id === 'settings') router.push('/settings');
                 else if (id.startsWith('appearance.')) setAppearance(parseAppearance(id.slice('appearance.'.length)));
               }}
