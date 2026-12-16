@@ -1,6 +1,6 @@
 {
   "$comment": "Feeds https://chrisbrockllc.com/pocketgate/roadmap. Milestone status: shipped | in-progress | planned | exploring. Item status: done | in-progress | planned. A milestone is shown as shipped automatically once its version is live in the App Store or dated in CHANGELOG.md. Only list work that has been decided; label anything undecided as exploring.",
-  "updated": "2026-12-15",
+  "updated": "2026-12-16",
   "milestones": [
     {
       "version": "1.0",
@@ -137,7 +137,28 @@
         { "title": "Tell Pocketgate's chats from CLI and terminal chats, filter by where a chat came from, or hide a source, once Pocketgate's own chats can be told apart on the gateway", "status": "planned" },
         { "title": "Chat rows show file counts, once your gateway's chat list is shown to carry them", "status": "planned" },
         { "title": "All profiles' chats together in Chats, once Pocketgate names the profile on every request for another profile's chat and that has been tried on a live gateway with two profiles", "status": "planned" },
-        { "title": "Live gateways: other saved gateways stay fully connected while the app is open, so their chats update as they run and their approvals reach you without switching", "status": "planned" }
+        { "title": "Live gateways: other saved gateways stay fully connected while the app is open, so their chats update as they run and their approvals reach you without switching", "status": "planned" },
+        { "title": "Delivery check for a prompt with no reply: Check, Resend (warns it may arrive twice) or Edit; nothing resends by itself", "status": "planned" },
+        { "title": "Shrink an approval or question card to a pill to read the chat behind it; it keeps what you picked and typed, and the pill cannot allow", "status": "planned" },
+        { "title": "A starting instruction per gateway, told to every new chat and shown in the chat", "status": "planned" },
+        { "title": "What fills the context window, in the context ring and the Gateway section", "status": "planned" },
+        { "title": "Bots as Android conversation shortcuts and share targets, if you turn it on for a gateway", "status": "planned" }
+      ]
+    },
+    {
+      "version": "Android",
+      "title": "At home on Android",
+      "status": "planned",
+      "summary": "Android behavior done properly, alongside 1.4. Checked on an Android 16 emulator, not run on a phone; anything on the lock screen or in alert buttons waits for a tester's report from a real phone before it reaches everyone.",
+      "items": [
+        { "title": "Share text, links, photos and files into Pocketgate from any app: pick the gateway and chat, and it lands as a draft that never sends by itself", "status": "planned" },
+        { "title": "Alert channels you can tune in Android settings, with Deny, the question's answers and a reply field in the alert (never Allow)", "status": "planned" },
+        { "title": "Back gesture with a preview of where it goes; going back never approves anything", "status": "planned" },
+        { "title": "Hide chats in the recent apps view, and an optional lock after a minute away", "status": "planned" },
+        { "title": "New chat with voice in the launcher shortcuts (Android 13 and later)", "status": "planned" },
+        { "title": "Quick Settings tile that opens Needs you", "status": "planned" },
+        { "title": "Chats beside the chat list on tablets and foldables", "status": "planned" },
+        { "title": "Home screen widget: how many things need you, and when that was checked", "status": "planned" }
       ]
     },
     {
@@ -191,7 +212,7 @@
         { "title": "Group chats with your own bots, with @mentions and approvals", "status": "planned" },
         { "title": "Workstreams: a bot starts work in the background, stays free to talk, and reports back", "status": "planned" },
         { "title": "Apple Watch and CarPlay; Wear OS and Android Auto", "status": "planned" },
-        { "title": "Android extras: alerts delivered into Pocketgate through UnifiedPush, share into Pocketgate, widget, quick settings tile, and a turn that stays alive in the background", "status": "planned" },
+        { "title": "Android extras that need a real phone to prove: alerts delivered into Pocketgate through UnifiedPush, a turn that stays alive in the background, and a live status while a reply runs", "status": "planned" },
         { "title": "Pocketgate on Mac, from the iPad app", "status": "planned" },
         { "title": "Single sign-on to your gateway", "status": "planned" },
         { "title": "Desktop app with a tray icon and Quick Ask", "status": "planned" },
