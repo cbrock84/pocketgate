@@ -18,6 +18,18 @@ import {
 } from './cronJobs';
 import { parseConnectors, parseLimits, parseLogs, parseModels, parseProviders, parseSkills, type GatewayInfoSource } from './gatewayInfo';
 import { HermesError } from './hermesClient';
+import {
+  COLUMN_KEYS,
+  createTaskBody,
+  moveTargets,
+  parseBoard,
+  parseBoards,
+  parseReturnedTask,
+  parseTaskDetail,
+  TASK_GONE,
+  TASK_PATCH_FIELDS,
+  type KanbanSource,
+} from './kanban';
 import { parseCronJobs, parseStatus, parseSystemStats, parseUsage, type ServerSource } from './serverStats';
 
 const GiB = 1024 ** 3;
@@ -92,6 +104,7 @@ export function demoServer(now: () => number): ServerSource {
     },
     jobs: jobs.source,
     info: demoInfo(now),
+    tasks: demoKanban(now),
   };
 }
 
@@ -320,4 +333,106 @@ export function demoJobs(now: () => number, runMs = DEMO_RUN_MS): { rows(): Json
     },
   };
   return { rows: () => jobs.map((j) => ({ ...j })), source };
+}
+
+/** The demo chat a task was made from: "Fix the healthcheck timeout" (DemoGateway's third seeded chat). */
+export const DEMO_TASK_CHAT = 'demo-3';
+
+/**
+ * Demo Kanban board (1.4, D76), held in memory and changed in memory: nothing
+ * leaves the phone. Built as Hermes's raw shapes (plugin_api.py) and run
+ * through the real parsers. Two tasks were made from a demo chat, so that
+ * chat shows its tasks.
+ */
+export function demoKanban(now: () => number): KanbanSource {
+  const t0 = Math.floor(now());
+  let nextId = 1;
+  const row = (title: string, status: string, extra: Json = {}): Json => ({
+    id: `t_demo${nextId++}`,
+    title,
+    body: null,
+    assignee: null,
+    status,
+    priority: 0,
+    created_by: 'dashboard',
+    created_at: t0 - 3600 * nextId,
+    started_at: null,
+    completed_at: null,
+    session_id: null,
+    latest_summary: null,
+    result: null,
+    comment_count: 0,
+    ...extra,
+  });
+  const tasks: Json[] = [
+    row('Sort out the old log files', 'triage', { body: 'Decide what to keep from /var/log/app before the disk fills.' }),
+    row('Raise the healthcheck timeout to 10 s', 'running', {
+      body: 'The healthcheck gives up after 2 s while the app warms up. Raise it and redeploy.',
+      assignee: 'default',
+      priority: 2,
+      session_id: DEMO_TASK_CHAT,
+      started_at: t0 - 600,
+    }),
+    row('Add a test for slow startup', 'ready', { body: 'A test that starts the app with a 5 s warm-up and checks the healthcheck waits.', priority: 1, session_id: DEMO_TASK_CHAT }),
+    row('Write the setup guide', 'todo', { body: 'Install, first run, and where the config lives.' }),
+    row('Rotate the backup key', 'blocked', { assignee: 'default', body: 'Needs the new key from the vault.' }),
+    row('Nightly backup check', 'done', { assignee: 'default', completed_at: t0 - 7200, latest_summary: 'Backup of 2.1 GB finished; checksum matches.' }),
+  ];
+  const comments = new Map<string, Json[]>([[tasks[1]!.id as string, [{ id: 1, task_id: tasks[1]!.id, author: 'default', body: 'Found the 2 s limit in deploy/health.yaml.', created_at: t0 - 300 }]]]);
+  tasks[1]!.comment_count = 1;
+
+  const find = (id: string) => {
+    const t = tasks.find((x) => x.id === id);
+    if (!t) throw new HermesError(TASK_GONE, 404);
+    return t;
+  };
+  const answer = (t: Json) => parseReturnedTask({ task: { ...t } })!;
+
+  return {
+    offered: async () => true,
+    boards: async () => parseBoards({ boards: [{ slug: 'default', name: 'Default' }], current: 'default' }),
+    board: async () =>
+      parseBoard({
+        columns: COLUMN_KEYS.map((name) => ({ name, tasks: tasks.filter((t) => t.status === name).sort((a, b) => Number(b.priority) - Number(a.priority)).map((t) => ({ ...t })) })),
+        assignees: ['default'],
+      }),
+    task: async (id) => {
+      const t = tasks.find((x) => x.id === id);
+      if (!t) return null;
+      return parseTaskDetail({ task: { ...t }, comments: comments.get(id) ?? [], links: { parents: [], children: [] }, link_tasks: [] });
+    },
+    create: async (draft) => {
+      const body = createTaskBody(draft);
+      const t = row(String(body.title), body.triage === true ? 'triage' : 'ready', { body: body.body ?? null, priority: body.priority ?? 0, created_at: Math.floor(now()) });
+      tasks.push(t);
+      return answer(t);
+    },
+    update: async (id, edits) => {
+      const stray = Object.keys(edits).filter((k) => !TASK_PATCH_FIELDS.has(k));
+      if (stray.length > 0) throw new HermesError(`Pocketgate won’t send ${stray.join(', ')} to the gateway.`);
+      const t = find(id);
+      if (edits.status !== undefined) {
+        // Hermes refuses running (only its dispatcher starts work) and any move its board does not allow.
+        if (edits.status === 'running') throw new HermesError("Cannot set status to 'running' directly; use the dispatcher/claim path", 400);
+        if (!moveTargets(String(t.status)).includes(edits.status)) throw new HermesError(`status transition to '${edits.status}' not valid from current state`, 409);
+        t.status = edits.status;
+        t.completed_at = edits.status === 'done' ? Math.floor(now()) : null;
+      }
+      if (edits.title !== undefined) {
+        if (edits.title.trim() === '') throw new HermesError('title cannot be empty', 400);
+        t.title = edits.title.trim();
+      }
+      if (edits.body !== undefined) t.body = edits.body;
+      if (edits.priority !== undefined) t.priority = edits.priority;
+      return answer(t);
+    },
+    archive: async (id) => {
+      find(id).status = 'archived';
+    },
+    remove: async (id) => {
+      find(id);
+      tasks.splice(tasks.findIndex((x) => x.id === id), 1);
+      comments.delete(id);
+    },
+  };
 }

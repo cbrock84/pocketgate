@@ -125,7 +125,7 @@
       "summary": "Each profile as its own agent, the work they have in hand, and your gateway's settings from your phone.",
       "items": [
         { "title": "Bots home: each profile as a bot with its own chat", "status": "planned" },
-        { "title": "Tasks board for Hermes Kanban: see and edit tasks in one place, and a chat's tasks shown in the chat", "status": "planned" },
+        { "title": "Tasks board for Hermes Kanban: see and edit tasks in one place, and a chat's tasks shown in the chat: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
         { "title": "Scheduled jobs: create and edit, review runs, run now, pause; advanced settings are shown and never lost when you edit the prompt: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
         { "title": "Alerts when a job fails or finishes, if you turn them on, and mute one job's alerts, with failed jobs and server status shown in Needs you", "status": "planned" },
         { "title": "Gateway section in Settings (no new tab): stats, token usage and plan limits, providers, models, skills, connectors and logs; the context ring shows a dot when a limit is near: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },

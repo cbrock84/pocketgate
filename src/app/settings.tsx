@@ -24,6 +24,7 @@ import { haptic } from '../ui/haptics';
 import { useTextPrompt } from '../ui/TextPrompt';
 import { UpdateNoticeCards, useUpdateNotices } from '../ui/UpdateNotices';
 import { themed, useTheme, font, radius } from '../ui/theme';
+import { useTasksOffered } from '../ui/ChatTasks';
 
 // The privacy policy has to be reachable inside the app, not only on the store page (App Review 5.1.1).
 const PRIVACY_LINK = { label: 'Privacy policy', url: 'https://chrisbrockllc.com/privacy/pocketgate' };
@@ -47,6 +48,8 @@ const GATEWAY_ROWS = [
   { label: 'Connectors', path: '/server/connectors', hint: 'Shows connectors and their state', info: true },
   { label: 'Logs', path: '/server/logs', hint: 'Shows recent log lines', info: true },
 ] as const;
+// 1.4 (D76): the Kanban board, shown only where the gateway has one (D141).
+const TASKS_ROW = { label: 'Tasks', path: '/server/tasks', hint: 'Shows and changes the tasks on the Kanban board', info: false } as const;
 const ABOUT_LINKS = [{ label: 'Source code', url: 'https://github.com/cbrock84/pocketgate' }];
 
 export default function Settings() {
@@ -83,6 +86,7 @@ export default function Settings() {
   const activeId = profile?.mode === 'hermes' ? profile.gateway.id : null;
   const gateway = state.status === 'ready' ? state.gateway : null;
   const updates = useUpdateNotices(gateway);
+  const tasksOffered = useTasksOffered(gateway?.server?.tasks);
   const [steps, setSteps] = useState<CheckStep[] | null>(null);
   const [checking, setChecking] = useState(false);
 
@@ -266,9 +270,9 @@ export default function Settings() {
       ) : null}
 
       {gateway?.server ? (
-        <Section title="Gateway" footer="What the gateway in use reports about itself. Read-only: nothing here changes the gateway.">
+        <Section title="Gateway" footer="What the gateway in use reports about itself. Scheduled jobs and Tasks can be changed; each change asks first, naming the gateway.">
           <View style={styles.card}>
-            {GATEWAY_ROWS.filter((r) => !r.info || gateway.server?.info).map((r, i) => (
+            {[...GATEWAY_ROWS.filter((r) => !r.info || gateway.server?.info), ...(tasksOffered ? [TASKS_ROW] : [])].map((r, i) => (
               <Pressable
                 key={r.path}
                 accessibilityRole="button"
