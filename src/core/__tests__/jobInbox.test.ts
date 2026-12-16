@@ -26,7 +26,8 @@ import {
   replySeed,
   splitInbox,
 } from '../jobInbox';
-import { client, FakeServer } from './fakeDashboard';
+import { historyToItems } from '../transcript';
+import { client, FakeServer, okFetch } from './fakeDashboard';
 
 const row = (id: string, extra: Partial<SessionSummary> = {}): SessionSummary => ({ id, title: null, preview: null, lastActive: 1, messageCount: 1, ...extra });
 
@@ -210,6 +211,13 @@ describe('chatActions: what a job’s run offers (D145)', () => {
     expect(a).toMatchObject({ composer: false, edit: false, branch: false, regenerate: false, draftChoices: false, quote: 'reply' });
   });
 
+  it('offers Quote in a run only when Reply could start, and not while a Reply is starting', () => {
+    expect(chatActions({ ...ordinary, job: true, loaded: false }).quote).toBeNull();
+    expect(chatActions({ ...ordinary, job: true, replying: true }).quote).toBeNull();
+    expect(chatActions({ ...ordinary, job: true }).quote).toBe('reply');
+    expect(chatActions({ ...ordinary, replying: true }).quote).toBe('composer');
+  });
+
   it('holds Reply until the transcript is read (or could not be), so it never quotes the prompt', () => {
     expect(chatActions({ ...ordinary, job: true, loaded: false }).replyReady).toBe(false);
     expect(chatActions({ ...ordinary, job: true, loaded: true }).replyReady).toBe(true);
@@ -237,6 +245,18 @@ describe('JobRows: a full listing replaces, other listings add (D145)', () => {
     expect(jobs.has(`n${NOTED_JOBS_MAX}`)).toBe(true);
   });
 
+  it('never lets runs already listed push noted ones out', () => {
+    const jobs = new JobRows();
+    const listed = Array.from({ length: NOTED_JOBS_MAX }, (_, i) => row(`l${i}`, { source: 'cron' }));
+    jobs.replaceListed(listed);
+    expect(jobs.note([row('found', { source: 'cron' })])).toBe(true);
+    expect(jobs.note(listed)).toBe(false);
+    expect(jobs.has('found')).toBe(true);
+    // A listed run is forgotten when the next full listing drops it, even after being seen elsewhere.
+    jobs.replaceListed(listed.slice(1));
+    expect(jobs.has('l0')).toBe(false);
+  });
+
   it('marks a chat the gateway refused as a run, once', () => {
     const jobs = new JobRows();
     expect(jobs.mark('x', 'Backup · Dec 16 02:00')).toBe(true);
@@ -253,27 +273,92 @@ describe('Inbox chip: unread runs, shown and spoken (D145)', () => {
 });
 
 describe('a message refused as a job’s run turns the chat into one with Reply (D145)', () => {
+  // Hermes's own shapes: gateway/session_cron.py builds the refusal, session_settlement_recovery.completion_payload
+  // sends it (the sentence as the turn's text, no `error` key), and the transcript stores it as a failed turn
+  // (tests/gateway/test_cron_admission_error_surface.py).
+  const REFUSAL = '⚠️ This chat belongs to a scheduled job and only runs that job, so your message was not run. Start a new chat to send it.';
+  const SURFACE = { layer: 'gateway', code: 'cron_session_read_only', retryable: false };
+  const refusalComplete = { text: REFUSAL, content: REFUSAL, admission_id: 'adm-1', outcome: 'failed', status: 'error', error_surface: SURFACE };
+  const jobRun = [
+    { id: 1, role: 'user', content: 'Summarize my mail' },
+    { id: 2, role: 'assistant', content: 'Three meetings. One urgent mail.' },
+  ];
+  const storedRefusal = (metadata: unknown) => ({ id: 3, role: 'assistant', content: REFUSAL, display_kind: 'failed_turn', display_metadata: metadata });
+
+  async function settle(store: ChatStore, id: string) {
+    for (let i = 0; i < 200 && (store.get(id).busy || store.isLive(id)); i++) await new Promise((r) => setTimeout(r, 0));
+  }
+
   it('reads Hermes’s cron_session_read_only, says so calmly, and stops offering the message box', async () => {
     const server = new FakeServer();
     server.handlers['prompt.submit'] = (_p, sock) => {
-      sock.event('message.complete', 'rt-1', 1, {
-        text: '',
-        status: 'error',
-        error: 'gateway.errors.cron_session_read_only',
-        error_surface: { layer: 'gateway', code: 'cron_session_read_only', retryable: false },
-      });
+      sock.event('message.complete', 'rt-1', 1, refusalComplete);
       return {};
     };
     const gateway: DashboardClient = client(server);
     const store = new ChatStore(gateway);
     expect(store.jobResult('stored-1')).toBeUndefined();
     expect(store.send('stored-1', 'thanks, now do the same for tomorrow')).toBe(true);
-    for (let i = 0; i < 200 && store.get('stored-1').busy; i++) await new Promise((r) => setTimeout(r, 0));
+    await settle(store, 'stored-1');
     expect(store.jobResult('stored-1')).toMatchObject({ id: 'stored-1', source: 'cron' });
     const last = store.get('stored-1').items.at(-1);
     expect(last).toMatchObject({ kind: 'notice', text: JOB_REFUSED_NOTE, tone: 'info' });
     // Nothing more goes to the gateway from this chat, and it offers no Branch.
     expect(store.send('stored-1', 'again')).toBe(false);
     expect(store.replyChoices('stored-1', 'any')).toEqual({ branch: false, regenerate: false });
+  });
+
+  it('quotes the job’s own result after a refusal, never the refusal, live and after a reload', async () => {
+    const server = new FakeServer();
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      sock.event('message.complete', 'rt-1', 1, refusalComplete);
+      return {};
+    };
+    const store = new ChatStore(client(server, okFetch({ '/api/sessions/stored-1/messages': { messages: jobRun } })));
+    await store.load('stored-1');
+    store.send('stored-1', 'and tomorrow?');
+    await settle(store, 'stored-1');
+    expect(store.get('stored-1').items.some((i) => i.kind === 'assistant' && i.text === REFUSAL)).toBe(false);
+    expect(jobResultText(store.get('stored-1').items)).toBe('Three meetings. One urgent mail.');
+
+    // Reopened: the refusal is the transcript's tail, stored as a failed turn carrying its error card.
+    for (const metadata of [JSON.stringify({ error: REFUSAL, error_surface: SURFACE }), { error: REFUSAL, error_surface: SURFACE }]) {
+      const reread = client(new FakeServer(), okFetch({ '/api/sessions/r1/messages': { messages: [...jobRun, storedRefusal(metadata)] } }));
+      const items = historyToItems(await reread.getMessages('r1'));
+      expect(jobResultText(items)).toBe('Three meetings. One urgent mail.');
+      expect(items.at(-1)).toMatchObject({ kind: 'notice', text: JOB_REFUSED_NOTE, tone: 'info' });
+    }
+  });
+
+  it('keeps an ordinary failed turn as the agent said it', async () => {
+    const other = { id: 3, role: 'assistant', content: 'The model is overloaded.', display_kind: 'failed_turn', display_metadata: { error_surface: { code: 'provider_overloaded' } } };
+    const reread = client(new FakeServer(), okFetch({ '/api/sessions/r1/messages': { messages: [...jobRun, other] } }));
+    expect(jobResultText(historyToItems(await reread.getMessages('r1')))).toBe('The model is overloaded.');
+  });
+
+  it('keeps the refused message, the queued ones and the draft, and Reply carries them under the quote', async () => {
+    const server = new FakeServer();
+    let refuse: (() => void) | undefined;
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      refuse = () => sock.event('message.complete', 'rt-1', 1, refusalComplete);
+      return {};
+    };
+    const store = new ChatStore(client(server));
+    store.send('stored-1', 'and tomorrow?');
+    for (let i = 0; i < 200 && !refuse; i++) await new Promise((r) => setTimeout(r, 0));
+    expect(store.queue('stored-1', 'and Friday')).toBe(true);
+    store.setDraft('stored-1', 'half typed');
+    refuse!();
+    await settle(store, 'stored-1');
+    expect(store.queued('stored-1')).toEqual([]);
+    expect(store.draft('stored-1')).toBe('and tomorrow?\n\nand Friday\n\nhalf typed');
+
+    const seed = replySeed({ job: 'Mail', result: 'Three meetings.' });
+    store.startJobReply('stored-1', 'new-1', seed);
+    expect(store.draft('new-1')).toBe(`${seed}and tomorrow?\n\nand Friday\n\nhalf typed`);
+    expect(store.draft('stored-1')).toBe('');
+    // Nothing left over: the seed alone.
+    store.startJobReply('stored-1', 'new-2', seed);
+    expect(store.draft('new-2')).toBe(seed);
   });
 });

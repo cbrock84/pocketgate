@@ -336,15 +336,19 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
   const [replyError, setReplyError] = useState<string | null>(null);
   useEffect(() => setReplyError(null), [id]);
   // Quote a message (from its menu) to quote it in place of the run's last reply.
+  // A list row can hold an older render's closure: the ref stops a second new chat while one is being made.
+  const replyingRef = useRef(false);
   async function replyToJob(quoted?: string) {
-    if (!job || replying) return;
+    if (!job || replyingRef.current) return;
+    replyingRef.current = true;
     setReplying(true);
     setReplyError(null);
     try {
       const made = await gateway.createSession();
       // Only a reply read from the transcript is quoted: a row's preview is often the job's prompt, not its result.
       const result = quoted ?? (chats.isLoaded(id) ? jobResultText(state.items) : null);
-      chats.setDraft(made.id, replySeed({ job: jobName(job), result, folder: job.folder ?? null }));
+      // Whatever was typed in the run and refused or never sent goes under the quote (D145).
+      chats.startJobReply(id, made.id, replySeed({ job: jobName(job), result, folder: job.folder ?? null }));
       haptic.light();
       if (onOpenChat) onOpenChat(made.id, 'New chat');
       else router.push({ pathname: '/chat/[id]', params: { id: made.id, title: 'New chat' } });
@@ -352,6 +356,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
       haptic.error();
       setReplyError(`Couldn’t start a new chat: ${(e as Error).message}`);
     } finally {
+      replyingRef.current = false;
       setReplying(false);
     }
   }
@@ -367,6 +372,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
     branch: true,
     regenerate: true,
     draftChoices: !state.busy,
+    replying,
   });
   const canEdit = acts.edit;
   // Review choices go only under the newest reply, and only once the turn has ended.
@@ -901,6 +907,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
         <FlatList
           ref={list}
           data={rows}
+          // Rows redraw when Quote's place changes (a run's Reply loading or starting, D145).
+          extraData={acts.quote}
           keyExtractor={(r) => r.id}
           contentContainerStyle={[styles.list, { paddingHorizontal: side }]}
           keyboardDismissMode="interactive"
@@ -968,15 +976,18 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
                 actions={finalReplies.has(item.id)}
                 onEdit={canEdit ? (itemId) => router.push({ pathname: '/edit-message', params: { id, item: itemId } }) : undefined}
                 editAction={item.id === lastUserId}
-                onQuote={(text) => {
-                  if (acts.quote === 'reply') {
-                    void replyToJob(text);
-                    return;
-                  }
-                  // Read the box as it is now: a list cell can hold an older render's closure.
-                  setDraft(withQuote(draftRef.current, text));
-                  input.current?.focus();
-                }}
+                onQuote={
+                  // In a job's run Quote is Reply with that message quoted: offered only when Reply could start (D145).
+                  acts.quote === 'reply'
+                    ? (text) => void replyToJob(text)
+                    : acts.quote === 'composer'
+                      ? (text) => {
+                          // Read the box as it is now: a list cell can hold an older render's closure.
+                          setDraft(withQuote(draftRef.current, text));
+                          input.current?.focus();
+                        }
+                      : undefined
+                }
                 onDraft={
                   item.id === lastReplyId && acts.draftChoices
                     ? (text) => {
@@ -1208,7 +1219,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
             <Button
               label="Reply"
               busy={replying}
-              disabled={!acts.replyReady}
+              disabled={!acts.replyReady || replying}
               onPress={() => void replyToJob()}
               accessibilityLabel={acts.replyReady ? 'Reply in a new chat with this result quoted' : 'Reply, waiting for the result to load'}
             />

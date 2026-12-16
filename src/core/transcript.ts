@@ -411,6 +411,8 @@ export function historyToItems(messages: readonly HistoryMessage[]): ChatItem[] 
   for (const m of messages) {
     const id = `h${m.id}`;
     if (m.role === 'user' && m.content.trim() !== '') items.push({ kind: 'user', id, text: m.content });
+    // A message typed into a scheduled job's run, refused: shown as the live refusal is, never as the agent's reply (D145).
+    else if (m.role === 'assistant' && m.failedCode === JOB_READ_ONLY_CODE) items.push({ kind: 'notice', id, text: JOB_REFUSED_NOTE, tone: 'info' });
     else if (m.role === 'assistant' && m.content.trim() !== '') {
       items.push({ kind: 'assistant', id, text: m.content, streaming: false });
     } else if (m.role === 'tool') {

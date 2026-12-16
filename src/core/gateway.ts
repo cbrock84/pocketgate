@@ -46,6 +46,12 @@ export interface HistoryMessage {
   role: 'user' | 'assistant' | 'tool' | 'system';
   content: string;
   toolName?: string;
+  /**
+   * A turn Hermes stored as failed (`display_kind: failed_turn`): its `error_surface` code, or '' when it names
+   * none. Such a row is the failure's notice, not the agent's reply; a scheduled job's run stores its
+   * `cron_session_read_only` refusal this way (D145).
+   */
+  failedCode?: string;
 }
 
 export interface ConnectionReport {

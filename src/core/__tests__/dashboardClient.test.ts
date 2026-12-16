@@ -49,15 +49,26 @@ describe('dashboard client (D11)', () => {
     expect(url.searchParams.get('source')).toBeNull();
   });
 
-  it('carries the gateway’s refusal code from error_surface on a failed turn (D145)', async () => {
+  it('carries the gateway’s refusal code from error_surface, and never shows the refusal as the agent’s reply (D145)', async () => {
+    // Hermes's own shape (gateway/session_cron.py, session_settlement_recovery.completion_payload): the refusal
+    // sentence is the turn's text, the descriptor is error_surface, and there is no `error` key.
+    const refusal = '⚠️ This chat belongs to a scheduled job and only runs that job, so your message was not run. Start a new chat to send it.';
     const server = new FakeServer();
     server.handlers['prompt.submit'] = (_p, sock) => {
-      sock.event('message.complete', 'rt-1', 1, { text: '', status: 'error', error: 'Read only', error_surface: { code: 'cron_session_read_only' } });
+      sock.event('message.complete', 'rt-1', 1, {
+        text: refusal,
+        content: refusal,
+        admission_id: 'adm-1',
+        outcome: 'failed',
+        status: 'error',
+        error_surface: { layer: 'gateway', code: 'cron_session_read_only', retryable: false },
+      });
       return {};
     };
     const { events, on } = collect();
     await client(server).sendMessage('s', 'x', on).done;
-    expect(events).toContainEqual({ type: 'run.terminal', runId: 'rt-1', status: 'failed', error: 'Read only', code: 'cron_session_read_only' });
+    expect(events).toContainEqual({ type: 'run.terminal', runId: 'rt-1', status: 'failed', code: 'cron_session_read_only' });
+    expect(events.some((e) => e.type === 'assistant.completed')).toBe(false);
   });
 
   it('asks for scheduled jobs’ runs as the desktop app does, with source=cron (D145)', async () => {

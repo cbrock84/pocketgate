@@ -201,7 +201,8 @@ export class JobRows {
   note(rows: readonly SessionSummary[]): boolean {
     let added = false;
     for (const s of rows) {
-      if (!isJobResult(s)) continue;
+      // A run the full listing holds is known already: noting it too would only push out runs found elsewhere.
+      if (!isJobResult(s) || this.listed.has(s.id)) continue;
       if (!this.has(s.id)) added = true;
       this.noted.delete(s.id);
       this.noted.set(s.id, s);
@@ -280,6 +281,8 @@ export interface ChatActionsInput {
   branch: boolean;
   regenerate: boolean;
   draftChoices: boolean;
+  /** A Reply is starting (its new chat is being made). */
+  replying?: boolean;
 }
 
 export interface ChatActions {
@@ -290,8 +293,11 @@ export interface ChatActions {
   regenerate: boolean;
   /** A reply's suggested answers going into the message box. */
   draftChoices: boolean;
-  /** Where Quote puts a message: the message box, or a Reply's new chat. */
-  quote: 'composer' | 'reply';
+  /**
+   * Where Quote puts a message: the message box, or a Reply's new chat. Null in a run while Reply could not start
+   * (the transcript is still loading, or a Reply is already starting), so Quote is not offered rather than ignored.
+   */
+  quote: 'composer' | 'reply' | null;
   /** Reply can start: the result is read (or could not be), so the quote is the run's own reply. */
   replyReady: boolean;
 }
@@ -302,5 +308,6 @@ export interface ChatActions {
  */
 export function chatActions(i: ChatActionsInput): ChatActions {
   if (!i.job) return { composer: true, edit: i.edit, branch: i.branch, regenerate: i.regenerate, draftChoices: i.draftChoices, quote: 'composer', replyReady: false };
-  return { composer: false, edit: false, branch: false, regenerate: false, draftChoices: false, quote: 'reply', replyReady: i.loaded || i.loadFailed };
+  const replyReady = i.loaded || i.loadFailed;
+  return { composer: false, edit: false, branch: false, regenerate: false, draftChoices: false, quote: replyReady && !i.replying ? 'reply' : null, replyReady };
 }

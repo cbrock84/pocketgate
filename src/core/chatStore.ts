@@ -64,6 +64,8 @@ export class ChatStore {
   private readonly pendingFiles = new Map<string, Attachment[]>();
   /** Messages typed during a run, sent one at a time as each turn ends. */
   private readonly queues = new Map<string, string[]>();
+  /** The text of the message each chat's stream is sending, until that stream closes. */
+  private readonly sending = new Map<string, string>();
   private readonly loaded = new Set<string>();
   /** Chats holding a transcript, least recently opened first (D90: memory only, at most MAX_CACHED_CHATS). */
   private readonly recent = new Map<string, true>();
@@ -191,10 +193,26 @@ export class ChatStore {
     return this.jobRows.get(sessionId);
   }
 
-  /** The gateway refused a message as a job's run (`cron_session_read_only`): from now on the chat shows Reply. */
+  /**
+   * The gateway refused a message as a job's run (`cron_session_read_only`): from now on the chat shows Reply.
+   * Nothing typed is lost: the refused message, those queued after it and the draft wait in this chat's draft,
+   * in that order, and Reply carries them into the new chat (`startJobReply`).
+   */
   private markJobResult(sessionId: string): void {
+    const kept = [this.sending.get(sessionId) ?? '', ...this.queued(sessionId), this.draft(sessionId)].filter((t) => t.trim() !== '');
+    this.sending.delete(sessionId);
     this.queues.delete(sessionId);
+    this.setDraft(sessionId, kept.join('\n\n'));
     this.jobRows.mark(sessionId, this.get(sessionId).title ?? null);
+  }
+
+  /**
+   * Reply to a job's run (D145): the new chat's message box gets `seed` (the quote) and, under it, whatever was
+   * typed in the run and refused or never sent. The run's own draft is then cleared. Nothing is sent.
+   */
+  startJobReply(runId: string, newId: string, seed: string): void {
+    this.setDraft(newId, seed + this.draft(runId));
+    this.setDraft(runId, '');
   }
 
   /** Chats with unsent text, for the "Draft" mark on the Chats list. */
@@ -392,6 +410,7 @@ export class ChatStore {
     const release = () => {
       if (this.streams.get(sessionId) !== handle) return;
       this.streams.delete(sessionId);
+      this.sending.delete(sessionId);
       this.waitingElsewhere.delete(sessionId);
       if (this.disposed) return;
       this.emit();
@@ -862,6 +881,7 @@ export class ChatStore {
     this.touch(sessionId);
     this.bump(sessionId);
     this.dispatch(sessionId, { type: 'local.send', text: display ?? trimmed, attachments: files.map((f) => f.name) });
+    this.sending.set(sessionId, trimmed);
     let reload = false;
     const handle = this.gateway.sendMessage(
       sessionId,

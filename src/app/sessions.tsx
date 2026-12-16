@@ -354,9 +354,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           inboxRef.current = listing;
           setSessions(list);
           setInbox(listing);
-          // A full job listing replaces the runs the store knew; a failed one only adds what it still has.
-          if (jobRows === 'failed') chats.noteJobResults(runs);
-          else chats.replaceJobResults(runs);
+          // A full job listing replaces the runs the store knew; a failed one leaves them as they were.
+          if (jobRows !== 'failed') chats.replaceJobResults(runs);
           // A run that came in the chat listing (a gateway that ignored exclude_sources) is still a run.
           chats.noteJobResults(listed);
           chats.marks.prune([...list, ...runs]);

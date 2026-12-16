@@ -71,6 +71,7 @@ import { waitLineFor } from './waitLine';
 import type { GatewayVersions } from './updates';
 import { FOLDER_CHANGE_UNAVAILABLE, folderChangeRefusal, gatewayFolders, planFolderChange, type GatewayFolder } from './folderChange';
 import { parseProfileRoster, type ProfileRoster } from './hermesProfiles';
+import { JOB_READ_ONLY_CODE } from './jobInbox';
 import { HermesError, Waker, toHistoryMessage, toSessionSummary, type FetchLike } from './hermesClient';
 import {
   parseCronJobs,
@@ -1876,15 +1877,16 @@ export class DashboardClient implements Gateway {
     }
     if (e.type === 'message.complete') {
       const p = e.payload;
+      // A refusal the gateway describes itself (`error_surface`, session_settlement_recovery.completion_payload),
+      // such as a message typed into a scheduled job's run (`cron_session_read_only`, D145).
+      const code = str(obj(p.error_surface).code);
       const content = typeof p.text === 'string' ? p.text : '';
-      if (content && p.response_reused !== true) onEvent({ type: 'assistant.completed', runId: e.sessionId, content });
+      // That refusal's sentence comes as the turn's text: it is the gateway speaking, never the agent's reply.
+      if (content && p.response_reused !== true && code !== JOB_READ_ONLY_CODE) onEvent({ type: 'assistant.completed', runId: e.sessionId, content });
       const usage = parseContextUsage(p.usage);
       if (usage) onEvent({ type: 'session.usage', runId: e.sessionId, usage });
       const status = terminalOf(p.status);
       const error = str(p.error) ?? str(p.failure_reason);
-      // A refusal the gateway describes itself (`error_surface`, session_settlement_recovery.completion_payload),
-      // such as a message typed into a scheduled job's run (`cron_session_read_only`, D145).
-      const code = str(obj(p.error_surface).code);
       onEvent({ type: 'run.terminal', runId: e.sessionId, status, ...(error ? { error } : {}), ...(code ? { code } : {}) });
       return true;
     }
