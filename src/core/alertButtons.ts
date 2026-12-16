@@ -11,6 +11,11 @@
  * when all of them fit beside the reply field, so no answer is ever hidden
  * behind the ones shown; a pick-several question gets the reply field only.
  * Secrets and sudo passwords are never typed into an alert.
+ *
+ * D139 (owner, option B): answer buttons show only when the alert also shows
+ * the question, which needs D74's opt-in question preview. Without it a
+ * question gets the reply field only, so no one taps "Yes" to a question
+ * they never read. Deny on approvals is unchanged.
  */
 
 import type { PendingApproval, PendingPrompt } from './chatStore';
@@ -40,18 +45,23 @@ function oneQuestion(p: PendingPrompt) {
   return qs.length === 1 ? qs[0]! : null;
 }
 
-export function alertButtons(p: PendingApproval | PendingPrompt): AlertButton[] {
+export interface AlertButtonOptions {
+  /** D74's opt-in question preview is on, so the alert shows the question text. Off by default. */
+  questionPreview?: boolean;
+}
+
+export function alertButtons(p: PendingApproval | PendingPrompt, opts: AlertButtonOptions = {}): AlertButton[] {
   if ('approval' in p) return p.approval.choices.includes('deny') ? [{ id: 'deny', title: 'Deny' }] : [];
   const q = oneQuestion(p);
   if (!q) return [];
-  if (q.multi || q.choices.length === 0 || q.choices.length > MAX_CHOICES) return [REPLY];
+  if (!opts.questionPreview || q.multi || q.choices.length === 0 || q.choices.length > MAX_CHOICES) return [REPLY];
   return [...q.choices.map((c, i) => ({ id: `choice:${i}`, title: cutText(withoutHidden(c).trim(), MAX_LABEL) || `Answer ${i + 1}` })), REPLY];
 }
 
 /** The answers an alert's buttons stand for, carried in its data and checked when one is pressed. */
-export function alertChoices(p: PendingApproval | PendingPrompt): string[] | undefined {
+export function alertChoices(p: PendingApproval | PendingPrompt, opts: AlertButtonOptions = {}): string[] | undefined {
   if ('approval' in p) return undefined;
-  return alertButtons(p).some((b) => b.id.startsWith('choice:')) ? [...(oneQuestion(p)?.choices ?? [])] : undefined;
+  return alertButtons(p, opts).some((b) => b.id.startsWith('choice:')) ? [...(oneQuestion(p)?.choices ?? [])] : undefined;
 }
 
 export type AlertButtonPlan =
@@ -74,6 +84,8 @@ export function alertButtonPlan(o: {
   pending: readonly (PendingApproval | PendingPrompt)[];
   /** The app lock is up (D133): a button never gets past it. */
   locked: boolean;
+  /** As when the alert was posted (D139). */
+  questionPreview?: boolean;
 }): AlertButtonPlan {
   const open: AlertButtonPlan = { kind: 'open' };
   if (o.locked) return open;
@@ -82,7 +94,7 @@ export function alertButtonPlan(o: {
   if (typeof d.sessionId !== 'string' || typeof d.itemId !== 'string') return open;
   const item = o.pending.find((p) => p.sessionId === d.sessionId && p.itemId === d.itemId);
   if (!item) return open;
-  const shown = alertButtons(item);
+  const shown = alertButtons(item, { questionPreview: o.questionPreview });
   if (!shown.some((b) => b.id === o.action)) return open;
   const { sessionId, itemId } = item;
   if (o.action === 'deny') return 'approval' in item ? { kind: 'deny', sessionId, itemId } : open;

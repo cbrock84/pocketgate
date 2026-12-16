@@ -28,8 +28,11 @@ describe('alertButtons (D73 on Android, D132)', () => {
   it('offers nothing on an approval that cannot be denied', () => {
     expect(alertButtons(approval(['once']))).toEqual([]);
   });
-  it('offers up to two answers and a reply field on a one-pick question', () => {
-    expect(alertButtons(question(['main', 'dev']))).toEqual([
+  it('offers only the reply field on a question while the question preview is off (D139 B)', () => {
+    expect(alertButtons(question(['main', 'dev']))).toEqual([{ id: 'reply', title: 'Reply', reply: true }]);
+  });
+  it('with the question preview on, offers up to two answers and a reply field on a one-pick question', () => {
+    expect(alertButtons(question(['main', 'dev']), { questionPreview: true })).toEqual([
       { id: 'choice:0', title: 'main' },
       { id: 'choice:1', title: 'dev' },
       { id: 'reply', title: 'Reply', reply: true },
@@ -51,7 +54,7 @@ describe('alertButtons (D73 on Android, D132)', () => {
     expect(alertButtons(sudo)).toEqual([]);
   });
   it('cuts long answer labels and drops hidden characters', () => {
-    const [b] = alertButtons(question(['x'.repeat(80) + '‮', 'y']));
+    const [b] = alertButtons(question(['x'.repeat(80) + '‮', 'y']), { questionPreview: true });
     expect(b!.title.length).toBeLessThanOrEqual(30);
     expect(b!.title).not.toMatch(/‮/);
   });
@@ -71,7 +74,9 @@ describe('alertButtonPlan', () => {
   it('answers with the pick the button showed, checked against the question still waiting', () => {
     const q = question(['main', 'dev']);
     const d = { ...data, itemId: 'q1' };
-    expect(alertButtonPlan({ data: { ...d, choices: ['main', 'dev'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', locked: false, pending: [q] })).toEqual({ kind: 'answer', sessionId: 's1', itemId: 'q1', answer: { kind: 'clarify', answers: { x: 'dev' } } });
+    expect(alertButtonPlan({ data: { ...d, choices: ['main', 'dev'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', locked: false, questionPreview: true, pending: [q] })).toEqual({ kind: 'answer', sessionId: 's1', itemId: 'q1', answer: { kind: 'clarify', answers: { x: 'dev' } } });
+    // With the preview off the alert never showed answers, so a pick is not sent (D139 B).
+    expect(alertButtonPlan({ data: { ...d, choices: ['main', 'dev'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', locked: false, pending: [q] })).toEqual({ kind: 'open' });
     // The question changed under the alert: its buttons no longer match, so nothing is sent.
     expect(alertButtonPlan({ data: { ...d, choices: ['main', 'dev'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', locked: false, pending: [question(['prod', 'test'])] })).toEqual({ kind: 'open' });
     expect(alertButtonPlan({ data: { ...d, choices: ['main', 'dev'] }, action: 'choice:1', text: undefined, openGatewayId: 'gw', locked: false, pending: [question(['a', 'b', 'c'])] })).toEqual({ kind: 'open' });
