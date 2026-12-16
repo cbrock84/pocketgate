@@ -10,6 +10,8 @@
  * `null`, never a throw, so a different Hermes version degrades to empty cards.
  */
 
+import type { CronJobsSource } from './cronJobs';
+
 type Json = Record<string, unknown>;
 
 function obj(v: unknown): Json {
@@ -89,6 +91,8 @@ export interface CronJob {
   lastRunAt: number | null;
   nextRunAt: number | null;
   lastError: string | null;
+  /** The Hermes profile holding the job, as the dashboard annotates it; passed back on the job's own calls. */
+  profile: string | null;
 }
 
 export interface GatewayStatus {
@@ -105,6 +109,8 @@ export interface ServerSource {
   getUsage(days: number): Promise<UsageReport | null>;
   getCronJobs(): Promise<CronJob[] | null>;
   getStatus(): Promise<GatewayStatus | null>;
+  /** Scheduled jobs in full, and the changes to them (1.4). Absent where jobs can only be listed. */
+  readonly jobs?: CronJobsSource;
 }
 
 // ── Parsers ──────────────────────────────────────────────────────────────────
@@ -198,7 +204,8 @@ function timeOf(v: unknown): number | null {
   return null;
 }
 
-function healthOf(o: Json): JobHealth {
+/** A job record's health, from its enabled flag, state and last status. */
+export function healthOf(o: Json): JobHealth {
   const state = str(o.state);
   if (o.enabled === false || o.paused === true || state === 'paused') return 'paused';
   const last = str(o.last_status);
@@ -222,6 +229,7 @@ export function parseCronJobs(body: unknown): CronJob[] {
         lastRunAt: timeOf(o.last_run_at),
         nextRunAt: timeOf(o.next_run_at),
         lastError: str(o.last_error),
+        profile: str(o.profile) ?? str(o.profile_name),
       };
     })
     .filter((j): j is CronJob => j !== null);

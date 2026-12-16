@@ -1,0 +1,360 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  advancedSettings,
+  ControlUnavailable,
+  createBody,
+  describeChanges,
+  draftOf,
+  draftProblem,
+  EDITED_FIELDS,
+  enabledChange,
+  formatDuration,
+  jobConfirm,
+  jobEdits,
+  parseJob,
+  parseJobRuns,
+  routeMissing,
+  scheduleTextOf,
+  UPDATABLE_FIELDS,
+} from '../cronJobs';
+import { DashboardClient } from '../dashboardClient';
+import { demoJobs } from '../demoServer';
+import type { FetchLike } from '../hermesClient';
+
+/** A stored job as GET /api/cron/jobs/{id} returns it: the record plus the dashboard's annotations. */
+const RECORD = {
+  id: 'j1',
+  name: 'Morning briefing',
+  prompt: 'Summarize today.',
+  skills: ['calendar'],
+  skill: 'calendar',
+  model: 'big-model',
+  provider: 'acme',
+  base_url: null,
+  script: null,
+  no_agent: false,
+  context_from: ['j0'],
+  enabled_toolsets: [],
+  workdir: '/home/me/work',
+  timezone: 'America/New_York',
+  reasoning_effort: 'high',
+  deliver: 'telegram',
+  repeat: { times: null, completed: 4 },
+  schedule: { kind: 'cron', expr: '0 7 * * *', display: 'every day at 7am' },
+  schedule_display: 'every day at 7am',
+  enabled: true,
+  state: 'scheduled',
+  last_status: 'ok',
+  last_run_at: '2026-12-15T07:00:00-05:00',
+  next_run_at: '2026-12-16T07:00:00-05:00',
+  // Scheduler bookkeeping: never sent back, never listed as a setting.
+  fire_claim: { at: 'x', by: 'y' },
+  manual_run_prompt: 'injected',
+  failure_streak: 0,
+  origin: { platform: 'telegram' },
+  profile: 'work',
+  hermes_home: '/home/me/.hermes/profiles/work',
+};
+
+const job = () => parseJob(RECORD)!;
+
+describe('a scheduled job', () => {
+  it('keeps the whole record and reads what the screen shows', () => {
+    const j = job();
+    expect(j).toMatchObject({ id: 'j1', profile: 'work', name: 'Morning briefing', scheduleText: 'every day at 7am', deliver: 'telegram', enabled: true, health: 'ok' });
+    expect(j.raw).toEqual(RECORD);
+    expect(parseJob({ name: 'no id' })).toBeNull();
+  });
+
+  it('gives schedule text that Hermes parses back to the same schedule', () => {
+    // A one-shot's display ("once in 30m") would not parse; its instant does.
+    expect(scheduleTextOf({ schedule: { kind: 'once', run_at: '2026-12-20T09:00:00+00:00', display: 'once in 30m' } })).toBe('2026-12-20T09:00:00+00:00');
+    expect(scheduleTextOf({ schedule: { kind: 'cron', expr: '0 9 * * 1' } })).toBe('0 9 * * 1');
+    expect(scheduleTextOf({ schedule: { kind: 'interval', minutes: 120, display: 'every 120m' } })).toBe('every 120m');
+    expect(scheduleTextOf({ schedule: { kind: 'interval', minutes: 30 } })).toBe('every 30m');
+    expect(scheduleTextOf({ schedule: '30m' })).toBe('30m');
+  });
+
+  it('reads a paused job as not enabled', () => {
+    expect(parseJob({ ...RECORD, enabled: false, state: 'paused' })!.enabled).toBe(false);
+    expect(parseJob({ ...RECORD, enabled: false, state: 'paused' })!.health).toBe('paused');
+  });
+});
+
+describe('editing a job (jobEdits)', () => {
+  it('sends only the prompt when only the prompt changed, so advanced settings are kept', () => {
+    const j = job();
+    expect(jobEdits(j, { ...draftOf(j), prompt: 'Summarize today and tomorrow.' })).toEqual({ prompt: 'Summarize today and tomorrow.' });
+  });
+
+  it('sends nothing when nothing changed, including whitespace-only edits', () => {
+    const j = job();
+    expect(jobEdits(j, draftOf(j))).toEqual({});
+    expect(jobEdits(j, { ...draftOf(j), name: ' Morning briefing ', prompt: 'Summarize today.\n' })).toEqual({});
+  });
+
+  it('never sends enabled, a shown-only setting or bookkeeping, whatever changed', () => {
+    const j = job();
+    const edits = jobEdits(j, { name: 'B', schedule: 'every 2h', prompt: 'P', deliver: 'local', enabled: false });
+    expect(edits).toEqual({ name: 'B', schedule: 'every 2h', prompt: 'P', deliver: 'local' });
+    for (const k of Object.keys(edits)) {
+      expect(UPDATABLE_FIELDS.has(k)).toBe(true);
+      expect((EDITED_FIELDS as readonly string[]).includes(k)).toBe(true);
+    }
+    expect(edits).not.toHaveProperty('enabled');
+  });
+
+  it('pauses or resumes through its own routes, not PUT', () => {
+    const j = job();
+    expect(enabledChange(j, { ...draftOf(j), enabled: false })).toBe('pause');
+    expect(enabledChange(parseJob({ ...RECORD, enabled: false, state: 'paused' })!, { ...draftOf(j), enabled: true })).toBe('resume');
+    expect(enabledChange(j, draftOf(j))).toBeNull();
+  });
+
+  it('asks for a schedule and, with nothing else to run, a prompt', () => {
+    const blank = { name: '', schedule: ' ', prompt: 'x', deliver: 'local', enabled: true };
+    expect(draftProblem(blank, null)).toMatch(/schedule/);
+    expect(draftProblem({ ...blank, schedule: 'every 2h', prompt: '' }, null)).toMatch(/prompt/);
+    // A job that runs its skills can have an empty prompt; Hermes decides.
+    expect(draftProblem({ ...blank, schedule: 'every 2h', prompt: '' }, job())).toBeNull();
+    expect(draftProblem({ ...blank, schedule: 'nonsense words' }, null)).toBeNull();
+  });
+
+  it('creates with the create model’s own keys', () => {
+    expect(createBody({ name: ' ', schedule: ' every 2h ', prompt: 'P', deliver: '', enabled: false })).toEqual({ schedule: 'every 2h', prompt: 'P', deliver: 'local', paused: true });
+    expect(createBody({ name: 'N', schedule: '30m', prompt: 'P', deliver: 'telegram', enabled: true })).toEqual({ name: 'N', schedule: '30m', prompt: 'P', deliver: 'telegram' });
+  });
+});
+
+describe('the Advanced section', () => {
+  it('lists every set setting with its value, and no bookkeeping', () => {
+    const rows = advancedSettings(job());
+    const byKey = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+    expect(byKey).toEqual({
+      model: 'big-model',
+      provider: 'acme',
+      reasoning_effort: 'high',
+      skills: 'calendar',
+      enabled_toolsets: 'None (no tools)',
+      no_agent: 'Off',
+      context_from: 'j0',
+      workdir: '/home/me/work',
+      timezone: 'America/New_York',
+      repeat: 'Forever (4 done)',
+    });
+  });
+
+  it('shows a lone skill and a finite repeat', () => {
+    const rows = advancedSettings(parseJob({ id: 'x', skill: 'mail', repeat: { times: 3, completed: 0 } })!);
+    expect(rows).toEqual([
+      { key: 'skills', label: 'Skills', value: 'mail' },
+      { key: 'repeat', label: 'Repeat', value: '3 times' },
+    ]);
+  });
+});
+
+describe('confirms', () => {
+  it('name the gateway and say what will change', () => {
+    const j = job();
+    const changes = describeChanges(j, { ...draftOf(j), schedule: 'every 2h', prompt: 'new', enabled: false });
+    expect(changes).toEqual(['Schedule: every day at 7am → every 2h', 'Prompt: changed', 'Pauses the job']);
+    const save = jobConfirm('save', { gateway: 'Home', name: j.name, changes });
+    expect(save.title).toBe('Save changes on Home?');
+    expect(save.body).toContain('• Schedule: every day at 7am → every 2h');
+    expect(save.body).toContain('stay as they are');
+  });
+
+  it('say a delete cannot be undone, and that running a paused job resumes it', () => {
+    const del = jobConfirm('delete', { gateway: 'Home', name: 'Morning briefing' });
+    expect(del.body).toMatch(/Home.*can’t be undone/);
+    expect(del.destructive).toBe(true);
+    expect(jobConfirm('run', { gateway: 'Home', name: 'A', paused: true }).body).toContain('resumes its schedule');
+    expect(jobConfirm('run', { gateway: 'Home', name: 'A' }).body).toContain('doesn’t change');
+    for (const a of ['create', 'pause', 'resume', 'cancel'] as const) expect(JSON.stringify(jobConfirm(a, { gateway: 'Home', name: 'A' }))).toContain('Home');
+  });
+});
+
+describe('runs', () => {
+  it('tells status, time and duration, and shows output only where the record carries it', () => {
+    const runs = parseJobRuns({
+      runs: [
+        { id: 's2', source: 'cron', title: 'Brief · Dec 16 07:00', preview: 'Summarize today.', started_at: 1_800_000_100, ended_at: null, is_active: true },
+        { id: 's1', source: 'cron', title: 'Brief · Dec 15 07:00', preview: 'Summarize today.', started_at: 1_800_000_000, ended_at: 1_800_000_075, is_active: false },
+        { id: 'c1', source: 'cron', title: 'CANCELLED · cancelled on request (Stop)', started_at: 1_799_000_000, ended_at: 1_799_000_010 },
+        { id: 'o1', source: 'cron_output', title: 'FAILED · exit 1', preview: 'Traceback: boom', started_at: 1_798_000_000, ended_at: 1_798_000_000 },
+        { id: 'o2', source: 'cron_output', title: '3 repos changed', preview: 'pocketgate: 14 commits', started_at: 1_797_000_000 },
+        { title: 'no id' },
+      ],
+      limit: 20,
+    });
+    expect(runs.map((r) => [r.id, r.status, r.durationSeconds, r.text])).toEqual([
+      ['s2', 'working', null, null],
+      // A chat run's preview is its prompt, not its output.
+      ['s1', 'finished', 75, null],
+      ['c1', 'cancelled', 10, 'cancelled on request (Stop)'],
+      ['o1', 'failed', null, 'Traceback: boom'],
+      ['o2', 'finished', null, 'pocketgate: 14 commits'],
+    ]);
+    expect(runs[1]!.startedAt).toBe(1_800_000_000_000);
+    expect(runs[0]!.isChat).toBe(true);
+    expect(runs[3]!.isChat).toBe(false);
+  });
+
+  it('formats durations', () => {
+    expect(formatDuration(42)).toBe('42 s');
+    expect(formatDuration(75)).toBe('1 min 15 s');
+    expect(formatDuration(3720)).toBe('1 h 2 min');
+  });
+});
+
+describe('a missing route', () => {
+  it('is 405, or a 404 that is not a missing job', () => {
+    expect(routeMissing(405, 'Method Not Allowed')).toBe(true);
+    expect(routeMissing(404, 'No such API endpoint: /api/cron/jobs/x/runs')).toBe(true);
+    expect(routeMissing(404, 'Not Found')).toBe(true);
+    expect(routeMissing(404, 'Job not found')).toBe(false);
+    expect(routeMissing(409, 'Job is already running')).toBe(false);
+  });
+});
+
+// ── The dashboard client ─────────────────────────────────────────────────────
+
+interface Call {
+  method: string;
+  url: string;
+  body: unknown;
+}
+
+function dashboard(routes: Record<string, { status: number; body: unknown }>, calls: Call[]) {
+  const fetch: FetchLike = async (url, init) => {
+    const method = init.method ?? 'GET';
+    calls.push({ method, url, body: init.body ? JSON.parse(init.body as string) : undefined });
+    const path = url.replace('https://dash.example.com', '').split('?')[0]!;
+    const r = routes[`${method} ${path}`] ?? (method === 'GET' ? { status: 404, body: { detail: `No such API endpoint: ${path}` } } : { status: 405, body: { detail: 'Method Not Allowed' } });
+    return { ok: r.status < 400, status: r.status, text: async () => JSON.stringify(r.body), body: null };
+  };
+  const c = new DashboardClient({ baseUrl: 'https://dash.example.com', token: 'tok', fetch, openSocket: () => { throw new Error('no socket'); } });
+  return c.server.jobs!;
+}
+
+const REF = { id: 'j1', profile: 'work' };
+
+describe('dashboard job calls', () => {
+  it('reads one job with its profile, and the runs with a limit', async () => {
+    const calls: Call[] = [];
+    const jobs = dashboard({ 'GET /api/cron/jobs/j1': { status: 200, body: RECORD }, 'GET /api/cron/jobs/j1/runs': { status: 200, body: { runs: [], limit: 5 } } }, calls);
+    expect((await jobs.get(REF))?.raw).toEqual(RECORD);
+    expect(await jobs.runs(REF, 5)).toEqual([]);
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      'GET https://dash.example.com/api/cron/jobs/j1?profile=work',
+      'GET https://dash.example.com/api/cron/jobs/j1/runs?limit=5&profile=work',
+    ]);
+  });
+
+  it('edits the prompt with a PUT that carries only the prompt', async () => {
+    const calls: Call[] = [];
+    const jobs = dashboard({ 'GET /api/cron/jobs/j1': { status: 200, body: RECORD }, 'PUT /api/cron/jobs/j1': { status: 200, body: { ...RECORD, prompt: 'New' } } }, calls);
+    const j = (await jobs.get(REF))!;
+    const saved = await jobs.update(j, jobEdits(j, { ...draftOf(j), prompt: 'New' }));
+    expect(calls[1]).toEqual({ method: 'PUT', url: 'https://dash.example.com/api/cron/jobs/j1?profile=work', body: { updates: { prompt: 'New' } } });
+    expect(saved.raw.model).toBe('big-model');
+  });
+
+  it('refuses to send a field Hermes does not let the dashboard update, before any request', async () => {
+    const calls: Call[] = [];
+    const jobs = dashboard({}, calls);
+    await expect(jobs.update(REF, { prompt: 'x', manual_run_prompt: 'sneak', next_run_at: 'now' })).rejects.toThrow(/manual_run_prompt, next_run_at/);
+    expect(calls).toEqual([]);
+  });
+
+  it('posts run now, pause, resume and stop to their own routes, and deletes with DELETE', async () => {
+    const calls: Call[] = [];
+    const jobs = dashboard(
+      {
+        'POST /api/cron/jobs/j1/trigger': { status: 200, body: RECORD },
+        'POST /api/cron/jobs/j1/pause': { status: 200, body: { ...RECORD, enabled: false, state: 'paused' } },
+        'POST /api/cron/jobs/j1/resume': { status: 200, body: RECORD },
+        'POST /api/cron/jobs/j1/cancel': { status: 200, body: { success: true, cancelled: false, detail: 'Nothing to cancel.', job_id: 'j1' } },
+        'DELETE /api/cron/jobs/j1': { status: 200, body: { ok: true } },
+        'POST /api/cron/jobs': { status: 200, body: { ...RECORD, id: 'j2' } },
+      },
+      calls,
+    );
+    await jobs.trigger(REF);
+    expect((await jobs.pause(REF)).enabled).toBe(false);
+    await jobs.resume(REF);
+    expect(await jobs.cancel(REF)).toEqual({ cancelled: false, detail: 'Nothing to cancel.' });
+    await jobs.remove(REF);
+    expect((await jobs.create({ name: '', schedule: '30m', prompt: 'P', deliver: 'local', enabled: true }, 'work')).id).toBe('j2');
+    expect(calls.map((c) => `${c.method} ${c.url.replace('https://dash.example.com', '')}`)).toEqual([
+      'POST /api/cron/jobs/j1/trigger?profile=work',
+      'POST /api/cron/jobs/j1/pause?profile=work',
+      'POST /api/cron/jobs/j1/resume?profile=work',
+      'POST /api/cron/jobs/j1/cancel?profile=work',
+      'DELETE /api/cron/jobs/j1?profile=work',
+      'POST /api/cron/jobs?profile=work',
+    ]);
+    expect(calls[5]!.body).toEqual({ schedule: '30m', prompt: 'P', deliver: 'local' });
+  });
+
+  it('turns a missing route into ControlUnavailable, and a missing job into plain words', async () => {
+    const jobs = dashboard({ 'PUT /api/cron/jobs/gone': { status: 404, body: { detail: 'Job not found' } } }, []);
+    await expect(jobs.trigger(REF)).rejects.toBeInstanceOf(ControlUnavailable);
+    await expect(jobs.runs(REF)).rejects.toMatchObject({ action: 'runs' });
+    await expect(jobs.update({ id: 'gone', profile: null }, { prompt: 'x' })).rejects.toThrow('This job is no longer on the gateway');
+    expect(await jobs.deliveryTargets(null)).toBeNull();
+  });
+
+  it('shows the gateway’s refusal, including a validation list', async () => {
+    const jobs = dashboard(
+      {
+        'PUT /api/cron/jobs/j1': { status: 400, body: { detail: "Invalid schedule 'sometimes'. Use: ..." } },
+        'POST /api/cron/jobs/j1/trigger': { status: 409, body: { detail: 'Job is already running or was claimed by another scheduler' } },
+        'POST /api/cron/jobs': { status: 422, body: { detail: [{ loc: ['body', 'schedule'], msg: 'Field required', type: 'missing' }] } },
+      },
+      [],
+    );
+    await expect(jobs.update(REF, { schedule: 'sometimes' })).rejects.toThrow("Invalid schedule 'sometimes'");
+    await expect(jobs.trigger(REF)).rejects.toThrow('already running');
+    await expect(jobs.create({ name: '', schedule: 'x', prompt: 'P', deliver: 'local', enabled: true })).rejects.toThrow('Field required');
+  });
+
+  it('finds a job in the list on a gateway without the one-job route', async () => {
+    const jobs = dashboard({ 'GET /api/cron/jobs': { status: 200, body: [RECORD, { ...RECORD, id: 'j9' }] } }, []);
+    expect((await jobs.get(REF))?.id).toBe('j1');
+    expect(await jobs.get({ id: 'nope', profile: null })).toBeNull();
+  });
+
+  it('reads delivery targets', async () => {
+    const jobs = dashboard({ 'GET /api/cron/delivery-targets': { status: 200, body: { targets: [{ id: 'local', name: 'Local (save only)', home_target_set: true }, { id: 'discord', name: 'Discord', home_target_set: false }] } } }, []);
+    expect(await jobs.deliveryTargets('work')).toEqual([
+      { id: 'local', name: 'Local (save only)', ready: true },
+      { id: 'discord', name: 'Discord', ready: false },
+    ]);
+  });
+});
+
+describe('demo jobs', () => {
+  it('change in memory, keep advanced settings on an edit, and refuse bookkeeping fields', async () => {
+    const { source, rows } = demoJobs(() => 1_796_000_000);
+    const brief = (await source.get({ id: 'demo-brief', profile: null }))!;
+    expect(advancedSettings(brief).length).toBeGreaterThan(3);
+    const edited = await source.update(brief, jobEdits(brief, { ...draftOf(brief), prompt: 'Shorter.' }));
+    expect(edited.prompt).toBe('Shorter.');
+    expect(advancedSettings(edited)).toEqual(advancedSettings(brief));
+    await expect(source.update(brief, { fire_claim: null })).rejects.toThrow(/cannot be updated/);
+
+    expect((await source.pause(brief)).enabled).toBe(false);
+    expect((await source.resume(brief)).enabled).toBe(true);
+    const before = (await source.runs(brief)).length;
+    await source.trigger(brief);
+    expect((await source.runs(brief)).length).toBe(before + 1);
+
+    const made = await source.create({ name: 'Water plants', schedule: 'every 2h', prompt: 'Remind me.', deliver: 'local', enabled: true });
+    expect(rows().map((r) => r.id)).toContain(made.id);
+    await source.remove(made);
+    expect(await source.get(made)).toBeNull();
+    expect(rows().map((r) => r.id)).not.toContain(made.id);
+  });
+});

@@ -126,8 +126,8 @@
       "items": [
         { "title": "Bots home: each profile as a bot with its own chat", "status": "planned" },
         { "title": "Tasks board for Hermes Kanban: see and edit tasks in one place, and a chat's tasks shown in the chat", "status": "planned" },
-        { "title": "Scheduled jobs: create and edit, review runs, run now, pause, mute; advanced settings are shown and never lost when you edit the prompt", "status": "planned" },
-        { "title": "Alerts when a job fails or finishes, if you turn them on, with failed jobs and server status shown in Needs you", "status": "planned" },
+        { "title": "Scheduled jobs: create and edit, review runs, run now, pause; advanced settings are shown and never lost when you edit the prompt: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
+        { "title": "Alerts when a job fails or finishes, if you turn them on, and mute one job's alerts, with failed jobs and server status shown in Needs you", "status": "planned" },
         { "title": "Gateway section in Settings (no new tab): stats, token usage and plan limits, providers, models, skills, connectors and logs; the context ring shows a dot when a limit is near", "status": "planned" },
         { "title": "Manage your host from the app: connect providers and keys, pick helper, image and video models, install skills, add connectors, install and update plugins from a pinned release (never automatically), change settings", "status": "planned" },
         { "title": "See and edit your host's own command allowlist: the exact rule is shown before saving, saving needs the hold and Face ID, and a rule is never offered from an approval or an alert", "status": "planned" },

@@ -131,6 +131,8 @@ function RootStack() {
           <Stack.Screen name="server/index" options={{ title: 'Gateway' }} />
           <Stack.Screen name="server/usage" options={{ title: 'Usage' }} />
           <Stack.Screen name="server/activity" options={{ title: 'Activity' }} />
+          <Stack.Screen name="server/job" options={{ title: 'Scheduled job' }} />
+          <Stack.Screen name="server/job-edit" options={{ title: 'Edit job' }} />
         </Stack.Protected>
       </Stack>
       <LockCover />

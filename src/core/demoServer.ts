@@ -4,6 +4,18 @@
  * Every figure is invented and the screen labels it as a demo.
  */
 
+import {
+  createBody,
+  parseCancel,
+  parseDeliveryTargets,
+  parseJob,
+  parseJobList,
+  parseJobRuns,
+  UPDATABLE_FIELDS,
+  type CronJobDetail,
+  type CronJobsSource,
+  type JobRef,
+} from './cronJobs';
 import { parseCronJobs, parseStatus, parseSystemStats, parseUsage, type ServerSource } from './serverStats';
 
 const GiB = 1024 ** 3;
@@ -11,6 +23,7 @@ const GiB = 1024 ** 3;
 /** `now` returns Unix seconds, like DemoGateway's clock. */
 export function demoServer(now: () => number): ServerSource {
   let tick = 0;
+  const jobs = demoJobs(now);
   return {
     async getSystemStats() {
       tick += 1;
@@ -70,15 +83,147 @@ export function demoServer(now: () => number): ServerSource {
       });
     },
     async getCronJobs() {
-      const t = now();
-      return parseCronJobs([
-        { id: 'demo-brief', name: 'Morning briefing', schedule_display: 'Daily at 7:00', state: 'scheduled', last_status: 'ok', last_run_at: t - 15 * 3600, next_run_at: t + 9 * 3600 },
-        { id: 'demo-inbox', name: 'Inbox triage', schedule_display: 'Every 2 hours', state: 'scheduled', last_status: 'ok', last_run_at: t - 41 * 60, next_run_at: t + 79 * 60 },
-        { id: 'demo-digest', name: 'Weekly repo digest', schedule_display: 'Mondays at 9:00', enabled: false, state: 'paused' },
-      ]);
+      return parseCronJobs(jobs.rows());
     },
     async getStatus() {
       return parseStatus({ version: '0.21.1', gateway_running: true, active_sessions: 0, overall: 'ok' });
     },
+    jobs: jobs.source,
   };
+}
+
+type Json = Record<string, unknown>;
+
+/**
+ * Demo scheduled jobs, held in memory and changed in memory: every change the
+ * screens make works offline and is gone when the app closes. Records carry
+ * the settings Hermes stores (model, skills, toolsets, ...) so the Advanced
+ * section has something to show, and an update refuses any field outside
+ * Hermes's updatable set, as the gateway does.
+ */
+export function demoJobs(now: () => number): { rows(): Json[]; source: CronJobsSource } {
+  const t0 = now();
+  const iso = (secs: number) => new Date(secs * 1000).toISOString();
+  const jobs: Json[] = [
+    {
+      id: 'demo-brief', name: 'Morning briefing', prompt: 'Summarize my calendar, unread mail and the weather for today in five bullet points.',
+      schedule: { kind: 'cron', expr: '0 7 * * *', display: 'every day at 7am' }, schedule_display: 'every day at 7am',
+      enabled: true, state: 'scheduled', last_status: 'ok', last_run_at: iso(t0 - 15 * 3600), next_run_at: iso(t0 + 9 * 3600),
+      deliver: 'telegram', model: 'demo-large', skills: ['calendar', 'mail'], enabled_toolsets: ['web', 'calendar'],
+      timezone: 'America/New_York', repeat: { times: null, completed: 41 }, profile: 'default',
+    },
+    {
+      id: 'demo-inbox', name: 'Inbox triage', prompt: 'Sort new mail into reply today, this week and archive. Draft replies for the first group.',
+      schedule: { kind: 'interval', minutes: 120, display: 'every 120m' }, schedule_display: 'every 120m',
+      enabled: true, state: 'scheduled', last_status: 'ok', last_run_at: iso(t0 - 41 * 60), next_run_at: iso(t0 + 79 * 60),
+      deliver: 'local', provider: 'demo-provider', model: 'demo-small', workdir: '/home/demo/mail', reasoning_effort: 'low',
+      repeat: { times: null, completed: 203 }, profile: 'default',
+    },
+    {
+      id: 'demo-digest', name: 'Weekly repo digest', prompt: 'List what changed in my repositories this week, grouped by project.',
+      schedule: { kind: 'cron', expr: '0 9 * * 1', display: 'every monday 9am' }, schedule_display: 'every monday 9am',
+      enabled: false, state: 'paused', paused_at: iso(t0 - 3 * 86400), last_status: 'ok', last_run_at: iso(t0 - 9 * 86400),
+      deliver: 'local', script: 'scripts/repo_digest.py', context_from: ['demo-brief'], enabled_toolsets: [], profile: 'default',
+    },
+  ];
+  const runs: Record<string, Json[]> = {
+    'demo-brief': [0, 1, 2, 3].map((d) => ({
+      id: `demo-brief-run-${d}`, source: 'cron', title: `Morning briefing · day ${d}`, preview: 'Summarize my calendar…',
+      started_at: t0 - 15 * 3600 - d * 86400, ended_at: t0 - 15 * 3600 - d * 86400 + 48 + d * 7, is_active: false,
+    })),
+    'demo-inbox': [
+      { id: 'demo-inbox-run-0', source: 'cron', title: 'Inbox triage · now', started_at: t0 - 41 * 60, ended_at: t0 - 41 * 60 + 95, is_active: false },
+      { id: 'cron_output:demo-inbox:1', source: 'cron_output', title: 'FAILED · The mail account refused the sign-in.', preview: 'The mail account refused the sign-in.', started_at: t0 - 161 * 60, ended_at: t0 - 161 * 60 },
+    ],
+    'demo-digest': [
+      { id: 'cron_output:demo-digest:0', source: 'cron_output', title: '3 repositories changed', preview: 'pocketgate: 14 commits. notes: 2 commits. site: 1 commit.', started_at: t0 - 9 * 86400, ended_at: t0 - 9 * 86400 },
+    ],
+  };
+  let made = 0;
+
+  const find = (ref: JobRef): Json => {
+    const job = jobs.find((j) => j.id === ref.id);
+    if (!job) throw new Error('This job is no longer on the gateway. Pull to refresh the list.');
+    return job;
+  };
+  const parsed = (job: Json): CronJobDetail => parseJob({ ...job })!;
+  const scheduleOf = (text: string): Json => {
+    if (/^\d{4}-\d{2}-\d{2}/.test(text)) return { kind: 'once', run_at: text, display: `once at ${text.slice(0, 16).replace('T', ' ')}` };
+    if (text.split(/\s+/).length >= 5) return { kind: 'cron', expr: text, display: text };
+    return { kind: 'interval', display: text };
+  };
+
+  const source: CronJobsSource = {
+    list: async () => parseJobList(jobs.map((j) => ({ ...j }))),
+    get: async (ref) => {
+      const job = jobs.find((j) => j.id === ref.id);
+      return job ? parsed(job) : null;
+    },
+    runs: async (ref, limit = 20) => parseJobRuns({ runs: (runs[ref.id] ?? []).slice(0, limit) }),
+    deliveryTargets: async () =>
+      parseDeliveryTargets({
+        targets: [
+          { id: 'local', name: 'Local (save only)', home_target_set: true },
+          { id: 'telegram', name: 'Telegram', home_target_set: true },
+          { id: 'discord', name: 'Discord', home_target_set: false },
+        ],
+      }),
+    create: async (draft) => {
+      made += 1;
+      const body = createBody(draft);
+      const text = String(body.schedule);
+      const schedule = scheduleOf(text);
+      const job: Json = {
+        id: `demo-new-${made}`, name: body.name ?? draft.prompt.slice(0, 50), prompt: body.prompt, deliver: body.deliver,
+        schedule, schedule_display: schedule.display, enabled: body.paused !== true, state: body.paused ? 'paused' : 'scheduled',
+        last_status: null, last_run_at: null, next_run_at: body.paused ? null : iso(now() + 3600), repeat: { times: null, completed: 0 }, profile: 'default',
+      };
+      jobs.push(job);
+      runs[String(job.id)] = [];
+      return parsed(job);
+    },
+    update: async (ref, updates) => {
+      const job = find(ref);
+      const refused = Object.keys(updates).filter((k) => !UPDATABLE_FIELDS.has(k));
+      if (refused.length > 0) throw new Error(`Cron job field(s) cannot be updated: ${refused.join(', ')}`);
+      for (const [k, v] of Object.entries(updates)) {
+        if (k === 'schedule') {
+          const schedule = scheduleOf(String(v));
+          job.schedule = schedule;
+          job.schedule_display = schedule.display;
+        } else job[k] = v;
+      }
+      return parsed(job);
+    },
+    pause: async (ref) => {
+      const job = find(ref);
+      Object.assign(job, { enabled: false, state: 'paused', paused_at: iso(now()), next_run_at: null });
+      return parsed(job);
+    },
+    resume: async (ref) => {
+      const job = find(ref);
+      Object.assign(job, { enabled: true, state: 'scheduled', paused_at: null, next_run_at: iso(now() + 3600) });
+      return parsed(job);
+    },
+    trigger: async (ref) => {
+      const job = find(ref);
+      const at = now();
+      // Hermes resumes a paused job it is asked to run now (cron/jobs.py claim_job_for_fire, force).
+      Object.assign(job, { enabled: true, state: 'scheduled', paused_at: null, last_run_at: iso(at), last_status: 'ok' });
+      (runs[ref.id] ??= []).unshift({
+        id: `${ref.id}-run-now-${at}`, source: 'cron_output', title: 'Demo run', preview: 'Demo run: finished. Nothing was sent anywhere.', started_at: at, ended_at: at,
+      });
+      return parsed(job);
+    },
+    cancel: async (ref) => {
+      find(ref);
+      return parseCancel({ success: true, cancelled: false, detail: 'No run of this job is in flight — nothing to cancel.' });
+    },
+    remove: async (ref) => {
+      find(ref);
+      jobs.splice(jobs.findIndex((j) => j.id === ref.id), 1);
+      delete runs[ref.id];
+    },
+  };
+  return { rows: () => jobs.map((j) => ({ ...j })), source };
 }

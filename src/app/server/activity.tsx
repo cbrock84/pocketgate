@@ -1,6 +1,9 @@
-import { Text, View } from 'react-native';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useRef, type ReactNode } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { formatAgo, type CronJob } from '../../core/serverStats';
+import { Button } from '../../ui/Button';
 import { Card, DemoNote, Loading, Notice, ServerPage, Stat, usePoll, useServerSource, useServerStyles } from '../../ui/serverKit';
 import { font, useTheme } from '../../ui/theme';
 
@@ -13,6 +16,15 @@ export default function ServerActivity() {
   const t = useTheme();
   const [jobs, reloadJobs] = usePoll(() => (server ? server.getCronJobs() : Promise.resolve(null)), 60_000, [server]);
   const [status, reloadStatus] = usePoll(() => (server ? server.getStatus() : Promise.resolve(null)), 30_000, [server]);
+  // Coming back from a job's screen shows what changed there; the first focus is the mount's own load.
+  const focused = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (focused.current) void reloadJobs();
+      focused.current = true;
+    }, [reloadJobs]),
+  );
+  const editable = !!server?.jobs;
 
   if (!server) return <ServerPage><Notice title="Not available in Basic mode" body="Activity comes from the Hermes dashboard." /></ServerPage>;
 
@@ -37,33 +49,54 @@ export default function ServerActivity() {
       {list ? (
         <Card title="Scheduled jobs">
           {list.length === 0 ? <Text style={styles.small}>No scheduled jobs.</Text> : null}
-          {list.map((j) => (
-            <View
-              key={j.id}
-              accessible
-              accessibilityLabel={`${j.name}, ${HEALTH[j.health]}${j.lastRunAt ? `, last run ${formatAgo(j.lastRunAt, now)}` : ''}`}
-              style={{ gap: 4, paddingVertical: 6 }}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot(j.health) }} />
-                <Text style={{ fontSize: 16, color: t.text, flex: 1, fontFamily: font.semibold }} numberOfLines={1}>
-                  {j.name}
+          {list.map((j) => {
+            const label = `${j.name}, ${HEALTH[j.health]}${j.lastRunAt ? `, last run ${formatAgo(j.lastRunAt, now)}` : ''}`;
+            const row = (
+              <>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <View style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: dot(j.health) }} />
+                  <Text style={{ fontSize: 16, color: t.text, flex: 1, fontFamily: font.semibold }} numberOfLines={1}>
+                    {j.name}
+                  </Text>
+                  <Text style={[styles.small, j.health === 'failed' && { color: t.error }]}>{HEALTH[j.health]}{editable ? '  ›' : ''}</Text>
+                </View>
+                <Text style={[styles.small, { paddingLeft: 18 }]} numberOfLines={2}>
+                  {[j.schedule, j.lastRunAt ? `ran ${formatAgo(j.lastRunAt, now)}` : null].filter(Boolean).join(' · ')}
                 </Text>
-                <Text style={[styles.small, j.health === 'failed' && { color: t.error }]}>{HEALTH[j.health]}</Text>
+                {j.lastError ? (
+                  <Text selectable={!editable} style={[styles.small, { paddingLeft: 18, color: t.error, fontFamily: font.mono }]} numberOfLines={3}>
+                    {j.lastError}
+                  </Text>
+                ) : null}
+              </>
+            );
+            return editable ? (
+              <JobRow key={j.id} label={label} onPress={() => router.push({ pathname: '/server/job', params: { id: j.id, ...(j.profile ? { profile: j.profile } : {}) } })}>
+                {row}
+              </JobRow>
+            ) : (
+              <View key={j.id} accessible accessibilityLabel={label} style={{ gap: 4, paddingVertical: 6 }}>
+                {row}
               </View>
-              <Text style={[styles.small, { paddingLeft: 18 }]} numberOfLines={2}>
-                {[j.schedule, j.lastRunAt ? `ran ${formatAgo(j.lastRunAt, now)}` : null].filter(Boolean).join(' · ')}
-              </Text>
-              {j.lastError ? (
-                <Text selectable style={[styles.small, { paddingLeft: 18, color: t.error, fontFamily: font.mono }]} numberOfLines={3}>
-                  {j.lastError}
-                </Text>
-              ) : null}
-            </View>
-          ))}
+            );
+          })}
         </Card>
       ) : null}
+      {list && editable ? <Button label="New job" variant="secondary" onPress={() => router.push('/server/job-edit')} /> : null}
       {jobs.status === 'ok' && !list ? <Notice title="Not available" body="This Hermes version does not list scheduled jobs." /> : null}
     </ServerPage>
   );
 }
+
+/** One job in the list, opening its screen. */
+function JobRow({ label, onPress, children }: { label: string; onPress: () => void; children: ReactNode }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityLabel={label} accessibilityHint="Opens the job" onPress={onPress} style={({ pressed }) => [rowStyles.jobRow, pressed && { opacity: 0.7 }]}>
+      {children}
+    </Pressable>
+  );
+}
+
+const rowStyles = StyleSheet.create({
+  jobRow: { gap: 4, paddingVertical: 6, minHeight: 48, justifyContent: 'center' },
+});
