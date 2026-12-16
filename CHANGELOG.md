@@ -9,6 +9,15 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 ## [Unreleased]
 
 ### Added
+- Android: share text, links, pictures, PDFs and text files into Pocketgate from other apps. Pick a chat, or New chat, on the gateway named at the top, and what you shared goes into that chat's message box as a draft. Nothing is sent until you press Send. Up to four files of 10 MB each, as with the attach button.
+- Android: approval and question alerts have their own Needs you channel in the system's notification settings, and buttons: Deny on an approval; on a question, its answers (when two or fewer) and Reply. Every button opens Pocketgate first, so a locked phone asks to be unlocked. There is never an Allow button.
+- Android: Back steps out on tablets and foldables the way it does on a phone: the second chat closes, then a hidden chat list comes back, then the open chat closes. Back on an approval puts it off; it never allows or denies. The back gesture now previews where it goes.
+- Android: Hide in recent apps (Settings, Privacy & Security) shows a blank card for Pocketgate in recent apps. On Android 13 and later screenshots still work; on older versions it also blocks screenshots.
+- Lock after a minute away (Settings, Privacy & Security): Pocketgate asks for your fingerprint, face or screen lock (Face ID, Touch ID or passcode on iPhone and iPad) when you come back after a minute or more, and when it starts. Off by default.
+- Android 13 and later: touch and hold the Pocketgate icon for New chat by voice. It opens the Chats list with a New chat by voice button; one tap starts the chat and dictation.
+- Android: a Needs you tile for Quick Settings. It opens Needs you, and shows no count or state, since the shade can be pulled down on a locked phone.
+- Android: a Needs you widget for your Home Screen. It shows how many approvals and questions wait, and the time that was last true, from the last time Pocketgate ran. No chat names and no buttons. Tap it to open Needs you.
+- Android: links in replies and in Settings open in a browser tab in Pocketgate's colors; Back returns to the app.
 - Pin a chat to keep it at the top of the Chats list, from its long-press menu. Pins stay in the order you made them, newest first, whatever happens in the chat; a pinned chat that waits on you shows under Needs you until you answer. Swipe a pinned chat to unpin it. Unpinning only takes the pin off: the chat stays on your gateway.
 - Quote a message in your reply: long-press it and choose Quote. The message goes into the message box as a quote, ahead of anything you have typed, with long messages and code shortened.
 - Paste a long text (4,000 characters or more) and choose whether to send it as a file or keep it as text. A paste sent as a file can be put back as text until you send or leave the chat. Needs a gateway that takes files.
