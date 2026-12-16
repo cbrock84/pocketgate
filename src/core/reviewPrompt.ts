@@ -94,11 +94,11 @@ export interface AskMoment {
 
 /**
  * Whether this is a calm moment to consider asking: on the chats list, on iOS
- * (Android waits for the Play listing), after a real return. Launch and
+ * or Android (never web, which has no store), after a real return. Launch and
  * connecting land on the list without the person coming back to it.
  */
 export function isAskMoment(m: AskMoment): boolean {
-  if (m.platform !== 'ios' || m.path !== CHATS_LIST) return false;
+  if ((m.platform !== 'ios' && m.platform !== 'android') || m.path !== CHATS_LIST) return false;
   if (m.trigger === 'foreground') return m.fromBackground === true;
   return m.from !== undefined && m.from !== CHATS_LIST && m.from !== '/' && m.from !== '/connect';
 }
@@ -156,12 +156,11 @@ export function parseReviewState(raw: string | null, today: string): ReviewState
 
 /**
  * The store page for writing a review, for the "Rate Pocketgate" row in Settings.
- * Android has no link until Pocketgate is listed on Google Play: a link to a
- * listing that does not exist yet is a dead end.
+ * Google Play has no write-a-review deep link; its listing page has the review box.
  */
-export function writeReviewUrl(platform: string, opts: { onPlay?: boolean } = {}): string | null {
+export function writeReviewUrl(platform: string): string | null {
   if (platform === 'ios') return `https://apps.apple.com/app/id${APP_STORE_ID}?action=write-review`;
-  if (platform === 'android' && opts.onPlay) return `https://play.google.com/store/apps/details?id=${PLAY_ID}`;
+  if (platform === 'android') return `https://play.google.com/store/apps/details?id=${PLAY_ID}`;
   return null;
 }
 

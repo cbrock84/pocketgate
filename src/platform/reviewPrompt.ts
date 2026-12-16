@@ -28,8 +28,7 @@ import { useGatewayContext } from './GatewayProvider';
  * The rules live in core/reviewPrompt.ts; this file only reads the clock,
  * storage and the store.
  *
- * iOS only until Pocketgate is listed on Google Play (core isAskMoment):
- * before that, Play has no listing to rate.
+ * iOS and Android (Pocketgate is on Google Play since 2026-12-16); never web.
  */
 
 const KEY = 'pocketgate.review';
@@ -123,9 +122,12 @@ export function useReviewPrompt(): void {
     });
   }, [chats, demo]);
 
-  // Ask on coming back to the app, if it opens on the chats list. Control
-  // Center, a permission dialog or the store sheet itself only make the app
-  // inactive; only a real return from the background counts.
+  // Ask on coming back to the app, if it opens on the chats list. On iOS,
+  // Control Center, a permission dialog or the store sheet only make the app
+  // inactive, so only a real return from the background counts. On Android the
+  // Play sheet and some system dialogs report background too; that can't ask
+  // twice (markAsked is saved before the sheet), but a dialog can count as a
+  // return.
   useEffect(() => {
     if (!chats) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
