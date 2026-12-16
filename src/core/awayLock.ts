@@ -41,6 +41,35 @@ export function lockOnReturn(s: Pick<PrivacySettings, 'lockAway'>, awayAt: numbe
   return now - awayAt >= AWAY_LOCK_MS;
 }
 
+/** True when stored text exists but is not a settings object: the lock may have been on, so it fails closed. */
+export function privacyUnreadable(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const o: unknown = JSON.parse(raw);
+    return typeof o !== 'object' || o === null || Array.isArray(o);
+  } catch {
+    return true;
+  }
+}
+
+export interface AwayClock {
+  /** Wall clock (counts device sleep, can be set back). */
+  wall: number;
+  /** Monotonic clock (never runs backwards, may not count device sleep). */
+  mono: number;
+}
+
+/**
+ * Locks when either clock says a minute or more passed (or ran backwards):
+ * the monotonic clock covers a wall clock set back, the wall clock covers a
+ * phone that slept while the monotonic clock stood still.
+ */
+export function lockAfterAway(s: Pick<PrivacySettings, 'lockAway'>, away: AwayClock | null, now: AwayClock): boolean {
+  if (!s.lockAway) return false;
+  if (away === null) return true;
+  return lockOnReturn(s, away.wall, now.wall) || lockOnReturn(s, away.mono, now.mono);
+}
+
 /** One unlock attempt: true only when the system says the check passed. */
 export function unlocked(authenticate: Authenticate): Promise<boolean> {
   return mayAllow(true, authenticate);

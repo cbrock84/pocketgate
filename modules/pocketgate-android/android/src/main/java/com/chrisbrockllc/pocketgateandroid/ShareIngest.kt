@@ -94,14 +94,19 @@ internal object ShareIngest {
     return mapOf("text" to p.text, "subject" to p.subject, "files" to files, "refused" to refused)
   }
 
-  /** True for an address served by one of Pocketgate's own providers (or with no authority at all). */
+  /**
+   * True for an address served by one of Pocketgate's own providers, with no
+   * authority, or with a user prefix ("0@host"): Android strips that prefix
+   * and could resolve it to an own provider, so it is refused outright.
+   */
   private fun ownAuthority(context: Context, uri: Uri): Boolean {
     val authority = uri.authority ?: return true
+    if (authority.contains('@')) return true
     val own = try {
       @Suppress("DEPRECATION")
       context.packageManager.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_PROVIDERS).providers
     } catch (e: Exception) { return true }
-    return own?.any { p -> p.authority?.split(";")?.contains(authority) == true } == true
+    return own?.any { p -> p.authority?.split(";")?.any { it.equals(authority, ignoreCase = true) } == true } == true
   }
 
   private fun displayName(context: Context, uri: Uri): String? =

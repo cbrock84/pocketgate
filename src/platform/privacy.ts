@@ -11,14 +11,20 @@ import { AppState, Platform } from 'react-native';
 
 import { setHideContent } from '../../modules/pocketgate-android';
 import { mayChangeLock, type LockChange } from '../core/allowLock';
-import { lockOnReturn, parsePrivacy, PRIVACY_OFF, serializePrivacy, unlocked, type PrivacySettings } from '../core/awayLock';
+import { lockAfterAway, parsePrivacy, privacyUnreadable, PRIVACY_OFF, serializePrivacy, unlocked, type AwayClock, type PrivacySettings } from '../core/awayLock';
 
 const KEY = 'pocketgate.privacy';
 let settings: PrivacySettings = PRIVACY_OFF;
 let locked = false;
-let awayAt: number | null = null;
-/** A clock that never runs backwards while the app runs (D133): a wall clock set back would skip the lock. */
-const monotonic = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
+let awayAt: AwayClock | null = null;
+/**
+ * Both clocks (D133): the monotonic one never runs backwards but may stand
+ * still while the phone sleeps; the wall clock counts sleep but can be set back.
+ */
+const clocks = (): AwayClock => ({
+  wall: Date.now(),
+  mono: typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now(),
+});
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
 
@@ -26,21 +32,23 @@ const notify = () => listeners.forEach((l) => l());
 export async function loadPrivacy(): Promise<void> {
   let unreadable = false;
   try {
-    settings = parsePrivacy(await AsyncStorage.getItem(KEY));
+    const raw = await AsyncStorage.getItem(KEY);
+    settings = parsePrivacy(raw);
+    unreadable = privacyUnreadable(raw);
   } catch {
     settings = PRIVACY_OFF;
     unreadable = true;
   }
   setHideContent(settings.hideInRecents);
   // Fails closed: a setting that could not be read may have been on.
-  locked = unreadable || lockOnReturn(settings, null, monotonic());
+  locked = unreadable || lockAfterAway(settings, null, clocks());
   notify();
 }
 
 AppState.addEventListener('change', (next) => {
-  if (next === 'background') awayAt = monotonic();
+  if (next === 'background') awayAt = clocks();
   else if (next === 'active') {
-    if (!locked && awayAt !== null && lockOnReturn(settings, awayAt, monotonic())) {
+    if (!locked && awayAt !== null && lockAfterAway(settings, awayAt, clocks())) {
       locked = true;
       notify();
     }
@@ -103,8 +111,12 @@ export function usePrivacy(): PrivacySettings {
   return useSyncExternalStore(subscribe, () => settings, () => settings);
 }
 
+/**
+ * Also true while still away past the minute: an alert button can reach the
+ * app before it comes back to the foreground and sets `locked`.
+ */
 export function isLocked(): boolean {
-  return locked;
+  return locked || (awayAt !== null && lockAfterAway(settings, awayAt, clocks()));
 }
 
 export function useLocked(): boolean {
