@@ -15,6 +15,7 @@
  * approval alerts again under its new key, so it never shows twice.
  */
 
+import { alertButtons, alertChoices, type AlertButton } from './alertButtons';
 import type { PendingApproval, PendingPrompt } from './chatStore';
 import { rowKey, waitingKey } from './multiGateway';
 
@@ -26,6 +27,12 @@ export interface ApprovalAlert {
   /** The gateway the approval waits on (a saved gateway's id, or 'demo'). */
   gatewayId: string;
   sessionId: string;
+  /** The approval or question the alert stands for, so a button acts on it and nothing else. */
+  itemId: string;
+  /** Deny, answers and a reply field (D73, D132); the platform shows them where it can. Never Allow. */
+  buttons: AlertButton[];
+  /** The answers the answer buttons stand for, checked again when one is pressed. */
+  choices?: string[];
   /** Alerts from one chat stack together (iOS thread, Android group). */
   thread: string;
   title: string;
@@ -65,6 +72,9 @@ export function alertFor(gatewayId: string, p: PendingApproval | PendingPrompt):
     replaces: legacyAlertKey(p),
     gatewayId,
     sessionId: p.sessionId,
+    itemId: p.itemId,
+    buttons: alertButtons(p),
+    ...(alertChoices(p) ? { choices: alertChoices(p) } : {}),
     thread: `chat:${rowKey(gatewayId, p.sessionId)}`,
     title: 'Your agent is waiting for you',
     body: 'approval' in p ? 'A command needs your approval before it runs.' : 'It has a question it cannot go on without.',

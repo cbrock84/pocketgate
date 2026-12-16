@@ -2,7 +2,7 @@ import { MenuView } from '@react-native-menu/menu';
 import * as Clipboard from 'expo-clipboard';
 import { router, Stack, useFocusEffect, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
-import { AccessibilityInfo, ActivityIndicator, Alert, Animated, findNodeHandle, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
+import { AccessibilityInfo, ActivityIndicator, Alert, Animated, BackHandler, findNodeHandle, FlatList, Platform, Pressable, RefreshControl, StyleSheet, Text, TextInput, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { prefetchOrder } from '../core/transcriptCache';
@@ -22,6 +22,7 @@ import {
   sheetHeldElsewhere,
   canOpenBeside,
   closeSecondary,
+  wideBack,
   cursorFollowsFocus,
   dismissApproval,
   dismissedIn,
@@ -56,7 +57,7 @@ import { sessionRowLabel } from '../core/uiRules';
 import { setAppearance, useAppearance } from '../platform/appearance';
 import { useKeyCommands } from '../platform/keyCommands';
 import { setListHidden, useListHidden } from '../platform/listHidden';
-import { onPendingQuick, takePendingQuick } from '../platform/quickActions';
+import { armVoiceFor, onPendingQuick, takePendingQuick } from '../platform/quickActions';
 import { useApprovalHost, useApprovalOwner, useChats, useGateway, useGatewayContext, useGatewayScope, useWatchedNeeds } from '../platform/GatewayProvider';
 import { setHostFilter, useHostFilter } from '../platform/hostFilter';
 import { useWatchedMarks } from '../platform/watchedMarks';
@@ -192,6 +193,22 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     (change: (s: SplitState) => SplitState) => setSplit((st) => keepSheetPane(st, change(st), sheetPaneRef.current)),
     [setSplit],
   );
+  // Android back on a wide window steps out one level at a time (D131): second chat, hidden list, open chat, then the app.
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !twoPane) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const step = wideBack({ split, listShown: showList, sheetUp: sheetPane !== null });
+      if (step === 'system') return false;
+      if (step === 'closeSecondary') changePanes(closeSecondary);
+      else if (step === 'showList') toggleList();
+      else {
+        setSplit(emptySplit(scope));
+        router.setParams({ open: undefined, title: undefined, scope: undefined });
+      }
+      return true;
+    });
+    return () => sub.remove();
+  }, [twoPane, split, showList, sheetPane, changePanes, toggleList, setSplit, scope]);
   const reduceMotion = useReduceMotion();
   const sidebarWidth = useRef(new Animated.Value(showList ? SIDEBAR_WIDTH : 0)).current;
   useEffect(() => {
@@ -254,6 +271,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   }, [copied]);
   // A Home Screen quick action's one-line answer, such as "Nothing needs you right now" (D96).
   const [quickNote, setQuickNote] = useState<string | null>(null);
+  // New chat by voice from the Android launcher (D136): a button, so the tap that starts the microphone is the person's.
+  const [voiceOffer, setVoiceOffer] = useState(false);
   useEffect(() => {
     if (!quickNote) return;
     const timer = setTimeout(() => setQuickNote(null), 2400);
@@ -428,13 +447,14 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   // One chat per press: a second tap, or Cmd+N held down, while the server answers must not create another.
   const creating = useRef(false);
   const [creatingChat, setCreatingChat] = useState(false);
-  async function newChat(beside = false) {
+  async function newChat(beside = false, voice = false) {
     if (creating.current) return;
     creating.current = true;
     setCreatingChat(true);
     try {
       const s = await gateway.createSession();
       haptic.light();
+      if (voice) armVoiceFor(s.id);
       const now = opener.current;
       if (beside) now.openChatBeside(s.id, 'New chat');
       else now.openChat(s.id, 'New chat');
@@ -570,6 +590,10 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     const q = takePendingQuick();
     if (!q) return;
     setQuery('');
+    if (q === 'new-chat-voice') {
+      setVoiceOffer(true);
+      return;
+    }
     if (q === 'new-chat') {
       setQuickNote('Tap New chat to start one.');
       // findNodeHandle throws on web.
@@ -868,6 +892,21 @@ function ChatsScreen({ scope }: { scope: string | null }) {
         <Text accessibilityLiveRegion="polite" style={styles.copied}>
           {quickNote}
         </Text>
+      ) : null}
+      {voiceOffer ? (
+        <View style={styles.voiceOffer}>
+          <Button
+            label="New chat by voice"
+            compact
+            busy={creatingChat}
+            accessibilityLabel={`${newChatLabel(across?.openMark ?? null)}, then start dictating`}
+            onPress={() => {
+              setVoiceOffer(false);
+              void newChat(false, true);
+            }}
+          />
+          <Button label="Not now" variant="secondary" compact onPress={() => setVoiceOffer(false)} />
+        </View>
       ) : null}
       {error ? (
         <Text accessibilityLiveRegion="polite" accessibilityRole="alert" style={styles.error}>
@@ -1635,5 +1674,6 @@ const useStyles = themed((t) =>
       color: t.text,
     },
   copied: { fontFamily: font.semibold, fontSize: 13, color: t.muted },
+  voiceOffer: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingVertical: 8 },
   }),
 );

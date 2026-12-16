@@ -9,6 +9,7 @@ import { approvalSheetKey, latchForApproval, latchPlacement, sheetCardLeft, type
 import { folderRow, type ApprovalFolder, type FolderRow } from '../core/chatFiles';
 import { revealHidden } from '../core/hiddenText';
 import { useKeyCommands } from '../platform/keyCommands';
+import { useLocked } from '../platform/privacy';
 import { haptic } from './haptics';
 import { useLayout } from './useLayout';
 
@@ -65,6 +66,7 @@ export function ApprovalSheet({ approval, sending, host, folder, home, chat, cha
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const reduceMotion = useReduceMotion();
+  const locked = useLocked();
   const layout = useLayout();
   const card = layout.cardSheet;
   const rise = useRef(new Animated.Value(0)).current;
@@ -202,7 +204,8 @@ export function ApprovalSheet({ approval, sending, host, folder, home, chat, cha
     Animated.spring(drag, { toValue: 0, velocity, ...(velocity ? flickSpring : settleSpring), useNativeDriver: true }).start();
   }
 
-  if (!shown) return null;
+  // Locked (D133): the sheet waits behind the cover and comes back once unlocked; it never sits above it.
+  if (!shown || locked) return null;
   const canAllow = shown.choices.includes('once');
   const revealed = shown.command ? revealHidden(shown.command) : null;
   const translateY = rise.interpolate({ inputRange: [0, 1], outputRange: card ? [24, 0] : [reduceMotion ? 0 : sheetHeight, 0] });

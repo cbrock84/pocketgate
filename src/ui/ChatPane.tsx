@@ -41,6 +41,7 @@ import { TaskList } from './TaskList';
 import { visibleTodos } from '../core/todos';
 import { confirmAllow } from '../platform/allowLock';
 import { pickFile, pickPhoto, type Picked } from '../platform/attachments';
+import { takeVoiceFor } from '../platform/quickActions';
 import { dictationAvailable, useDictation } from '../platform/dictation';
 import { useKeyCommands } from '../platform/keyCommands';
 import { useApprovalHost, useApprovalOwner, useChats, useGateway } from '../platform/GatewayProvider';
@@ -529,6 +530,13 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
       setFileError(got.reason);
     }
   };
+
+  // New chat by voice (D136): a chat the Chats list just made for it starts dictating once, on opening.
+  useEffect(() => {
+    if (dictationAvailable() && takeVoiceFor(id)) toggleDictation();
+    // Once per chat opened; toggleDictation reads the draft at that moment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
 
   const toggleDictation = () => {
     if (dictation.listening) return dictation.stop();

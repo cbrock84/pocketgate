@@ -32,6 +32,19 @@ export function onPendingQuick(listener: () => void): () => void {
   return handoff.subscribe(listener);
 }
 
+// New chat by voice (D136): the Chats list arms the chat it just created, and that chat's pane starts dictation
+// once, on opening. In memory only, and only from a tap in the app: a link can never turn the microphone on.
+let voiceFor: string | null = null;
+export function armVoiceFor(sessionId: string): void {
+  voiceFor = sessionId;
+}
+/** True once for the chat armed, so its pane starts dictating; false for any other chat or a second call. */
+export function takeVoiceFor(sessionId: string): boolean {
+  if (voiceFor !== sessionId) return false;
+  voiceFor = null;
+  return true;
+}
+
 function handlePending(): void {
   const action = shortcutAction(takeQuickAction());
   if (action) router.navigate({ pathname: '/quick', params: { a: action } });

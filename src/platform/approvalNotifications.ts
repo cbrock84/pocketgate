@@ -2,10 +2,62 @@ import * as Notifications from 'expo-notifications';
 import { router } from 'expo-router';
 import { AppState, Platform } from 'react-native';
 
-import { alertTapTarget, ApprovalAlerts, type AlertSink } from '../core/approvalAlerts';
+import { alertButtonPlan } from '../core/alertButtons';
+import { alertTapTarget, ApprovalAlerts, type ApprovalAlert, type AlertSink } from '../core/approvalAlerts';
 import type { ChatStore } from '../core/chatStore';
+import { clearNeedsYouSnapshot, setNeedsYouSnapshot } from '../../modules/pocketgate-android';
 
-const CHANNEL = 'approvals';
+// The Needs-you widget's figure (D138): the badge's count and when it was last true. Written on every change and
+// again as the app leaves the foreground, so its "as of" time is the last moment the app knew.
+let widgetCount: number | null = null;
+function writeWidget(count: number | null): void {
+  if (Platform.OS !== 'android') return;
+  widgetCount = count;
+  if (count === null) clearNeedsYouSnapshot();
+  else setNeedsYouSnapshot(count, new Date());
+}
+
+/**
+ * Android channels, one per kind of alert (D132), so each can be silenced or
+ * hidden from the Lock Screen in the system's settings on its own. Only Needs
+ * you exists today; Reply finished and Jobs get their own channels when the
+ * app itself raises those alerts (they come from ntfy or Pushover now, D59).
+ * 1.3 and earlier posted to one channel named Approvals: it is removed, so the
+ * list in Settings matches what the app sends.
+ */
+const CHANNEL = 'needs-you';
+const OLD_CHANNELS = ['approvals'];
+
+async function ensureChannels(): Promise<void> {
+  if (Platform.OS !== 'android') return;
+  await Notifications.setNotificationChannelAsync(CHANNEL, {
+    name: 'Needs you',
+    description: 'An approval or a question your agent is waiting on.',
+    importance: Notifications.AndroidImportance.HIGH,
+    // The alert names no command (D12, D74); a device set to hide sensitive content shows only that something waits.
+    lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+  });
+  for (const id of OLD_CHANNELS) await Notifications.deleteNotificationChannelAsync(id).catch(() => undefined);
+}
+
+/** One category per alert carrying buttons (Android, D132): its answers are its own. */
+const categoryFor = (key: string) => `pg.${key.replace(/[^A-Za-z0-9_.-]/g, '_')}`;
+
+async function setButtons(alert: ApprovalAlert): Promise<string | undefined> {
+  if (Platform.OS !== 'android' || alert.buttons.length === 0) return undefined;
+  const id = categoryFor(alert.key);
+  await Notifications.setNotificationCategoryAsync(
+    id,
+    alert.buttons.map((b) => ({
+      identifier: b.id,
+      buttonTitle: b.title,
+      ...(b.reply ? { textInput: { submitButtonTitle: 'Send', placeholder: 'Reply to your agent' } } : {}),
+      // Every button opens the app, so a locked phone asks to be unlocked first, and the action runs on the open gateway.
+      options: { opensAppToForeground: true },
+    })),
+  );
+  return id;
+}
 
 // Alerts are only ever sent from the background, so one that lands while the
 // app is in front has nothing to add to what is already on screen.
@@ -30,12 +82,7 @@ export async function askForAlertsOnce(): Promise<void> {
   try {
     const current = await Notifications.getPermissionsAsync();
     if (current.status !== 'undetermined') return;
-    if (Platform.OS === 'android') {
-      await Notifications.setNotificationChannelAsync(CHANNEL, {
-        name: 'Approvals',
-        importance: Notifications.AndroidImportance.HIGH,
-      });
-    }
+    await ensureChannels();
     await Notifications.requestPermissionsAsync({ ios: { allowAlert: true, allowSound: true, allowBadge: true } });
   } catch {
     // No permission means no alerts; the app still works.
@@ -44,18 +91,32 @@ export async function askForAlertsOnce(): Promise<void> {
 
 const sink: AlertSink = {
   show(alert) {
-    void Notifications.scheduleNotificationAsync({
-      identifier: alert.key,
-      // threadIdentifier stacks one chat's alerts: an iOS thread, an Android group.
-      content: { title: alert.title, body: alert.body, data: { sessionId: alert.sessionId, gatewayId: alert.gatewayId }, sound: true, threadIdentifier: alert.thread },
-      trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
-    }).catch(() => undefined);
+    void setButtons(alert)
+      .catch(() => undefined)
+      .then((categoryIdentifier) =>
+        Notifications.scheduleNotificationAsync({
+          identifier: alert.key,
+          // threadIdentifier stacks one chat's alerts: an iOS thread, an Android group.
+          content: {
+            title: alert.title,
+            body: alert.body,
+            data: { sessionId: alert.sessionId, gatewayId: alert.gatewayId, itemId: alert.itemId, ...(alert.choices ? { choices: alert.choices } : {}) },
+            sound: true,
+            threadIdentifier: alert.thread,
+            ...(categoryIdentifier ? { categoryIdentifier } : {}),
+          },
+          trigger: Platform.OS === 'android' ? { channelId: CHANNEL } : null,
+        }),
+      )
+      .catch(() => undefined);
   },
   clear(key) {
     void Notifications.dismissNotificationAsync(key).catch(() => undefined);
+    if (Platform.OS === 'android') void Notifications.deleteNotificationCategoryAsync(categoryFor(key)).catch(() => undefined);
   },
   badge(count) {
     void Notifications.setBadgeCountAsync(count).catch(() => undefined);
+    writeWidget(count);
   },
 };
 
@@ -70,7 +131,22 @@ function openChat(
   openGatewayId: string,
   savedIds: () => readonly string[],
   currentPath: () => string,
+  chats?: ChatStore,
 ) {
+  // A button (D132): Deny or an answer, sent only for what still waits on this gateway; then the chat opens as for a tap.
+  const action = response?.actionIdentifier;
+  if (chats && response && action && action !== Notifications.DEFAULT_ACTION_IDENTIFIER) {
+    const plan = alertButtonPlan({
+      data: response.notification.request.content.data,
+      action,
+      text: response.userText,
+      openGatewayId,
+      pending: [...chats.pendingApprovals(), ...chats.pendingPrompts()],
+    });
+    if (plan.kind === 'deny') void chats.resolve(plan.sessionId, plan.itemId, 'deny').catch(() => undefined);
+    else if (plan.kind === 'answer') void chats.answer(plan.sessionId, plan.itemId, plan.answer).catch(() => undefined);
+    void Notifications.dismissNotificationAsync(response.notification.request.identifier).catch(() => undefined);
+  }
   const target = alertTapTarget(response?.notification.request.content.data, openGatewayId, savedIds());
   if (target.kind === 'ignore') return;
   if (target.kind === 'switch') {
@@ -102,16 +178,18 @@ export function startApprovalAlerts(
 
   const appState = AppState.addEventListener('change', (next) => {
     alerts.setForeground(next === 'active');
+    if (next === 'background' && widgetCount !== null) writeWidget(widgetCount);
     // Back in front, the chat itself shows what is waiting.
     if (next === 'active') void Notifications.dismissAllNotificationsAsync().catch(() => undefined);
   });
-  const tapped = Notifications.addNotificationResponseReceivedListener((response) => openChat(response, gatewayId, savedIds, currentPath));
+  void ensureChannels().catch(() => undefined);
+  const tapped = Notifications.addNotificationResponseReceivedListener((response) => openChat(response, gatewayId, savedIds, currentPath, chats));
   // A tap that launched the app arrived before this listener existed. Take it once.
   try {
     const first = Notifications.getLastNotificationResponse();
     if (first) {
       Notifications.clearLastNotificationResponse();
-      openChat(first, gatewayId, savedIds, currentPath);
+      openChat(first, gatewayId, savedIds, currentPath, chats);
     }
   } catch {
     // Not available on this platform; the chat list still shows what is waiting.
@@ -123,6 +201,8 @@ export function startApprovalAlerts(
     // alerts come down too; a new open alerts again for anything still waiting once in the background.
     alerts.takeDown();
     void Notifications.setBadgeCountAsync(0).catch(() => undefined);
+    // Signed out or switched: the widget says to open the app rather than show a figure from a closed gateway.
+    writeWidget(null);
     appState.remove();
     tapped.remove();
   };

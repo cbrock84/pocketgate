@@ -448,3 +448,20 @@ export function listHiddenNow(saved: boolean, splitHidden: boolean | null): bool
 export function splitPaneLabel(side: PaneSide, focused: boolean, title: string): string {
   return [side === 'primary' ? 'Left chat' : 'Right chat', title.trim() || 'Chat', focused ? 'focused' : null].filter(Boolean).join(', ');
 }
+
+/** What Android's back does on a wide window (At home on Android, D131). */
+export type WideBack = 'system' | 'closeSecondary' | 'showList' | 'closeChat';
+
+/**
+ * Back on a wide window steps out of the list-detail layout one level at a
+ * time, the way a phone's back leaves a chat: the second chat, then a hidden
+ * list comes back, then the open chat closes, then the system takes over
+ * (leaves the app). While an approval sheet is up, back belongs to the sheet,
+ * which only ever puts the decision off: back never allows or denies.
+ */
+export function wideBack(o: { split: SplitState; listShown: boolean; sheetUp: boolean }): WideBack {
+  if (o.sheetUp) return 'system';
+  if (o.split.secondary !== null) return 'closeSecondary';
+  if (o.split.primary === null) return 'system';
+  return o.listShown ? 'closeChat' : 'showList';
+}

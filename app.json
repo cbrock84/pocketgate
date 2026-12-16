@@ -73,7 +73,7 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false,
+      "predictiveBackGestureEnabled": true,
       "allowBackup": false,
       "blockedPermissions": [
         "android.permission.SYSTEM_ALERT_WINDOW",
@@ -103,6 +103,7 @@
       "expo-notifications",
       "./plugins/withAndroidNoMlKit",
       "./plugins/withQuickActions",
+      "./plugins/withShareTarget",
       [
         "expo-camera",
         {
@@ -148,7 +149,8 @@
           "supportsBackgroundPlayback": false,
           "supportsPictureInPicture": false
         }
-      ]
+      ],
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true
