@@ -28,6 +28,7 @@ export default function GatewayProviders() {
       {demo ? <DemoNote /> : null}
       {rows.status === 'loading' ? <Loading label="Loading providers" /> : null}
       {rows.status === 'error' ? <Notice title="Couldn’t load providers" body={rows.message} /> : null}
+      {rows.status === 'ok' && rows.staleError ? <Notice title="This list is out of date" body={rows.staleError} /> : null}
       {rows.status === 'ok' && !list ? <NotServed what="providers" /> : null}
       {list && list.length === 0 ? <Text style={styles.small}>No providers are set up on this gateway.</Text> : null}
       {ready.length > 0 ? (

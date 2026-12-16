@@ -105,7 +105,7 @@ describe('parseProviders', () => {
 describe('parseLimits', () => {
   it('reads usage windows, per-account windows, a spent plan gauge and a rate limit', () => {
     const l = parseLimits(OPTIONS);
-    expect(l.windows).toContainEqual({ provider: 'anthropic', providerName: 'Anthropic', label: 'Weekly', usedPercent: 86.4, resetsAt: NOW + 50 * 3600_000, account: null });
+    expect(l.windows).toContainEqual({ provider: 'anthropic', providerName: 'Anthropic', label: 'Weekly', usedPercent: 86.4, resetsAt: NOW + 50 * 3600_000, account: null, accountIndex: null });
     expect(l.windows).toContainEqual(expect.objectContaining({ provider: 'codex', usedPercent: 95, account: 'work' }));
     expect(l.windows).toContainEqual(expect.objectContaining({ provider: 'nous', label: 'Today', usedPercent: 100, resetsAt: NOW + 3600_000 }));
     expect(l.limited).toEqual([{ provider: 'groq', providerName: 'Groq', resetsAt: NOW + 3600_000, reason: 'rate-limit' }]);
@@ -140,6 +140,22 @@ describe('parseLimits', () => {
     expect(JSON.stringify(l)).not.toContain('example.com');
   });
 
+  it('never gives a fallback name that another account really has as its label', () => {
+    const row = {
+      slug: 'codex', name: 'Codex', models: ['m'],
+      usage: { accounts: [
+        { id: 'a', label: 'Account 2', windows: [{ label: 'Weekly', used_percent: 10 }] },
+        { id: 'b', windows: [{ label: 'Weekly', used_percent: 100 }] },
+        { id: 'c', label: 'Account 3', windows: [{ label: 'Weekly', used_percent: 20 }] },
+      ] },
+    };
+    const l = parseLimits({ providers: [row] });
+    expect(l.windows.map((w) => w.account)).toEqual(['Account 2', 'Account 4', 'Account 3']);
+    expect(l.windows.map((w) => w.accountIndex)).toEqual([0, 1, 2]);
+    // One full account among three: Hermes rotates, so the chat is not near.
+    expect(nearLimit(l)).toBeNull();
+  });
+
   it('does not count a plan gauge twice when usage windows carry it', () => {
     const row = { ...OPTIONS.providers[5]!, usage: { windows: [{ label: 'Today', used_percent: 40, resets_at: inHours(1) }] } };
     expect(parseLimits({ providers: [row] }).windows).toHaveLength(1);
@@ -152,7 +168,7 @@ describe('parseLimits', () => {
 
 describe('nearLimit (the context ring dot)', () => {
   const at = (usedPercent: number, provider = 'p'): PlanLimits => ({
-    windows: [{ provider, providerName: 'P', label: 'Weekly', usedPercent, resetsAt: NOW + 86400_000, account: null }],
+    windows: [{ provider, providerName: 'P', label: 'Weekly', usedPercent, resetsAt: NOW + 86400_000, account: null, accountIndex: null }],
     limited: [],
   });
 
@@ -165,7 +181,7 @@ describe('nearLimit (the context ring dot)', () => {
 
   it('counts a pooled provider only when every account with windows is past the threshold', () => {
     const pool = (...used: number[]): PlanLimits => ({
-      windows: used.map((u, i) => ({ provider: 'codex', providerName: 'Codex', label: 'Weekly', usedPercent: u, resetsAt: null, account: `Account ${i + 1}` })),
+      windows: used.map((u, i) => ({ provider: 'codex', providerName: 'Codex', label: 'Weekly', usedPercent: u, resetsAt: null, account: `Account ${i + 1}`, accountIndex: i })),
       limited: [],
     });
     // One full account: Hermes rotates to the other, so the chat is not near.
@@ -176,6 +192,15 @@ describe('nearLimit (the context ring dot)', () => {
     const mixed = pool(90, 10);
     mixed.windows.push({ ...mixed.windows[1]!, label: '5-hour', usedPercent: 95 });
     expect(nearLimit(mixed)).toMatchObject({ usedPercent: 90 });
+  });
+
+  it('tells pooled accounts apart by index, not by the name shown', () => {
+    const same: PlanLimits = {
+      windows: [100, 10].map((u, i) => ({ provider: 'codex', providerName: 'Codex', label: 'Weekly', usedPercent: u, resetsAt: null, account: 'Account 2', accountIndex: i })),
+      limited: [],
+    };
+    // Merged by name, the 100% account would stand for both and the pool would read as near.
+    expect(nearLimit(same)).toBeNull();
   });
 
   it('shows no dot when nothing is reported', () => {

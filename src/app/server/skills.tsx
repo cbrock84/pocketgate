@@ -26,6 +26,7 @@ export default function GatewaySkills() {
       {demo ? <DemoNote /> : null}
       {rows.status === 'loading' ? <Loading label="Loading skills" /> : null}
       {rows.status === 'error' ? <Notice title="Couldn’t load skills" body={rows.message} /> : null}
+      {rows.status === 'ok' && rows.staleError ? <Notice title="This list is out of date" body={rows.staleError} /> : null}
       {rows.status === 'ok' && !list ? <NotServed what="skills" /> : null}
       {list ? <Text style={styles.small}>{list.length === 0 ? 'No skills on this gateway.' : `${on} of ${list.length} on.`}</Text> : null}
       {[...groups.entries()].map(([category, skills]) => (

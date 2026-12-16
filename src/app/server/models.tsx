@@ -22,6 +22,7 @@ export default function GatewayModels() {
       {demo ? <DemoNote /> : null}
       {view.status === 'loading' ? <Loading label="Loading models" /> : null}
       {view.status === 'error' ? <Notice title="Couldn’t load models" body={view.message} /> : null}
+      {view.status === 'ok' && view.staleError ? <Notice title="This list is out of date" body={view.staleError} /> : null}
       {view.status === 'ok' && !v ? <NotServed what="models" /> : null}
       {v ? (
         <Card title="New chats use">

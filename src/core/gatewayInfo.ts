@@ -134,9 +134,16 @@ export interface PlanWindow {
   /**
    * Which of a pooled provider's accounts this is (usage.accounts), null for a
    * provider with one. The account's own label, or "Account 2" when it has none,
-   * repeats another's, or looks like an email address (never shown).
+   * repeats another's, or looks like an email address (never shown). A fallback
+   * name never takes a label another account really has. For display only:
+   * `accountIndex` is the identity.
    */
   account: string | null;
+  /**
+   * The account's position in usage.accounts, null for a provider with one.
+   * Unique per provider, unlike a name: what tells accounts apart (nearLimit, list keys).
+   */
+  accountIndex: number | null;
 }
 
 /** Why a provider cannot run now: a rate limit the gateway is waiting out, or a plan paused at the provider. */
@@ -267,20 +274,33 @@ export function parseLimits(body: unknown): PlanLimits {
   for (const r of optionRows(body)) {
     const base = { provider: r.slug, providerName: r.name };
     const usage = obj(r.raw.usage);
-    const wire = (w: unknown, account: string | null) => {
+    const wire = (w: unknown, account: string | null, accountIndex: number | null) => {
       const o = obj(w);
       const used = num(o.used_percent);
       if (used === null) return;
-      windows.push({ ...base, label: str(o.label) ?? 'Plan', usedPercent: Math.max(0, Math.min(100, used)), resetsAt: timeOf(o.resets_at), account });
+      windows.push({ ...base, label: str(o.label) ?? 'Plan', usedPercent: Math.max(0, Math.min(100, used)), resetsAt: timeOf(o.resets_at), account, accountIndex });
     };
-    for (const w of arr(usage.windows)) wire(w, null);
+    for (const w of arr(usage.windows)) wire(w, null, null);
+    const accounts = arr(usage.accounts).map((a) => obj(a));
+    // Each shown label keeps its first account; the rest get "Account N", skipping any N a real label holds.
+    const kept = new Map<number, string>();
     const names = new Set<string>();
-    arr(usage.accounts).forEach((a, i) => {
-      const acct = obj(a);
+    accounts.forEach((acct, i) => {
       const label = str(acct.label);
-      const name = label && !EMAIL_RE.test(label) && !names.has(label) ? label : `Account ${i + 1}`;
-      names.add(name);
-      for (const w of arr(acct.windows)) wire(w, name);
+      if (label && !EMAIL_RE.test(label) && !names.has(label)) {
+        kept.set(i, label);
+        names.add(label);
+      }
+    });
+    accounts.forEach((acct, i) => {
+      let name = kept.get(i);
+      if (name === undefined) {
+        let n = i + 1;
+        while (names.has(`Account ${n}`)) n++;
+        name = `Account ${n}`;
+        names.add(name);
+      }
+      for (const w of arr(acct.windows)) wire(w, name, i);
     });
     // A window plan's gauges (Nous) ride in usage.windows too, except when an allowance is
     // already spent (inventory.py _attach_nous_plan_usage): read the gauges only then.
@@ -295,6 +315,7 @@ export function parseLimits(body: unknown): PlanLimits {
           usedPercent: Math.round(Math.max(0, Math.min(1, 1 - left)) * 10000) / 100,
           resetsAt: timeOf(o.resets_at_ms),
           account: null,
+          accountIndex: null,
         });
       }
     }
@@ -524,16 +545,17 @@ export function nearLimit(limits: PlanLimits | null, opts: { activeProvider?: st
   }
   const candidates: PlanWindow[] = [];
   // Per provider, per account: each account's fullest window.
-  const pooled = new Map<string, Map<string, PlanWindow>>();
+  // Keyed by accountIndex, never by name: two accounts may be shown alike.
+  const pooled = new Map<string, Map<number, PlanWindow>>();
   for (const w of limits.windows) {
     if (!mine(w.provider)) continue;
-    if (w.account === null) {
+    if (w.accountIndex === null) {
       if (isNear(w.usedPercent, threshold)) candidates.push(w);
       continue;
     }
-    const accounts = pooled.get(w.provider) ?? new Map<string, PlanWindow>();
-    const prev = accounts.get(w.account);
-    if (!prev || w.usedPercent > prev.usedPercent) accounts.set(w.account, w);
+    const accounts = pooled.get(w.provider) ?? new Map<number, PlanWindow>();
+    const prev = accounts.get(w.accountIndex);
+    if (!prev || w.usedPercent > prev.usedPercent) accounts.set(w.accountIndex, w);
     pooled.set(w.provider, accounts);
   }
   for (const accounts of pooled.values()) {

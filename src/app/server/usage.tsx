@@ -46,7 +46,7 @@ export default function ServerUsage() {
           ))}
           {plan.windows.map((w) => (
             <ShareRow
-              key={`${w.provider}-${w.account ?? ''}-${w.label}`}
+              key={`${w.provider}-${w.accountIndex ?? ''}-${w.label}`}
               label={`${w.providerName} · ${w.label}${w.account ? ` (${w.account})` : ''}`}
               value={`${windowLine(w, now)}${isNear(w.usedPercent) ? ' · near' : ''}`}
               share={w.usedPercent / 100}

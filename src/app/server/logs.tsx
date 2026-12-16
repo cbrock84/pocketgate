@@ -31,6 +31,7 @@ export default function GatewayLogs() {
       )}
       {view.status === 'loading' ? <Loading label="Loading logs" /> : null}
       {view.status === 'error' ? <Notice title="Couldn’t load logs" body={view.message} /> : null}
+      {view.status === 'ok' && view.staleError ? <Notice title="These logs are out of date" body={view.staleError} /> : null}
       {v && v.lines.length === 0 ? <Text style={styles.small}>No lines at this level.</Text> : null}
       {v && v.lines.length > 0 ? (
         <Card>
