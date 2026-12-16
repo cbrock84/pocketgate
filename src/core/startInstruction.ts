@@ -168,10 +168,20 @@ export function startLine(status: StartStatus): string {
   }
 }
 
+/**
+ * Whether Hermes's inbound step reads this typed text as a "/" command (`gateway/platforms/event.py` `_command_text`):
+ * leading whitespace (Python's, which takes \x1c-\x1f and \x85 too) and leading `@image:`, `@file:` or `@url:` lines
+ * are dropped first. Errs toward a command: Hermes may still refuse the name, and withholding is the safe side.
+ */
+export function startsAsCommand(text: string): boolean {
+  const strip = (s: string) => s.replace(/^[\s\x1c-\x1f\x85]+/, '');
+  return strip(strip(text).replace(/^(?:@(?:image|file|url):[^\n]*(?:\n|$))+/i, '')).startsWith('/');
+}
+
 /** The note's extra line while the newest message went without the instruction (D148). */
 export function skippedLine(reason: SkipReason): string {
   return reason === 'command'
-    ? 'Not sent with your last message: it was a / command.'
+    ? 'Not sent with your last message: it started with “/”.'
     : 'Not sent with your last message: it had an image or PDF attached.';
 }
 

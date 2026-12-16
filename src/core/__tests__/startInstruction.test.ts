@@ -377,7 +377,7 @@ describe('a message with an image or PDF (QC on PR 57)', () => {
   });
 
   it('sends a gateway session no api_text with a "/" command, whose rewrite api_text would replace (QC round 2)', async () => {
-    for (const typed of ['/skill review the diff', '  /queue later']) {
+    for (const typed of ['/skill review the diff', '  /queue later', '@file:/a.txt\n/skill go', '\x1c/plan x']) {
       const { server, submitted } = gatewaySession();
       const { events, on } = collect();
       await client(server).sendMessage('s', typed, on, [], { instruction: 'Be brief.' }).done;
@@ -395,7 +395,7 @@ describe('a message with an image or PDF (QC on PR 57)', () => {
     let s = beginChat(setInstruction(emptyStarts, 'Be brief.'), 'c');
     s = skipStart(s, 'c', 'command');
     expect(startOf(readSavedStarts(JSON.parse(writeSavedStarts(s))), 'c')?.skipped).toBe('command');
-    expect(skippedLine('command')).toBe('Not sent with your last message: it was a / command.');
+    expect(skippedLine('command')).toBe('Not sent with your last message: it started with “/”.');
     // The first build wrote `true`, when an image or PDF was the only reason.
     const old = { v: 2, instruction: '', texts: ['x'], chats: [['c', { t: 0, status: 'sent', skipped: true }]] };
     expect(readSavedStarts(old).chats[0]![1].skipped).toBe('attachment');
