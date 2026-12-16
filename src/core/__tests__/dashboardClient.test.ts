@@ -151,6 +151,8 @@ describe('dashboard client (D11)', () => {
       { type: 'assistant.delta', runId: 'rt-1', delta: 'there' },
       { type: 'assistant.completed', runId: 'rt-1', content: 'Hi there' },
       { type: 'run.terminal', runId: 'rt-1', status: 'completed' },
+      // D147: the submit's own answer; this fake server sends the turn's events before it.
+      { type: 'prompt.accepted' },
       { type: 'done' },
     ]);
   });
@@ -318,7 +320,7 @@ describe('dashboard client (D11)', () => {
     const { events, on } = collect();
     await client(server).sendMessage('s', 'x', on).done;
     expect(server.sockets).toHaveLength(2);
-    expect(events).toContainEqual({ type: 'error', message: expect.stringMatching(/session token/) });
+    expect(events).toContainEqual({ type: 'error', message: expect.stringMatching(/session token/), refused: true });
   });
 
   it('reports a refused token without retrying', async () => {

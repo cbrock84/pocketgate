@@ -5,6 +5,9 @@ import { DashboardClient } from '../dashboardClient';
 import type { FetchLike } from '../hermesClient';
 import type { SocketLike } from '../rpcSocket';
 
+/** A handler's result that sends no answer: the call reached the server and its reply was lost. */
+export const NO_ANSWER = Symbol('no answer');
+
 type Handler = (params: Record<string, unknown>, sock: FakeSocket) => unknown;
 
 export class FakeSocket implements SocketLike {
@@ -39,6 +42,8 @@ export class FakeSocket implements SocketLike {
         if (extra && extra.length) return this.push({ jsonrpc: '2.0', id, error: { code: 4001, message: `unknown keys: ${extra.join(', ')}` } });
         try {
           const result = handler((frame.params ?? {}) as Record<string, unknown>, this);
+          // The call reached the server, whose answer never comes back (a lost reply).
+          if (result === NO_ANSWER) return;
           this.push({ jsonrpc: '2.0', id, result });
         } catch (e) {
           const data = (e as { data?: Record<string, unknown> }).data;

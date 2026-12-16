@@ -41,6 +41,8 @@ async function reconnecting() {
   store.send('c', 'first');
   const turn = turns[0]!;
   turn.emit({ type: 'run.started', runId: 'r1' });
+  // The gateway took the first message before the connection dropped (D147).
+  turn.emit({ type: 'prompt.accepted' });
   turn.emit({ type: 'connection', state: 'reconnecting' });
   return { store, turns, turn };
 }
@@ -181,6 +183,7 @@ describe('a message held for the reconnect', () => {
     turn.end();
     await flush();
     expect(sentTexts(turns)).toEqual(['first', 'queued first']);
+    turns[1]!.emit({ type: 'prompt.accepted' });
     turns[1]!.emit({ type: 'done' });
     turns[1]!.end();
     await flush();

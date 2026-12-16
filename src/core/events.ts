@@ -65,6 +65,8 @@ export type TerminalStatus = 'completed' | 'failed' | 'cancelled' | 'interrupted
 
 export type ChatEvent =
   | { type: 'run.started'; runId: string; sessionId?: string }
+  /** The gateway answered the submit: it has the prompt (D147). Said by the client, never parsed from a frame. */
+  | { type: 'prompt.accepted' }
   | { type: 'assistant.delta'; runId?: string; delta: string }
   | { type: 'assistant.commentary'; runId?: string; text: string; alreadyStreamed: boolean }
   | { type: 'assistant.reasoning'; runId?: string; delta: string }
@@ -101,7 +103,8 @@ export type ChatEvent =
       /** The gateway's own refusal code (`error_surface.code`), e.g. `cron_session_read_only` (D145). */
       code?: string;
     }
-  | { type: 'error'; message: string }
+  /** `refused`: the gateway answered and turned the request down (D147), not a connection that dropped. */
+  | { type: 'error'; message: string; refused?: true }
   /** Events were missed (expired or truncated backlog): the stored transcript is the record. */
   | { type: 'history.reload' }
   /** The stream dropped and is retrying, or came back. Lets the screen say so instead of going quiet. */

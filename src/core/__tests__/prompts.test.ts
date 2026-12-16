@@ -302,7 +302,7 @@ describe('models and files', () => {
     const { events, on } = collect();
     await client(server).sendMessage('stored-1', 'look', on, [{ kind: 'image', name: 'a.jpg', mime: 'image/jpeg', base64: 'AAAA', bytes: 3 }]).done;
     expect(submitted).toBe(false);
-    expect(events).toContainEqual({ type: 'error', message: 'image too large' });
+    expect(events).toContainEqual({ type: 'error', message: 'image too large', refused: true });
   });
 
   it('keeps each tool call’s arguments and output, cut when very long', async () => {

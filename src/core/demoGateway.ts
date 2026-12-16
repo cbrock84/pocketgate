@@ -163,6 +163,8 @@ export class DemoGateway implements Gateway {
   private nextId = 1;
   private pending = new Map<string, (choice: ApprovalChoice) => void>();
   private cancels = new Map<string, () => void>();
+  /** Prompt ids already taken (D147): a resend of one adds nothing, as a Hermes gateway session drops it. */
+  private readonly submitted = new Set<string>();
   readonly server: ServerSource;
   readonly hostAlerts: HostAlertsSource;
   private asked = new Map<string, (answer: PromptAnswer) => void>();
@@ -436,9 +438,19 @@ export class DemoGateway implements Gateway {
     text: string,
     onEvent: (event: ChatEvent) => void,
     attachments?: readonly Attachment[],
-    options?: { truncateBeforeRowId?: number },
+    options?: { truncateBeforeRowId?: number; submissionId?: string },
   ): StreamHandle {
     const session = this.find(sessionId);
+    if (options?.submissionId !== undefined) {
+      if (this.submitted.has(options.submissionId)) {
+        // Already here: nothing is added or run again; the stored chat is the record.
+        onEvent({ type: 'prompt.accepted' });
+        onEvent({ type: 'history.reload' });
+        onEvent({ type: 'done' });
+        return { done: Promise.resolve(), abort: () => undefined };
+      }
+      this.submitted.add(options.submissionId);
+    }
     // Demo row ids are 1-based message positions (see locateTurn above).
     if (options?.truncateBeforeRowId !== undefined) session.messages = session.messages.slice(0, options.truncateBeforeRowId - 1);
     const runId = `demo-run-${this.nextId++}`;
@@ -497,6 +509,7 @@ export class DemoGateway implements Gateway {
     const run = async () => {
       let answer: string;
       onEvent({ type: 'run.started', runId, sessionId });
+      onEvent({ type: 'prompt.accepted' });
       // The wait line a real gateway sends while the model thinks.
       onEvent({ type: 'status', runId, line: 'Thinking' });
       try {
@@ -606,6 +619,11 @@ export class DemoGateway implements Gateway {
     };
 
     return { done: run(), abort: cancel };
+  }
+
+  /** Demo mode drops a prompt id it already has (D147). */
+  repeatSafe(): boolean {
+    return true;
   }
 
   async stopRun(runId: string): Promise<void> {

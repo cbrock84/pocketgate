@@ -24,7 +24,7 @@ export type PromptStatus = 'pending' | 'sending' | 'answered' | 'skipped' | 'exp
 
 export type ChatItem =
   | { kind: 'user'; id: string; text: string; attachments?: string[]; /** Sent into a running turn (steer), not as a new message. */ steer?: true }
-  | { kind: 'assistant'; id: string; text: string; streaming: boolean; runId?: string }
+  | { kind: 'assistant'; id: string; text: string; streaming: boolean; runId?: string; /** A "/" command's printed output, not a reply. */ command?: true }
   /** The model's reasoning before a reply, shown folded. */
   | { kind: 'reasoning'; id: string; text: string; streaming: boolean }
   | {
@@ -73,6 +73,8 @@ export interface ChatState {
 
 export type LocalAction =
   | { type: 'local.send'; text: string; attachments?: string[] }
+  /** Resend a message already shown (D147): the run starts again under its existing row, which is not added twice. */
+  | { type: 'local.resend' }
   | { type: 'local.steered'; text: string }
   | { type: 'local.note'; text: string; tone?: 'info' | 'error' }
   | { type: 'local.command'; text: string }
@@ -162,6 +164,9 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         busy: true,
       };
 
+    case 'local.resend':
+      return { ...state, busy: true };
+
     case 'local.steered':
       // A note into the running turn: shown where it was sent, and the run carries on.
       return withItem(state, (id) => ({ kind: 'user', id, text: action.text, steer: true }));
@@ -175,7 +180,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
 
     case 'local.commandOutput':
       // What the gateway printed. Shown on this phone only; Hermes keeps no transcript row for it.
-      return withItem(state, (id) => ({ kind: 'assistant', id, text: action.text, streaming: false }));
+      return withItem(state, (id) => ({ kind: 'assistant', id, text: action.text, streaming: false, command: true }));
 
     case 'local.history':
       // Ids never go back: the approval sheet keys its folder reading and its "decide later" set by
@@ -398,6 +403,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
       return state.reconnecting === reconnecting ? state : { ...state, reconnecting };
     }
 
+    case 'prompt.accepted':
     case 'unknown':
       return state;
   }

@@ -94,7 +94,7 @@ describe('HermesClient', () => {
     await client.sendMessage('s 1', 'hello', (e) => events.push(e)).done;
     expect(calls[1]?.url).toBe('https://h:8642/api/sessions/s%201/chat/stream');
     expect(JSON.parse(calls[1]?.init.body ?? '{}')).toEqual({ message: 'hello' });
-    expect(events.map((e) => e.type)).toEqual(['run.started', 'assistant.delta', 'run.terminal', 'done', 'done']);
+    expect(events.map((e) => e.type)).toEqual(['prompt.accepted', 'run.started', 'assistant.delta', 'run.terminal', 'done', 'done']);
   });
 
   it('reports a stream that closed before a terminal event', async () => {
@@ -165,6 +165,54 @@ describe('HermesClient runs transport (D9)', () => {
     return { calls, client };
   }
 
+  const caps = (runsIdempotency: unknown) => (call: Call) =>
+    call.url.endsWith('/v1/capabilities') ? jsonRes(200, { features: { runs_idempotency: runsIdempotency } }) : undefined;
+
+  it('sends a prompt id as its Idempotency-Key, the same on a resend, and calls a resend safe once the server says it keeps the key (D147)', async () => {
+    const done = () => streamRes([frame(0, { event: 'run.completed', run_id: 'r1' })]);
+    const { calls, client } = runsFake([done, done], caps({ supported: true, durable: true, retention_seconds: 86400 }));
+    expect(client.repeatSafe()).toBe(false);
+    await client.sendMessage('s', 'x', () => undefined, [], { submissionId: 'pg-prompt-7' }).done;
+    await client.sendMessage('s', 'x', () => undefined, [], { submissionId: 'pg-prompt-7' }).done;
+    const posts = calls.filter((c) => c.init.method === 'POST');
+    expect(posts.map((c) => c.init.headers['Idempotency-Key'])).toEqual(['pg-prompt-7', 'pg-prompt-7']);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(client.repeatSafe()).toBe(true);
+  });
+
+  it('never calls a resend safe on a server with /v1/runs that does not report runs_idempotency (QC 3)', async () => {
+    const done = () => streamRes([frame(0, { event: 'run.completed', run_id: 'r1' })]);
+    for (const extra of [caps(undefined), caps({ supported: false }), caps(true), undefined]) {
+      const { client } = runsFake([done], extra);
+      await client.sendMessage('s', 'x', () => undefined, [], { submissionId: 'pg-prompt-7' }).done;
+      await new Promise((r) => setTimeout(r, 0));
+      expect(client.repeatSafe()).toBe(false);
+    }
+  });
+
+  it('marks an HTTP refusal of the message as refused, and a dropped connection not (QC 7)', async () => {
+    const refused = runsFake([], (call) => (call.url.endsWith('/v1/runs') ? jsonRes(400, { error: { message: 'bad input' } }) : undefined));
+    const a: ChatEvent[] = [];
+    await refused.client.sendMessage('s', 'x', (e) => a.push(e)).done;
+    expect(a.find((e) => e.type === 'error')).toMatchObject({ refused: true });
+    const dropped = runsFake([], (call) => {
+      if (call.url.endsWith('/v1/runs')) throw new Error('network down');
+      return undefined;
+    });
+    const b: ChatEvent[] = [];
+    await dropped.client.sendMessage('s', 'x', (e) => b.push(e)).done;
+    expect(b.find((e) => e.type === 'error')).not.toHaveProperty('refused');
+  });
+
+  it('does not call a proxy timeout or server error a refusal (QC round 2)', async () => {
+    for (const status of [408, 502, 504]) {
+      const proxied = runsFake([], (call) => (call.url.endsWith('/v1/runs') ? jsonRes(status, { error: { message: 'upstream' } }) : undefined));
+      const events: ChatEvent[] = [];
+      await proxied.client.sendMessage('s', 'x', (e) => events.push(e)).done;
+      expect(events.find((e) => e.type === 'error')).not.toHaveProperty('refused');
+    }
+  });
+
   it('starts a run with the session id and an idempotency key, then streams its events', async () => {
     const { calls, client } = runsFake([
       () =>
@@ -181,8 +229,8 @@ describe('HermesClient runs transport (D9)', () => {
     expect(JSON.parse(calls[0]?.init.body ?? '{}')).toEqual({ input: 'hello', session_id: 's 1' });
     expect(calls[0]?.init.headers['Idempotency-Key']).toMatch(/\S{8,}/);
     expect(calls[1]?.url).toBe('https://h:8642/v1/runs/r1/events');
-    expect(events.map((e) => e.type)).toEqual(['run.started', 'assistant.delta', 'assistant.completed', 'run.terminal', 'done']);
-    expect(events[2]).toMatchObject({ content: 'Hi there' });
+    expect(events.map((e) => e.type)).toEqual(['prompt.accepted', 'run.started', 'assistant.delta', 'assistant.completed', 'run.terminal', 'done']);
+    expect(events[3]).toMatchObject({ content: 'Hi there' });
   });
 
   it('carries the server error of a failed run to the transcript instead of an empty reply', async () => {
@@ -230,6 +278,7 @@ describe('HermesClient runs transport (D9)', () => {
     const events: ChatEvent[] = [];
     await client.sendMessage('s', 'x', (e) => events.push(e)).done;
     expect(events.map((e) => (e.type === 'connection' ? `connection:${e.state}` : e.type))).toEqual([
+      'prompt.accepted',
       'run.started',
       'connection:reconnecting',
       'connection:live',
@@ -261,7 +310,7 @@ describe('HermesClient runs transport (D9)', () => {
     const events: ChatEvent[] = [];
     await client.sendMessage('s', 'x', (e) => events.push(e)).done;
     expect(polls).toBe(2);
-    expect(events.map((e) => e.type)).toEqual(['run.started', 'assistant.completed', 'run.terminal', 'history.reload', 'done']);
+    expect(events.map((e) => e.type)).toEqual(['prompt.accepted', 'run.started', 'assistant.completed', 'run.terminal', 'history.reload', 'done']);
   });
 
   it('surfaces a waiting approval from run status while polling', async () => {

@@ -13,8 +13,21 @@ import { ChatMarks, type MarksStore } from './chatMarks';
 import { ChatSeen, type SeenStore } from './chatSeen';
 import { JOB_READ_ONLY_CODE, JobRows } from './jobInbox';
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
-import type { Attachment, CompressResult, Gateway, SessionSummary, StreamHandle } from './gateway';
+import type { Attachment, CompressResult, Gateway, HistoryMessage, SessionSummary, StreamHandle } from './gateway';
 import { chatReducer, historyToItems, initialChatState, type ChatAction, type ChatState } from './transcript';
+import { MAX_ATTACHMENTS } from './attachmentRules';
+import {
+  arrivedIn,
+  deliveryActions,
+  deliveryLine,
+  deliveryState,
+  newSubmissionId,
+  NO_REPLY_MS,
+  TOOK_IT,
+  type DeliveryActions,
+  type DeliveryState,
+  type SentPrompt,
+} from './deliveryCheck';
 import { MAX_CACHED_CHATS, REFRESH_HINT_MS, reconcileItems } from './transcriptCache';
 
 
@@ -45,6 +58,20 @@ export interface DraftStore {
   load(): Promise<Record<string, string>>;
   save(drafts: Record<string, string>): void;
 }
+
+/** What the chat says about its last sent prompt (D147). */
+export interface Delivery {
+  state: DeliveryState;
+  line: string;
+  actions: DeliveryActions;
+  /** The prompt's text, for the notice and the Resend confirm. */
+  text: string;
+  /** The gateway is known to drop a resent copy it already has. */
+  repeatSafe: boolean;
+}
+
+/** What Check found (D147). It never sends anything. */
+export type CheckOutcome = 'arrived' | 'replied' | 'missing' | 'failed' | 'none';
 
 /** A few messages may wait behind a turn; more than that is a new plan, not a queue. */
 export const MAX_QUEUED = 5;
@@ -78,6 +105,11 @@ export class ChatStore {
   /** Chats whose held message has seen the connection come back. */
   private readonly heldReconnected = new Set<string>();
   private readonly heldTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Each chat's last sent prompt, until the gateway shows it took it (D147). Memory only. Nothing here resends by itself. */
+  private readonly sent = new Map<string, SentPrompt>();
+  /** The stream each of those prompts went out on, so its end is told from another stream's. */
+  private readonly sentHandles = new Map<string, StreamHandle>();
+  private readonly quietTimers = new Map<string, ReturnType<typeof setTimeout>>();
   /** Chats on screen now, counted per pane: never forgotten from memory while shown. */
   private readonly onScreen = new Map<string, number>();
   /** Bumped whenever a chat gains rows here, so a transcript read started before then is dropped. */
@@ -395,6 +427,8 @@ export class ChatStore {
     let reload = false;
     const handle = this.gateway.attach(sessionId, (event) => {
       if (event.type === 'history.reload') reload = true;
+      // D147: a run here that shows the gateway took a prompt answers the one with no reply (its submit's answer was lost).
+      if (TOOK_IT.has(event.type) && this.sent.has(sessionId)) this.forgetSent(sessionId);
       this.dispatch(sessionId, event);
     });
     this.own(sessionId, handle, () => reload);
@@ -413,6 +447,8 @@ export class ChatStore {
       this.sending.delete(sessionId);
       this.waitingElsewhere.delete(sessionId);
       if (this.disposed) return;
+      // D147: the prompt this stream carried, if the gateway never showed it took it, now has no reply.
+      const unconfirmed = this.endSent(sessionId, handle);
       this.emit();
       // Decided now, before a reload resets how the run ended.
       const heldMayGo = this.heldMayGo(sessionId);
@@ -420,10 +456,13 @@ export class ChatStore {
       const next = () => {
         if (this.disposed) return;
         if (this.held.has(sessionId)) {
-          if (heldMayGo && !this.waitingOn(sessionId)) this.sendHeld(sessionId);
+          // Not after a prompt the gateway never showed it took: the held one would go behind a message that may be lost.
+          if (heldMayGo && !this.waitingOn(sessionId) && !unconfirmed) this.sendHeld(sessionId);
           else this.returnHeld(sessionId);
         }
-        if (!this.get(sessionId).busy) this.sendQueued(sessionId);
+        // Messages queued behind a prompt that may not have arrived don't go after it: they wait in the message box.
+        if (unconfirmed) this.returnQueued(sessionId);
+        else if (!this.get(sessionId).busy) this.sendQueued(sessionId);
       };
       // Events were missed while away: the stored transcript has what happened. Queued messages go after it.
       if (needsReload()) void this.load(sessionId).then(next);
@@ -439,6 +478,9 @@ export class ChatStore {
     const before = this.get(sessionId);
     const wasBusy = before.busy;
     this.chats.set(sessionId, chatReducer(before, action));
+    // D147: the chat runs again after a send with no reply ended: the gateway had something to run.
+    const unanswered = this.sent.get(sessionId);
+    if (unanswered?.ended && this.get(sessionId).busy) unanswered.ranAfter = true;
     // A read that started before these rows arrived must not replace them.
     if (action.type !== 'local.history' && this.get(sessionId).items !== before.items) this.bump(sessionId);
     if (!this.recent.has(sessionId)) this.touch(sessionId);
@@ -756,6 +798,7 @@ export class ChatStore {
     try {
       const messages = await this.gateway.getMessages(sessionId);
       if (this.disposed) return;
+      this.noteArrival(sessionId, messages);
       const hadError = this.loadErrors.delete(sessionId);
       if (underLive) {
         if (this.loaded.has(sessionId)) return;
@@ -881,19 +924,215 @@ export class ChatStore {
     this.touch(sessionId);
     this.bump(sessionId);
     this.dispatch(sessionId, { type: 'local.send', text: display ?? trimmed, attachments: files.map((f) => f.name) });
-    this.sending.set(sessionId, trimmed);
+    const itemId = this.get(sessionId).items.at(-1)?.id ?? '';
+    const shown = display ?? trimmed;
+    this.transmit(sessionId, { itemId, text: trimmed, shown, files, submissionId: newSubmissionId(), sentAt: Date.now(), took: false, ended: false });
+    return true;
+  }
+
+  /** Send one prompt, and follow whether the gateway takes it (D147). The only place a prompt record goes out. */
+  private transmit(sessionId: string, record: SentPrompt): void {
+    this.clearQuiet(sessionId);
+    this.sent.set(sessionId, record);
+    this.sending.set(sessionId, record.text);
     let reload = false;
     const handle = this.gateway.sendMessage(
       sessionId,
-      trimmed,
+      record.text,
       (event) => {
         if (event.type === 'history.reload') reload = true;
+        if (TOOK_IT.has(event.type) && this.sent.get(sessionId) === record) this.forgetSent(sessionId);
+        // The gateway answered and turned it down: said as such, never as a message that may be lost.
+        if (event.type === 'error' && event.refused && this.sent.get(sessionId) === record) record.endedBy = 'refused';
         this.dispatch(sessionId, event);
       },
-      files,
+      record.files,
+      { submissionId: record.submissionId },
     );
+    // A gateway that answered at once (demo mode) has already settled it.
+    if (this.sent.get(sessionId) === record) {
+      this.sentHandles.set(sessionId, handle);
+      // Past the threshold with nothing back, the chat says so (and offers Check only, while the send may still land).
+      this.quietTimers.set(
+        sessionId,
+        setTimeout(() => {
+          this.quietTimers.delete(sessionId);
+          if (!this.disposed && this.sent.get(sessionId) === record) this.emit();
+        }, NO_REPLY_MS),
+      );
+    }
     this.own(sessionId, handle, () => reload);
+  }
+
+  private clearQuiet(sessionId: string): void {
+    const timer = this.quietTimers.get(sessionId);
+    if (timer !== undefined) clearTimeout(timer);
+    this.quietTimers.delete(sessionId);
+  }
+
+  private forgetSent(sessionId: string): void {
+    this.sent.delete(sessionId);
+    this.sentHandles.delete(sessionId);
+    this.clearQuiet(sessionId);
+  }
+
+  /**
+   * A read of the stored chat (an open, a reload after missed events, a refresh) that holds a prompt with
+   * no reply: it arrived, so the notice goes (D147). Errs toward arrived, as Check does. Sends nothing.
+   */
+  private noteArrival(sessionId: string, messages: readonly HistoryMessage[]): void {
+    const record = this.sent.get(sessionId);
+    if (!record || !record.ended || record.check === 'checking') return;
+    if (!arrivedIn(messages, record).arrived) return;
+    this.forgetSent(sessionId);
+    this.emit();
+  }
+
+  /** The agent answered after the prompt's row: a reply or a step, which only a run of it puts there. */
+  private repliedAfter(sessionId: string, record: SentPrompt): boolean {
+    const items = this.get(sessionId).items;
+    const at = items.findIndex((i) => i.id === record.itemId);
+    if (at < 0) return false;
+    // A "/" command's printed output is this phone's, not the agent's: it says nothing about the prompt (Codex P2).
+    return items.slice(at + 1).some((i) => (i.kind === 'assistant' && !i.command && i.text.trim() !== '') || i.kind === 'tool');
+  }
+
+  /** The stream a prompt went out on closed: true when the gateway never showed it took that prompt. */
+  private endSent(sessionId: string, handle: StreamHandle): boolean {
+    if (this.sentHandles.get(sessionId) !== handle) return false;
+    this.sentHandles.delete(sessionId);
+    this.clearQuiet(sessionId);
+    const record = this.sent.get(sessionId);
+    if (!record || record.took) return false;
+    record.ended = true;
     return true;
+  }
+
+  /** Queued messages back into the message box, in front of what is typed there. Never sent. */
+  private returnQueued(sessionId: string): void {
+    const waiting = this.queued(sessionId);
+    if (waiting.length === 0) return;
+    this.queues.delete(sessionId);
+    this.setDraft(sessionId, [...waiting, this.draft(sessionId)].filter((t) => t !== '').join('\n\n'));
+    this.emit();
+  }
+
+  /** What the chat says about its last sent prompt (D147). */
+  delivery(sessionId: string, now: number = Date.now()): Delivery {
+    const record = this.sent.get(sessionId);
+    const state = this.stateOf(sessionId, record, now);
+    return {
+      state,
+      line: deliveryLine(state, record),
+      actions: deliveryActions(state, record),
+      text: record?.shown ?? '',
+      repeatSafe: this.gateway.repeatSafe?.(sessionId, record?.submissionId) === true,
+    };
+  }
+
+  private stateOf(sessionId: string, record: SentPrompt | undefined, now: number = Date.now()): DeliveryState {
+    return deliveryState(record, this.get(sessionId).busy, now, record !== undefined && this.repliedAfter(sessionId, record));
+  }
+
+  /**
+   * Check (D147): read the chat back from the gateway and look for the prompt. **Sends nothing**: only
+   * `getMessages`, then, when it arrived with no reply yet, `resync` to watch a run the gateway has for it.
+   * Arrived: the notice goes, and the chat shows what the gateway has (the reply, if there is one).
+   */
+  async checkDelivery(sessionId: string): Promise<CheckOutcome> {
+    const record = this.sent.get(sessionId);
+    if (!record || this.disposed) return 'none';
+    if (!deliveryActions(this.stateOf(sessionId, record), record).check) return 'none';
+    record.check = 'checking';
+    record.checkError = undefined;
+    this.emit();
+    let messages;
+    try {
+      messages = await this.gateway.getMessages(sessionId);
+    } catch (e) {
+      if (this.disposed || this.sent.get(sessionId) !== record) return 'none';
+      record.check = 'failed';
+      record.checkError = (e as Error).message;
+      this.emit();
+      return 'failed';
+    }
+    if (this.disposed || this.sent.get(sessionId) !== record) return 'none';
+    const found = arrivedIn(messages, record);
+    if (!found.arrived) {
+      record.check = 'missing';
+      this.emit();
+      return 'missing';
+    }
+    this.forgetSent(sessionId);
+    // Nothing running here: show the stored chat, the prompt and any reply with it.
+    if (!this.streams.has(sessionId) && !this.get(sessionId).busy) {
+      this.loaded.add(sessionId);
+      this.dispatch(sessionId, { type: 'local.history', items: reconcileItems(this.get(sessionId).items, historyToItems(messages)) });
+    } else this.emit();
+    // It arrived and the agent hasn't answered yet: watch its run, if the gateway has one.
+    if (!found.replied) void this.resync();
+    return found.replied ? 'replied' : 'arrived';
+  }
+
+  /**
+   * Resend (D147), only from the person's confirm: the same text, files and prompt id, once. Refused unless
+   * the send ended with no reply and nothing runs in the chat. The message keeps its one row.
+   */
+  resendUnconfirmed(sessionId: string): boolean {
+    const record = this.sent.get(sessionId);
+    if (!record || this.disposed || this.streams.has(sessionId) || this.jobRows.has(sessionId)) return false;
+    if (!deliveryActions(this.stateOf(sessionId, record), record).resend) return false;
+    this.loaded.add(sessionId);
+    this.touch(sessionId);
+    this.bump(sessionId);
+    let itemId = record.itemId;
+    if (this.get(sessionId).items.some((i) => i.id === itemId)) this.dispatch(sessionId, { type: 'local.resend' });
+    else {
+      // The chat was read again since and the row went with it: show the message once more.
+      this.dispatch(sessionId, { type: 'local.send', text: record.text, attachments: record.files.map((f) => f.name) });
+      itemId = this.get(sessionId).items.at(-1)?.id ?? itemId;
+    }
+    this.transmit(sessionId, {
+      ...record,
+      itemId,
+      sentAt: Date.now(),
+      took: false,
+      ended: false,
+      endedBy: undefined,
+      ranAfter: undefined,
+      check: undefined,
+      checkError: undefined,
+    });
+    // A replayed first copy may be queued or still running where this stream can't see it (an
+    // admission_conflict, an unknown status): once it ends, ask the gateway for a run to watch. Only attaches.
+    const handle = this.streams.get(sessionId);
+    const watch = () => {
+      if (!this.disposed) void this.resync();
+    };
+    handle?.done.then(watch, watch);
+    return true;
+  }
+
+  /**
+   * Edit (D147): what the person typed (a /command as typed, not its expansion) back to the caller for the
+   * message box, and its files back with the picked ones, up to the limit; a note names any left out.
+   * Nothing is sent, and the notice goes.
+   */
+  takeBackUnconfirmed(sessionId: string): string | undefined {
+    const record = this.sent.get(sessionId);
+    if (!record || !deliveryActions(this.stateOf(sessionId, record), record).edit) return undefined;
+    this.forgetSent(sessionId);
+    const all = [...record.files, ...this.files(sessionId)];
+    const files = all.slice(0, MAX_ATTACHMENTS);
+    if (files.length > 0) this.pendingFiles.set(sessionId, files);
+    const left = all.slice(MAX_ATTACHMENTS).map((f) => f.name);
+    if (left.length > 0) {
+      // Never dropped silently: the person hears which files did not come back.
+      const names = left.length === 1 ? left[0] : `${left.slice(0, -1).join(', ')} and ${left.at(-1)}`;
+      this.dispatch(sessionId, { type: 'local.note', text: `Left out ${names}: a message takes up to four files.` });
+    }
+    this.emit();
+    return record.shown;
   }
 
   /**
@@ -1035,6 +1274,9 @@ export class ChatStore {
       this.setDraft(sessionId, [...held, this.draft(sessionId)].filter((t) => t !== '').join('\n\n'));
       this.emit();
     }
+    // D147: the person's own Stop, before the gateway confirmed the prompt, is said as such.
+    const record = this.sent.get(sessionId);
+    if (record && !record.ended) record.endedBy = 'stopped';
     const state = this.get(sessionId);
     const runId = state.runId;
     // With the connection down there is nobody to ask: stop watching, so the composer unlocks now.
@@ -1095,6 +1337,10 @@ export class ChatStore {
     // Forget gateway and a gateway switch drop every transcript held in memory.
     for (const timer of this.heldTimers.values()) clearTimeout(timer);
     this.heldTimers.clear();
+    for (const timer of this.quietTimers.values()) clearTimeout(timer);
+    this.quietTimers.clear();
+    this.sent.clear();
+    this.sentHandles.clear();
     this.held.clear();
     this.heldReconnected.clear();
     this.chats.clear();

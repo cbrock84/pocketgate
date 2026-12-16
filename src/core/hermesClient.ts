@@ -210,6 +210,14 @@ function refusal(err: HermesError): HermesError {
   return err;
 }
 
+/**
+ * The gateway answered the request with a client error: a refusal (D147). A 408 or any 5xx, often from a proxy in
+ * front of the gateway, may come after the run started, so it is not called a refusal.
+ */
+function refusedBy(e: unknown): boolean {
+  return e instanceof HermesError && e.status !== undefined && e.status >= 400 && e.status < 500 && e.status !== 408;
+}
+
 function messageOf(e: unknown): string {
   return e instanceof HermesError ? e.message : `Connection lost: ${(e as Error).message}`;
 }
@@ -280,6 +288,7 @@ export class HermesClient implements Gateway {
     } catch (e) {
       return { ok: false, features: {}, missing: [], message: (e as Error).message };
     }
+    this.noteCapabilities(caps);
     const features: Record<string, boolean> = {};
     for (const [k, v] of Object.entries(asObject(caps.features))) {
       if (typeof v === 'boolean') features[k] = v;
@@ -332,10 +341,46 @@ export class HermesClient implements Gateway {
     return data.map(toHistoryMessage).filter((m): m is HistoryMessage => m !== null);
   }
 
-  sendMessage(sessionId: string, text: string, onEvent: (event: ChatEvent) => void): StreamHandle {
+  /** Whether this gateway's API server takes `POST /v1/runs` (D147); null until a send says. */
+  private runsRoute: boolean | null = null;
+  /**
+   * Whether `GET /v1/capabilities` reports `features.runs_idempotency.supported` (D147): Hermes 1.0's
+   * API server keeps a run's `Idempotency-Key` and answers a repeat with the run it already made
+   * (gateway/platforms/api_server.py `_handle_capabilities`, api_server_runs.py `_idempotency_capabilities`).
+   * A server with `/v1/runs` and no such report may start a second run. Null until read.
+   */
+  private runsIdempotent: boolean | null = null;
+  private probingIdempotency: Promise<void> | null = null;
+
+  private noteCapabilities(caps: Json): void {
+    this.runsIdempotent = asObject(asObject(caps.features).runs_idempotency).supported === true;
+  }
+
+  /** Read the capabilities once, after the first run this client starts. Never throws. */
+  private probeIdempotency(): void {
+    if (this.runsIdempotent !== null || this.probingIdempotency) return;
+    this.probingIdempotency = this.request('GET', '/v1/capabilities').then(
+      (caps) => this.noteCapabilities(asObject(caps)),
+      () => {
+        // Unknown: a resend is not called safe, and a later run asks again.
+        this.probingIdempotency = null;
+      },
+    );
+  }
+
+  sendMessage(
+    sessionId: string,
+    text: string,
+    onEvent: (event: ChatEvent) => void,
+    _attachments?: readonly unknown[],
+    options?: { submissionId?: string },
+  ): StreamHandle {
     const controller = new AbortController();
     const waker = new Waker();
-    const done = this.runTurn(sessionId, text, onEvent, controller.signal, waker);
+    const done = this.runTurn(sessionId, text, onEvent, controller.signal, waker, options?.submissionId).finally(() => {
+      // Asked after the turn, so it never holds up the reply: whether a resend here is safe (D147).
+      if (this.runsRoute === true) this.probeIdempotency();
+    });
     return {
       done,
       abort: () => {
@@ -344,6 +389,11 @@ export class HermesClient implements Gateway {
       },
       wake: () => waker.wake(),
     };
+  }
+
+  /** A resend goes to `POST /v1/runs` with the same `Idempotency-Key`; the session stream keeps none. */
+  repeatSafe(): boolean {
+    return this.runsRoute === true && this.runsIdempotent === true;
   }
 
   private delay(failures: number): number {
@@ -362,22 +412,29 @@ export class HermesClient implements Gateway {
     onEvent: (event: ChatEvent) => void,
     signal: AbortSignal,
     waker: Waker,
+    submissionId?: string,
   ): Promise<void> {
     let runId: string;
     try {
       const res = await this.fetchImpl(`${this.baseUrl}/v1/runs`, {
         method: 'POST',
-        headers: this.headers({ 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey() }),
+        // D147: the prompt's own id, the same on a resend, so the API server answers a repeat with the run it already made.
+        headers: this.headers({ 'Content-Type': 'application/json', 'Idempotency-Key': submissionId ?? idempotencyKey() }),
         body: JSON.stringify({ input: text, session_id: sessionId }),
         signal,
       });
-      if (res.status === 404 || res.status === 405) return this.stream(sessionId, text, onEvent, signal);
+      if (res.status === 404 || res.status === 405) {
+        this.runsRoute = false;
+        return this.stream(sessionId, text, onEvent, signal);
+      }
+      this.runsRoute = true;
       if (!res.ok) throw refusal(await errorFrom(res, `The gateway refused the message (HTTP ${res.status}).`));
       const id = str(asObject(JSON.parse((await res.text()) || '{}')).run_id);
       if (!id) throw new HermesError('The gateway accepted the message but did not return a run id.');
       runId = id;
+      onEvent({ type: 'prompt.accepted' });
     } catch (e) {
-      if (!signal.aborted) onEvent({ type: 'error', message: messageOf(e) });
+      if (!signal.aborted) onEvent({ type: 'error', message: messageOf(e), ...(refusedBy(e) ? { refused: true as const } : {}) });
       onEvent({ type: 'done' });
       return;
     }
@@ -520,6 +577,7 @@ export class HermesClient implements Gateway {
       if (!res.ok) {
         throw refusal(await errorFrom(res, `The gateway refused the message (HTTP ${res.status}).`));
       }
+      emit({ type: 'prompt.accepted' });
       if (!res.body) throw new HermesError('The gateway response has no stream body.');
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -538,7 +596,11 @@ export class HermesClient implements Gateway {
         emit({ type: 'done' });
         return;
       }
-      emit({ type: 'error', message: e instanceof HermesError ? e.message : `Connection lost: ${(e as Error).message}` });
+      emit({
+        type: 'error',
+        message: e instanceof HermesError ? e.message : `Connection lost: ${(e as Error).message}`,
+        ...(refusedBy(e) ? { refused: true as const } : {}),
+      });
     }
   }
 

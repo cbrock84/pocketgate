@@ -344,7 +344,12 @@ interface Submit {
   attachments: readonly Attachment[];
   /** Replace from here: Hermes cuts the chat before this stored user row (destructive; confirmed by the person). */
   truncateBeforeRowId?: number;
+  /** The prompt's own id (D147), sent as `submission_id` where the gateway keeps it; the same on a resend. */
+  submissionId?: string;
 }
+
+/** Prompts whose staging is remembered for a resend (D147). */
+const STAGED_PROMPTS = 16;
 
 /** How long a folder change waits after Hermes schedules an interrupted reply to continue (it waits up to 120 s). */
 const CONTINUE_HOLD_MS = 150_000;
@@ -369,6 +374,13 @@ export class DashboardClient implements Gateway {
   private readonly eventPrompts = new Map<string, { sessionId: string; kind: PromptKind }>();
   /** Stored session id to the runtime id the server gave it, for calls outside a turn. */
   private readonly runtimeIds = new Map<string, string>();
+  /**
+   * D147: where each prompt id's files were staged before its submit went out, and the file references
+   * that came back. Hermes keeps staged images per connection and, on that connection, replays a repeated
+   * id's first admission (gateway/session_controls.py `submission`, `submit`); a new connection starts
+   * with nothing staged (`_release`). Bounded: only the last few prompts can be resent.
+   */
+  private readonly stagedFor = new Map<string, { socket: RpcSocket; refs: string[]; images: boolean; noId?: boolean }>();
   /**
    * Hermes 1.0 gateway sessions (`dashboard.sessions: gateway`): prompts carry a `prompt_id` and are
    * answered with `approval.respond` / `clarify.respond` naming the run's execution generation.
@@ -1578,9 +1590,32 @@ export class DashboardClient implements Gateway {
     text: string,
     onEvent: (event: ChatEvent) => void,
     attachments?: readonly Attachment[],
-    options?: { truncateBeforeRowId?: number },
+    options?: { truncateBeforeRowId?: number; submissionId?: string },
   ): StreamHandle {
-    return this.watchTurn(sessionId, { text, attachments: attachments ?? [], truncateBeforeRowId: options?.truncateBeforeRowId }, onEvent);
+    return this.watchTurn(
+      sessionId,
+      { text, attachments: attachments ?? [], truncateBeforeRowId: options?.truncateBeforeRowId, submissionId: options?.submissionId },
+      onEvent,
+    );
+  }
+
+  /**
+   * A gateway session (Hermes 1.0's default relay, D86) admits a prompt once per sign-in, chat and
+   * `submission_id`: the same id again returns the admission it already made (gateway/session_authority.py,
+   * persistence/sqlite/authority/_admission_store.py). A legacy in-process dashboard refuses the unknown key
+   * (tui_gateway/contracts/base.py `extra="forbid"`), so the id is sent only to a gateway session, and only
+   * there is a resend safe. Known once this chat has been resumed on this connection.
+   */
+  repeatSafe(sessionId: string, submissionId?: string): boolean {
+    const known = this.runtimeIds.get(sessionId);
+    if (known === undefined || !this.generations.has(known)) return false;
+    // Images staged on a connection that has since closed go again without the id (see the submit): a second copy is possible.
+    const staged = submissionId !== undefined ? this.stagedFor.get(submissionId) : undefined;
+    return !(staged?.noId || (staged?.images && !this.sameConnection(staged.socket)));
+  }
+
+  private sameConnection(socket: RpcSocket): boolean {
+    return socket === this.socket && !socket.closed;
   }
 
   /** Watch a run this app did not start, or lost when it was closed. Ends at once when nothing is running. */
@@ -1683,6 +1718,8 @@ export class DashboardClient implements Gateway {
       }
       onEvent({ type: 'run.started', runId: runtimeId, sessionId: storedId });
 
+      // Ends the current watch at once, as a detach does (D147: a resend the gateway already had).
+      let endWatch = () => undefined as void;
       // Settled by message.complete, or by the socket closing.
       const watch = (s: RpcSocket) =>
         new Promise<'complete' | 'closed'>((resolve) => {
@@ -1712,22 +1749,77 @@ export class DashboardClient implements Gateway {
             offRequest();
             offClose();
           };
-          setDetach(() => {
+          endWatch = () => {
             cleanup();
             resolve('closed');
-          });
+          };
+          setDetach(endWatch);
         });
 
       const firstWatch = watch(socket);
       if (submit) {
-        const refs = await this.upload(socket, runtimeId, submit.attachments);
+        // D147: the gateway's idempotency key, only where it is known (a legacy dashboard refuses an unknown key).
+        const key = submit.submissionId && this.generations.has(runtimeId) ? submit.submissionId : undefined;
+        let sid = key;
+        const before = key ? this.stagedFor.get(key) : undefined;
+        const staged = (a: Attachment) => a.kind === 'image' || a.kind === 'pdf';
+        const images = submit.attachments.some(staged);
+        let refs: string[];
+        if (before && before.socket === socket) {
+          // A resend on the connection the first copy's files were staged on: Hermes replays the first
+          // admission's images, or still holds them if it never admitted it. Staging them again would
+          // leave the new copies for the next prompt.
+          refs = before.refs;
+          if (before.noId) {
+            // An earlier resend went without the id (below), so this one does too. Without an id there is no
+            // replay: if that copy was admitted it used its images, so they go again rather than the resend
+            // arriving without them (Codex P2). The confirm already warned of a second copy.
+            sid = undefined;
+            if (before.images) await this.upload(socket, runtimeId, submit.attachments.filter(staged));
+          }
+        } else if (before) {
+          // A new connection staged nothing yet: images go again. A text file's reference names a file the
+          // gateway keeps, so the text stays the same. Without the id, since a conflict (the first copy
+          // is there) would strand the new images for the next prompt; the confirm warned of a second copy.
+          await this.upload(socket, runtimeId, submit.attachments.filter(staged));
+          refs = before.refs;
+          if (before.images) sid = undefined;
+        } else refs = await this.upload(socket, runtimeId, submit.attachments);
         const text = refs.length > 0 ? [submit.text, ...refs].filter((part) => part !== '').join('\n') : submit.text;
         if (submit.truncateBeforeRowId !== undefined && this.generations.has(runtimeId)) {
           throw new HermesError('Replace from here isn’t available on this gateway’s session setup. Send the edit as a new chat instead.');
         }
         const cut =
           submit.truncateBeforeRowId !== undefined ? { truncate_before_row_id: submit.truncateBeforeRowId, confirm_truncate: true } : {};
-        await socket.call('prompt.submit', { session_id: runtimeId, text, ...cut });
+        const id = sid ? { submission_id: sid } : {};
+        if (key && !sid) {
+          // Remember the new connection's staging, so a second resend on it stages nothing again (QC round 2).
+          this.stagedFor.delete(key);
+          this.stagedFor.set(key, { socket, refs, images, noId: true });
+        }
+        if (sid) {
+          this.stagedFor.delete(sid);
+          this.stagedFor.set(sid, { socket, refs, images });
+          while (this.stagedFor.size > STAGED_PROMPTS) this.stagedFor.delete(this.stagedFor.keys().next().value!);
+        }
+        let status: string | undefined;
+        try {
+          status = str(obj(await socket.call('prompt.submit', { session_id: runtimeId, text, ...cut, ...id })).status);
+        } catch (e) {
+          // The same id with another payload: the first copy is the one on the gateway, in a state not said.
+          if (!sid || !(e instanceof RpcError) || refusalReason(e.data, e.message) !== 'admission_conflict') throw e;
+          status = 'conflict';
+        }
+        // The gateway answered the submit: it has the prompt, whatever happens to this socket next.
+        onEvent({ type: 'prompt.accepted' });
+        if (sid && (status === 'terminal' || status === 'unknown' || status === 'conflict')) {
+          // A resend answered with the first copy: settled, or in a state this stream can't follow. No events
+          // are sure to come, so this watch ends now; the stored chat has what happened, and the chat store
+          // asks the gateway for a run to watch after a resend (a first copy still queued or running).
+          finished = true;
+          stale = true;
+          endWatch();
+        }
       } else {
         const partial = str(obj(resumed.inflight).assistant);
         if (partial) onEvent({ type: 'assistant.delta', runId: runtimeId, delta: partial });
@@ -1789,7 +1881,9 @@ export class DashboardClient implements Gateway {
         outcome = await next;
       }
     } catch (e) {
-      if (!isStopped()) onEvent({ type: 'error', message: (e as Error).message });
+      // D147: an answer that turns the request down is a refusal, not a connection that may have lost the prompt.
+      const refused = e instanceof RpcError || e instanceof RpcRefused || e instanceof SignInExpired;
+      if (!isStopped()) onEvent({ type: 'error', message: (e as Error).message, ...(refused ? { refused: true as const } : {}) });
     }
     if (stale) onEvent({ type: 'history.reload' });
     onEvent({ type: 'done' });
