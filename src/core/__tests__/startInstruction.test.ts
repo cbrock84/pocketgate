@@ -1,0 +1,296 @@
+/**
+ * A starting instruction per gateway (1.4, D148): told to every new chat started from the app, kept with
+ * each chat as it was, sent only by Hermes's own mechanism for the chat's gateway, never added to the message.
+ */
+import { describe, expect, it } from 'vitest';
+
+import { ChatStore } from '../chatStore';
+import type { ChatEvent } from '../events';
+import type { Attachment, Gateway, SessionSummary, StreamHandle } from '../gateway';
+import { gatewayDataKeys } from '../gatewayBook';
+import { HermesClient, type FetchInitLike, type FetchLike, type FetchResponseLike } from '../hermesClient';
+import {
+  beginChat,
+  carryStart,
+  ChatStarts,
+  cleanInstruction,
+  emptyStarts,
+  instructionFor,
+  MAX_INSTRUCTION,
+  readSavedStarts,
+  setInstruction,
+  settleStart,
+  startOf,
+  withInstruction,
+  writeSavedStarts,
+  type SavedStarts,
+  type StartStore,
+} from '../startInstruction';
+import { client, collect, FakeServer } from './fakeDashboard';
+
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+describe('the instruction as kept', () => {
+  it('trims it and cuts it to the cap', () => {
+    expect(cleanInstruction('  Be brief.\r\n ')).toBe('Be brief.');
+    expect(Array.from(cleanInstruction('é'.repeat(MAX_INSTRUCTION + 50)))).toHaveLength(MAX_INSTRUCTION);
+    expect(setInstruction(emptyStarts, 'x'.repeat(MAX_INSTRUCTION * 2)).instruction).toHaveLength(MAX_INSTRUCTION);
+  });
+});
+
+describe('which chats are told', () => {
+  const withIt = setInstruction(emptyStarts, 'Be brief.');
+
+  it('gives a new chat the instruction as it is now, and nothing when there is none', () => {
+    expect(startOf(beginChat(withIt, 'new'), 'new')).toEqual({ text: 'Be brief.', status: 'waiting' });
+    expect(beginChat(emptyStarts, 'new')).toBe(emptyStarts);
+  });
+
+  it('never tells a chat that was not started with it, whatever the gateway’s instruction is now', () => {
+    expect(instructionFor(withIt, 'older chat')).toBeUndefined();
+  });
+
+  it('keeps each chat’s copy when the instruction is edited or cleared later', () => {
+    let s = beginChat(withIt, 'a');
+    s = setInstruction(s, 'Answer in French.');
+    s = beginChat(s, 'b');
+    s = setInstruction(s, '');
+    expect(instructionFor(s, 'a')).toBe('Be brief.');
+    expect(instructionFor(s, 'b')).toBe('Answer in French.');
+    // A chat is told once, at its start: beginning it again keeps its first copy.
+    expect(startOf(beginChat(setInstruction(s, 'Other'), 'a'), 'a')?.text).toBe('Be brief.');
+  });
+
+  it('carries the source chat’s copy to a branch, never the current instruction', () => {
+    let s = beginChat(withIt, 'a');
+    s = setInstruction(s, 'Something newer.');
+    expect(instructionFor(carryStart(s, 'a', 'branch'), 'branch')).toBe('Be brief.');
+    expect(instructionFor(carryStart(s, 'never told', 'branch'), 'branch')).toBeUndefined();
+  });
+
+  it('settles once: sent stays sent, and a gateway that can’t take it is never sent it again', () => {
+    const s = beginChat(withIt, 'a');
+    const sent = settleStart(s, 'a', true);
+    expect(startOf(sent, 'a')?.status).toBe('sent');
+    expect(startOf(settleStart(sent, 'a', false), 'a')?.status).toBe('sent');
+    const unsent = settleStart(s, 'a', false);
+    expect(startOf(unsent, 'a')?.status).toBe('not-sent');
+    expect(instructionFor(unsent, 'a')).toBeUndefined();
+  });
+
+  it('reads back what it wrote and drops what it cannot read', () => {
+    const s = settleStart(beginChat(withIt, 'a'), 'a', true);
+    expect(readSavedStarts(JSON.parse(writeSavedStarts(s)))).toEqual(s);
+    expect(readSavedStarts({ instruction: 7, chats: [['x', { text: '', status: 'sent' }], ['y', { text: 't', status: 'odd' }], 'z'] })).toEqual(emptyStarts);
+    expect(readSavedStarts(null)).toEqual(emptyStarts);
+  });
+
+  it('is kept under the gateway’s own key, which Forget gateway removes with the rest', () => {
+    expect(Object.values(gatewayDataKeys('gw-1'))).toContain('pocketgate.start.gw-1');
+  });
+});
+
+function memoryStore(initial: SavedStarts = emptyStarts) {
+  let current = initial;
+  const saves: SavedStarts[] = [];
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const store: StartStore = {
+    load: () => gate.then(() => current),
+    save: (s) => {
+      current = s;
+      saves.push(s);
+    },
+  };
+  return { store, saves, release, current: () => current };
+}
+
+describe('ChatStarts', () => {
+  it('applies a change made before the saved record arrives on top of it', async () => {
+    const m = memoryStore(setInstruction(emptyStarts, 'Saved.'));
+    const starts = new ChatStarts(() => undefined, m.store);
+    starts.begin('early');
+    m.release();
+    await starts.ready;
+    expect(starts.of('early')?.text).toBe('Saved.');
+    expect(m.current().chats.map(([id]) => id)).toEqual(['early']);
+  });
+
+  it('writes nothing after it is disposed (Forget gateway)', async () => {
+    const m = memoryStore();
+    const starts = new ChatStarts(() => undefined, m.store);
+    m.release();
+    await starts.ready;
+    starts.dispose();
+    starts.setInstruction('Late.');
+    expect(m.saves).toEqual([]);
+  });
+});
+
+interface Sent {
+  text: string;
+  instruction?: string;
+  emit(e: ChatEvent): void;
+  end(): void;
+}
+
+function scripted() {
+  const sends: Sent[] = [];
+  let n = 0;
+  const gateway = {
+    kind: 'hermes',
+    createSession: async (): Promise<SessionSummary> => ({ id: `new-${++n}`, title: null, preview: null, lastActive: 0, messageCount: 0 }),
+    getMessages: async () => [],
+    sendMessage(_id: string, text: string, on: (e: ChatEvent) => void, _f: readonly Attachment[] = [], options?: { instruction?: string }): StreamHandle {
+      let end!: () => void;
+      const done = new Promise<void>((r) => (end = r));
+      sends.push({ text, instruction: options?.instruction, emit: on, end });
+      return { done, abort: () => end() };
+    },
+    locateTurn: async () => ({ count: 2, beforeRowId: 3, rowId: 3 }),
+    forkChat: async () => ({ sessionId: 'copy', title: 'Copy' }),
+    stopRun: async () => undefined,
+    resolveApproval: async () => undefined,
+  } as unknown as Gateway;
+  return { gateway, sends };
+}
+
+describe('the chat store', () => {
+  it('tells a chat started from the app, with every message, and not a chat that was already there', async () => {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    chats.starts.setInstruction('Be brief.');
+    const made = await chats.createChat();
+    chats.send(made.id, 'hello');
+    chats.send('existing', 'hi');
+    expect(s.sends.map((x) => x.instruction)).toEqual(['Be brief.', undefined]);
+    expect(s.sends[0]!.text).toBe('hello');
+    s.sends[0]!.emit({ type: 'instruction.carried', carried: true });
+    expect(chats.starts.of(made.id)?.status).toBe('waiting');
+    s.sends[0]!.emit({ type: 'prompt.accepted' });
+    expect(chats.starts.of(made.id)?.status).toBe('sent');
+    s.sends[0]!.emit({ type: 'done' });
+    s.sends[0]!.end();
+    await flush();
+    chats.starts.setInstruction('Something else.');
+    chats.send(made.id, 'and again');
+    expect(s.sends[2]!.instruction).toBe('Be brief.');
+  });
+
+  it('gives an edit sent as a new chat the original chat’s copy, not the gateway’s current instruction', async () => {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    chats.starts.setInstruction('Be brief.');
+    const made = await chats.createChat();
+    chats.send(made.id, 'hello');
+    s.sends[0]!.emit({ type: 'done' });
+    s.sends[0]!.end();
+    await flush();
+    chats.starts.setInstruction('Newer.');
+    const item = chats.get(made.id).items.find((i) => i.kind === 'user')!;
+    const fork = await chats.editAsNewChat(made.id, item.id, 'hello again');
+    expect(fork.sessionId).toBe('copy');
+    expect(s.sends.at(-1)).toMatchObject({ text: 'hello again', instruction: 'Be brief.' });
+  });
+
+  it('never calls it sent when the gateway took the message without saying it carried the instruction', async () => {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    chats.starts.setInstruction('Be brief.');
+    const made = await chats.createChat();
+    chats.send(made.id, 'hello');
+    s.sends[0]!.emit({ type: 'prompt.accepted' });
+    expect(chats.starts.of(made.id)?.status).toBe('waiting');
+  });
+
+  it('records a gateway that can’t take it, and sends it no more', async () => {
+    const s = scripted();
+    const chats = new ChatStore(s.gateway);
+    chats.starts.setInstruction('Be brief.');
+    const made = await chats.createChat();
+    chats.send(made.id, 'hello');
+    s.sends[0]!.emit({ type: 'instruction.carried', carried: false });
+    s.sends[0]!.emit({ type: 'prompt.accepted' });
+    expect(chats.starts.of(made.id)?.status).toBe('not-sent');
+    s.sends[0]!.emit({ type: 'done' });
+    s.sends[0]!.end();
+    await flush();
+    chats.send(made.id, 'next');
+    expect(s.sends[1]!.instruction).toBeUndefined();
+  });
+});
+
+describe('the API server (D148)', () => {
+  const jsonRes = (status: number, body: unknown): FetchResponseLike => ({ ok: status < 400, status, text: async () => JSON.stringify(body), body: null });
+  const streamRes = (chunks: string[]): FetchResponseLike => {
+    const enc = new TextEncoder();
+    let i = 0;
+    return {
+      ok: true,
+      status: 200,
+      text: async () => '',
+      body: { getReader: () => ({ read: async () => (i < chunks.length ? { done: false, value: enc.encode(chunks[i++]) } : { done: true }), cancel: async () => {} }) },
+    };
+  };
+  function fake(runs: boolean) {
+    const calls: { url: string; init: FetchInitLike }[] = [];
+    const fetch: FetchLike = async (url, init) => {
+      calls.push({ url, init });
+      if (url.endsWith('/v1/runs')) return runs ? jsonRes(202, { run_id: 'r1' }) : jsonRes(404, {});
+      if (url.includes('/v1/runs/r1/events')) return streamRes([`id: 0\ndata: ${JSON.stringify({ event: 'run.completed', run_id: 'r1' })}\n\n`]);
+      if (url.endsWith('/chat/stream')) return streamRes(['event: run.completed\ndata: {"run_id":"r1"}\n\nevent: done\ndata: {}\n\n']);
+      return jsonRes(200, {});
+    };
+    return { calls, client: new HermesClient({ baseUrl: 'https://h:8642', apiKey: 'k', fetch, retryDelaysMs: [0], pollIntervalMs: 0 }) };
+  }
+
+  it('sends it as the run’s instructions, never in the message', async () => {
+    const { calls, client: c } = fake(true);
+    const events: ChatEvent[] = [];
+    await c.sendMessage('s', 'hello', (e) => events.push(e), [], { instruction: 'Be brief.' }).done;
+    expect(JSON.parse(calls[0]!.init.body ?? '')).toEqual({ input: 'hello', session_id: 's', instructions: 'Be brief.' });
+    expect(events[0]).toEqual({ type: 'instruction.carried', carried: true });
+  });
+
+  it('sends it as system_message on the session stream, and sends nothing extra without one', async () => {
+    const { calls, client: c } = fake(false);
+    await c.sendMessage('s', 'hello', () => undefined, [], { instruction: 'Be brief.' }).done;
+    expect(JSON.parse(calls[1]!.init.body ?? '')).toEqual({ message: 'hello', system_message: 'Be brief.' });
+    const plain = fake(true);
+    await plain.client.sendMessage('s', 'hello', () => undefined).done;
+    expect(JSON.parse(plain.calls[0]!.init.body ?? '')).toEqual({ input: 'hello', session_id: 's' });
+  });
+});
+
+describe('the dashboard (D148)', () => {
+  it('sends a gateway session the instruction as api_text, keeping the stored text as typed', async () => {
+    const server = new FakeServer();
+    const submitted: Record<string, unknown>[] = [];
+    server.handlers['session.resume'] = () => ({ session_id: 'rt-1', running: false, execution_generation: 3, prompts: [] });
+    server.handlers['prompt.submit'] = (p, sock) => {
+      submitted.push(p);
+      sock.event('message.complete', 'rt-1', 1, { text: 'ok', status: 'complete' });
+      return { admission_id: 'a1', status: 'started' };
+    };
+    const { events, on } = collect();
+    await client(server).sendMessage('s', 'hello', on, [], { instruction: 'Be brief.' }).done;
+    expect(submitted[0]).toMatchObject({ session_id: 'rt-1', text: 'hello', api_text: withInstruction('Be brief.', 'hello') });
+    expect(events).toContainEqual({ type: 'instruction.carried', carried: true });
+  });
+
+  it('sends a legacy dashboard nothing extra, and says it was not carried', async () => {
+    const server = new FakeServer();
+    server.strictKeys['prompt.submit'] = new Set(['session_id', 'text', 'truncate_before_row_id', 'confirm_truncate']);
+    const submitted: Record<string, unknown>[] = [];
+    server.handlers['prompt.submit'] = (p, sock) => {
+      submitted.push(p);
+      sock.event('message.complete', 'rt-1', 1, { text: 'ok', status: 'complete' });
+      return { status: 'streaming' };
+    };
+    const { events, on } = collect();
+    await client(server).sendMessage('s', 'hello', on, [], { instruction: 'Be brief.' }).done;
+    expect(submitted).toEqual([{ session_id: 'rt-1', text: 'hello' }]);
+    expect(events).toContainEqual({ type: 'instruction.carried', carried: false });
+    expect(events.filter((e) => e.type === 'error')).toEqual([]);
+  });
+});

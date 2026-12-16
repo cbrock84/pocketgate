@@ -486,7 +486,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     creating.current = true;
     setCreatingChat(true);
     try {
-      const s = await gateway.createSession();
+      // A new chat takes the gateway's starting instruction as it is now (D148).
+      const s = await chats.createChat();
       haptic.light();
       if (voice) armVoiceFor(s.id);
       const now = opener.current;

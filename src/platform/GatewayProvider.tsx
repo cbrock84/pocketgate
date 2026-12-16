@@ -50,6 +50,7 @@ import { clearCookies } from './cookies';
 import { draftStoreFor } from './draftStore';
 import { marksStoreFor } from './marksStore';
 import { seenStoreFor } from './seenStore';
+import { startStoreFor } from './startStore';
 import { deleteBook, forgetGatewayData, loadBook, saveBook } from './profileStore';
 import { clearPendingQuick } from './quickActions';
 
@@ -193,7 +194,15 @@ function openFor(book: GatewayBook, renew: (id: string, tokens: DashboardTokens,
     held.add(tokens.refreshToken);
     renew(saved.id, tokens, held);
   });
-  return { target: saved, gateway, held, chats: new ChatStore(gateway, draftStoreFor(saved.id), marksStoreFor(saved.id), seenStoreUnlessDemo(false, () => seenStoreFor(saved.id))) };
+  return { target: saved, gateway, held, chats: new ChatStore(
+      gateway,
+      draftStoreFor(saved.id),
+      marksStoreFor(saved.id),
+      seenStoreUnlessDemo(false, () => seenStoreFor(saved.id)),
+      // The starting instruction and each new chat's copy (D148). Demo mode keeps them in memory only.
+      startStoreFor(saved.id),
+    ),
+  };
 }
 
 const messageOf = (e: unknown) => (e instanceof Error ? e.message : String(e));

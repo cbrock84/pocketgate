@@ -29,6 +29,7 @@ import {
   type SentPrompt,
 } from './deliveryCheck';
 import { MAX_CACHED_CHATS, REFRESH_HINT_MS, reconcileItems } from './transcriptCache';
+import { ChatStarts, type StartStore } from './startInstruction';
 
 
 /** Events that show the gateway took a submitted message and is answering it. */
@@ -125,15 +126,19 @@ export class ChatStore {
   readonly marks: ChatMarks;
   /** What the person has read, for Unread (1.3, D109). Changes notify this store's listeners. */
   readonly seen: ChatSeen;
+  /** This gateway's starting instruction and each new chat's copy of it (1.4, D148). Changes notify this store's listeners. */
+  readonly starts: ChatStarts;
 
   constructor(
     private readonly gateway: Gateway,
     private readonly draftStore?: DraftStore,
     marksStore?: MarksStore,
     seenStore?: SeenStore,
+    startStore?: StartStore,
   ) {
     this.marks = new ChatMarks(() => this.emit(), marksStore);
     this.seen = new ChatSeen(() => this.emit(), seenStore);
+    this.starts = new ChatStarts(() => this.emit(), startStore);
     // A draft typed before the saved ones arrive wins over the saved copy.
     draftStore?.load().then(
       (saved) => {
@@ -149,6 +154,18 @@ export class ChatStore {
       },
       () => undefined,
     );
+  }
+
+  /**
+   * Start a new chat from the app (1.4, D148): it takes this gateway's starting instruction as it is now, kept
+   * with the chat. Every place the app starts a fresh chat comes through here; a chat made from another one
+   * (Branch, Regenerate, Edit as a new chat) carries that chat's copy instead (`carryStart`).
+   */
+  async createChat(): Promise<SessionSummary> {
+    const made = await this.gateway.createSession();
+    await this.starts.ready;
+    this.starts.begin(made.id);
+    return made;
   }
 
   /**
@@ -936,18 +953,26 @@ export class ChatStore {
     this.sent.set(sessionId, record);
     this.sending.set(sessionId, record.text);
     let reload = false;
+    // D148: the chat's own copy of its starting instruction, with every message; settled once the gateway takes one.
+    const instruction = this.starts.for(sessionId);
+    let carried: boolean | null = null;
     const handle = this.gateway.sendMessage(
       sessionId,
       record.text,
       (event) => {
         if (event.type === 'history.reload') reload = true;
+        if (event.type === 'instruction.carried') {
+          carried = event.carried;
+          if (!carried) this.starts.settle(sessionId, false);
+        }
+        if (event.type === 'prompt.accepted' && carried === true) this.starts.settle(sessionId, true);
         if (TOOK_IT.has(event.type) && this.sent.get(sessionId) === record) this.forgetSent(sessionId);
         // The gateway answered and turned it down: said as such, never as a message that may be lost.
         if (event.type === 'error' && event.refused && this.sent.get(sessionId) === record) record.endedBy = 'refused';
         this.dispatch(sessionId, event);
       },
       record.files,
-      { submissionId: record.submissionId },
+      { submissionId: record.submissionId, ...(instruction ? { instruction } : {}) },
     );
     // A gateway that answered at once (demo mode) has already settled it.
     if (this.sent.get(sessionId) === record) {
@@ -1167,6 +1192,8 @@ export class ChatStore {
       address.count > 0
         ? await this.gateway.forkChat(sessionId, address.count, address.beforeRowId)
         : await this.gateway.createSession().then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
+    // The copy continues this chat: it carries this chat's starting instruction, never the gateway's current one (D148).
+    this.starts.carry(sessionId, fork.sessionId);
     await this.load(fork.sessionId).catch(() => undefined);
     this.send(fork.sessionId, trimmed);
     return fork;
@@ -1204,6 +1231,7 @@ export class ChatStore {
   async branchFrom(sessionId: string, itemId: string): Promise<{ sessionId: string; title: string }> {
     const address = await this.locateReply(sessionId, itemId);
     const fork = await this.gateway.forkChat!(sessionId, address.through, address.throughRowId);
+    this.starts.carry(sessionId, fork.sessionId);
     await this.load(fork.sessionId).catch(() => undefined);
     return fork;
   }
@@ -1220,6 +1248,7 @@ export class ChatStore {
       address.before > 0
         ? await this.gateway.forkChat!(sessionId, address.before, address.beforeRowId)
         : await this.gateway.createSession().then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
+    this.starts.carry(sessionId, fork.sessionId);
     await this.load(fork.sessionId).catch(() => undefined);
     this.send(fork.sessionId, address.promptText);
     return fork;
@@ -1254,7 +1283,7 @@ export class ChatStore {
         this.dispatch(sessionId, event);
       },
       [],
-      { truncateBeforeRowId: address.rowId },
+      { truncateBeforeRowId: address.rowId, ...(this.starts.for(sessionId) ? { instruction: this.starts.for(sessionId) } : {}) },
     );
     // Whatever happens, read the chat back from the gateway after: the cut happened there, not only here.
     this.own(sessionId, handle, () => true);
@@ -1331,6 +1360,8 @@ export class ChatStore {
     this.disposed = true;
     // Closing a chat after this must not write pocketgate.seen.<id> back after Forget removed it, nor list.
     this.seen.dispose();
+    // Nor a starting instruction or a chat's copy of it (D148).
+    this.starts.dispose();
     for (const handle of this.streams.values()) handle.abort();
     this.streams.clear();
     this.listeners.clear();

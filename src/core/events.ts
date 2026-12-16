@@ -67,6 +67,11 @@ export type ChatEvent =
   | { type: 'run.started'; runId: string; sessionId?: string }
   /** The gateway answered the submit: it has the prompt (D147). Said by the client, never parsed from a frame. */
   | { type: 'prompt.accepted' }
+  /**
+   * Whether this send carried the chat's starting instruction (D148): said by the client just before it submits,
+   * only when it was given one. `false`: the gateway has no way to take it (a legacy dashboard session).
+   */
+  | { type: 'instruction.carried'; carried: boolean }
   | { type: 'assistant.delta'; runId?: string; delta: string }
   | { type: 'assistant.commentary'; runId?: string; text: string; alreadyStreamed: boolean }
   | { type: 'assistant.reasoning'; runId?: string; delta: string }
