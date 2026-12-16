@@ -148,17 +148,17 @@
     {
       "version": "Android",
       "title": "At home on Android",
-      "status": "planned",
+      "status": "in-progress",
       "summary": "Android behavior done properly, alongside 1.4. Checked on an Android 16 emulator, not run on a phone.",
       "items": [
-        { "title": "Share text, links, photos and files into Pocketgate from any app: pick the gateway and chat, and it lands as a draft that never sends by itself", "status": "planned" },
-        { "title": "Alert channels you can tune in Android settings, with Deny, the question's answers and a reply field in the alert (never Allow)", "status": "planned" },
-        { "title": "Back gesture with a preview of where it goes; going back never approves anything", "status": "planned" },
-        { "title": "Hide chats in the recent apps view, and an optional lock after a minute away", "status": "planned" },
-        { "title": "New chat with voice in the launcher shortcuts (Android 13 and later)", "status": "planned" },
-        { "title": "Quick Settings tile that opens Needs you", "status": "planned" },
-        { "title": "Chats beside the chat list on tablets and foldables", "status": "planned" },
-        { "title": "Home screen widget: how many things need you, and when that was checked", "status": "planned" }
+        { "title": "Share text, links, photos and files into Pocketgate from any app: pick the gateway and chat, and it lands as a draft that never sends by itself", "status": "in-progress" },
+        { "title": "Alert channels you can tune in Android settings, with Deny, the question's answers and a reply field in the alert (never Allow)", "status": "in-progress" },
+        { "title": "Back gesture with a preview of where it goes; going back never approves anything", "status": "in-progress" },
+        { "title": "Hide chats in the recent apps view, and an optional lock after a minute away", "status": "done" },
+        { "title": "New chat with voice in the launcher shortcuts (Android 13 and later)", "status": "in-progress" },
+        { "title": "Quick Settings tile that opens Needs you", "status": "in-progress" },
+        { "title": "Chats beside the chat list on tablets and foldables", "status": "in-progress" },
+        { "title": "Home screen widget: how many things need you, and when that was checked", "status": "in-progress" }
       ]
     },
     {
