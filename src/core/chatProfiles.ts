@@ -95,7 +95,13 @@ export class ChatProfiles {
     while (this.bound.size > MAX_BOUND_CHATS) {
       const oldest = this.bound.keys().next().value as string;
       this.bound.delete(oldest);
+      this.dropRuntimes(oldest);
     }
+  }
+
+  /** A chat no longer bound keeps no runtime ids: they would only grow, and name nothing. */
+  private dropRuntimes(storedId: string): void {
+    for (const [runtimeId, stored] of this.runtimes) if (stored === storedId) this.runtimes.delete(runtimeId);
   }
 
   private save(): void {
@@ -120,6 +126,7 @@ export class ChatProfiles {
   /** The chat was deleted: its binding goes too. */
   forget(storedId: string): void {
     if (this.bound.has(storedId) || this.early) this.change((m) => void m.delete(storedId));
+    this.dropRuntimes(storedId);
   }
 
   /** The profile a stored chat is bound to, or null for the home profile. */

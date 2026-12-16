@@ -1225,7 +1225,7 @@ export class ChatStore {
 
   private refuseAgentCopy(sessionId: string): void {
     if (!this.canCopyOrRename(sessionId)) {
-      throw new Error('A chat with this agent can’t be copied into a new chat: Chats lists only your gateway’s own agent’s chats, so you couldn’t find the copy again.');
+      throw new Error('A chat with this agent can’t be copied into a new chat: Chats lists only your gateway’s own agent’s chats, so you couldn’t find the copy again. Send it as a new message in this chat instead.');
     }
   }
 

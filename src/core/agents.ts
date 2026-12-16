@@ -64,15 +64,13 @@ function chatOf(raw: unknown): AgentChat | null {
 
 /**
  * The agents from a `profiles.list` answer. `home` is the profile the dashboard is scoped to
- * (`/api/profiles/active` `current`); when the gateway did not say, the first row is taken, as
- * gateway mode lists its own profile first. The home agent comes first, then agents by their chat's
- * last activity, then the ones that cannot be opened.
+ * (`/api/profiles/active` `current`); the caller must know it, since a guess would send another
+ * agent's chats without their profile. A `home` no row names marks no agent as home. The home agent
+ * comes first, then agents by their chat's last activity, then the ones that cannot be opened.
  */
-export function parseAgentRoster(result: unknown, home: string | null): AgentRoster {
+export function parseAgentRoster(result: unknown, home: string): AgentRoster {
   const rows = obj(result).profiles;
   const list = Array.isArray(rows) ? rows : [];
-  const firstName = text(obj(list[0]).name);
-  const homeName = home ?? firstName;
   const seen = new Set<string>();
   const agents: Agent[] = [];
   for (const raw of list) {
@@ -80,7 +78,7 @@ export function parseAgentRoster(result: unknown, home: string | null): AgentRos
     const name = text(row.name);
     if (!name || seen.has(name)) continue;
     seen.add(name);
-    const isHome = name === homeName;
+    const isHome = name === home;
     // Gateway mode leaves the session fields off a profile it does not serve (metadata only).
     const reachable = isHome || 'canonical_session' in row || 'last_session' in row;
     agents.push({

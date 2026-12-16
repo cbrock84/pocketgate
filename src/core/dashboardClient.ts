@@ -155,7 +155,8 @@ const AGENTS_UNAVAILABLE = 'This gateway’s Hermes doesn’t list its agents. A
 const AGENTS_HOME_UNKNOWN =
   'Couldn’t load agents: your gateway didn’t say which agent is its own, so Pocketgate can’t tell which chats belong where. Pull to refresh to try again; if it keeps happening, check that the Hermes dashboard is running.';
 /** A profile the gateway lists but does not serve: a frame naming it is refused (`profile_mismatch`). */
-const AGENT_NOT_SERVED = 'This agent isn’t running on your gateway, so its chat can’t be opened from Pocketgate.';
+const AGENT_NOT_SERVED =
+  'This agent isn’t running on your gateway, so its chat can’t be opened from Pocketgate. Start that profile on your gateway, then pull to refresh.';
 /** A call on a client closed by a gateway switch or sign-out. */
 const DISPOSED_MESSAGE = 'This gateway was closed. Open it again from Settings.';
 const DEFAULT_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000] as const;
@@ -977,7 +978,8 @@ export class DashboardClient implements Gateway {
     const folder = await this.chatFolder(sessionId);
     const path = folder ? joinFolder(folder, rel) : null;
     if (!folder || path === null) throw new HermesError('That folder is outside the chat’s folder.');
-    const raw = obj(await this.fsRequest(`/api/fs/list?path=${encodeURIComponent(path)}`));
+    // Hermes resolves the folder in the chat's own profile (hermes_cli/web_routers/files.py `fs_list`), so a bound chat names it (D150).
+    const raw = obj(await this.fsRequest(await this.sessionRoute(sessionId, `/api/fs/list?path=${encodeURIComponent(path)}`)));
     if (str(raw.error)) throw new HermesError(raw.error === 'ENOENT' ? 'This folder is gone.' : `Hermes could not read this folder (${str(raw.error)}).`);
     return parseListing(raw, folder);
   }
@@ -985,7 +987,8 @@ export class DashboardClient implements Gateway {
   async readFile(sessionId: string, rel: string): Promise<FileContent> {
     const path = await this.filePath(sessionId, rel);
     const content = parseFileText(
-      await this.fsRequest(`/api/fs/read-text?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`),
+      // Hermes checks the chat is the profile's own (`_fs_owned_session`), so a bound chat names it (D150).
+      await this.fsRequest(await this.sessionRoute(sessionId, `/api/fs/read-text?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`)),
     );
     if (!content) throw new HermesError('Hermes sent this file in a shape Pocketgate does not know.');
     return content;
@@ -993,7 +996,9 @@ export class DashboardClient implements Gateway {
 
   async fileDataUrl(sessionId: string, rel: string): Promise<string> {
     const path = await this.filePath(sessionId, rel);
-    const url = str(obj(await this.fsRequest(`/api/fs/read-data-url?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`)).dataUrl);
+    const url = str(
+      obj(await this.fsRequest(await this.sessionRoute(sessionId, `/api/fs/read-data-url?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`))).dataUrl,
+    );
     if (!url || !/^data:[\w.+-]+\/[\w.+-]+(;[\w.+-]+=[\w.+-]+)*;base64,/.test(url)) throw new HermesError('Hermes did not send this file.');
     return url;
   }
@@ -1141,7 +1146,11 @@ export class DashboardClient implements Gateway {
     ]);
     if (active) this.homeProfile = active;
     if (!this.homeProfile) throw new HermesError(AGENTS_HOME_UNKNOWN);
-    return parseAgentRoster(list, this.homeProfile);
+    const roster = parseAgentRoster(list, this.homeProfile);
+    // A home the roster does not list (`current` falls back to 'custom', hermes_cli/web_routers/profiles.py)
+    // marks no agent as home, so every chat would name a profile: fail rather than guess.
+    if (!roster.agents.some((a) => a.isHome)) throw new HermesError(AGENTS_HOME_UNKNOWN);
+    return roster;
   }
 
   /**

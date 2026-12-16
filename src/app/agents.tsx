@@ -112,46 +112,49 @@ function AgentRow({ agent, first, busy, onOpen, onNew }: { agent: Agent; first: 
   // New chat only with the home agent: other agents' extra chats would not show in Chats yet (D150).
   const pick = (id: string) => (id === 'new' && agent.isHome ? onNew() : onOpen());
   const initial = (Array.from(agent.label)[0] ?? '?').toUpperCase();
+  const row = (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={[agent.label, line, when].filter(Boolean).join(', ')}
+      accessibilityHint={agent.reachable ? 'Opens this agent’s chat' : undefined}
+      accessibilityState={{ disabled: !agent.reachable, busy }}
+      accessibilityActions={agent.reachable && agent.isHome ? [{ name: 'new', label: 'New chat' }] : []}
+      onAccessibilityAction={(e) => pick(e.nativeEvent.actionName)}
+      disabled={!agent.reachable || busy}
+      onPress={onOpen}
+      style={({ pressed }) => [styles.row, !first && styles.rowDivided, pressed && { backgroundColor: t.raised }]}
+    >
+      <View style={[styles.avatar, !agent.reachable && styles.dim]}>
+        <Text style={styles.avatarText} maxFontSizeMultiplier={1.4}>
+          {initial}
+        </Text>
+      </View>
+      <View style={styles.body}>
+        <View style={styles.top}>
+          <Text numberOfLines={1} style={[styles.name, !agent.reachable && styles.mutedText]}>
+            {agent.label}
+          </Text>
+          {busy ? <ActivityIndicator size="small" color={t.muted} /> : <Text style={styles.when}>{when}</Text>}
+        </View>
+        <Text numberOfLines={2} style={styles.line}>
+          {line}
+        </Text>
+      </View>
+    </Pressable>
+  );
+  // An agent that can't be opened has no actions, so no long-press menu: an empty one would open blank.
+  if (!agent.reachable) return row;
   return (
     <MenuView
       shouldOpenOnLongPress
       actions={
-        !agent.reachable
-          ? []
-          : agent.isHome
-            ? [{ id: 'open', title: 'Open chat', image: 'bubble.left' }, { id: 'new', title: 'New chat', image: 'square.and.pencil' }]
-            : [{ id: 'open', title: 'Open chat', image: 'bubble.left' }]
+        agent.isHome
+          ? [{ id: 'open', title: 'Open chat', image: 'bubble.left' }, { id: 'new', title: 'New chat', image: 'square.and.pencil' }]
+          : [{ id: 'open', title: 'Open chat', image: 'bubble.left' }]
       }
       onPressAction={({ nativeEvent }) => pick(nativeEvent.event)}
     >
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel={[agent.label, line, when].filter(Boolean).join(', ')}
-        accessibilityHint={agent.reachable ? 'Opens this agent’s chat' : undefined}
-        accessibilityState={{ disabled: !agent.reachable, busy }}
-        accessibilityActions={agent.reachable && agent.isHome ? [{ name: 'new', label: 'New chat' }] : []}
-        onAccessibilityAction={(e) => pick(e.nativeEvent.actionName)}
-        disabled={!agent.reachable || busy}
-        onPress={onOpen}
-        style={({ pressed }) => [styles.row, !first && styles.rowDivided, pressed && { backgroundColor: t.raised }]}
-      >
-        <View style={[styles.avatar, !agent.reachable && styles.dim]}>
-          <Text style={styles.avatarText} maxFontSizeMultiplier={1.4}>
-            {initial}
-          </Text>
-        </View>
-        <View style={styles.body}>
-          <View style={styles.top}>
-            <Text numberOfLines={1} style={[styles.name, !agent.reachable && styles.mutedText]}>
-              {agent.label}
-            </Text>
-            {busy ? <ActivityIndicator size="small" color={t.muted} /> : <Text style={styles.when}>{when}</Text>}
-          </View>
-          <Text numberOfLines={2} style={styles.line}>
-            {line}
-          </Text>
-        </View>
-      </Pressable>
+      {row}
     </MenuView>
   );
 }

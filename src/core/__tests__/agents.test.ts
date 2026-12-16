@@ -46,14 +46,14 @@ describe('agents roster (1.4, D150)', () => {
     expect(agentLine(ops)).toBe('Not running on this gateway');
   });
 
-  it('takes the first row as the dashboard’s own profile when the gateway did not say', () => {
-    expect(parseAgentRoster(ROSTER, null).agents.filter((a) => a.isHome).map((a) => a.name)).toEqual(['default']);
-    // Named by the dashboard: that one, wherever it sits.
+  it('marks as home only the profile the dashboard named, wherever it sits, and never guesses one', () => {
     expect(parseAgentRoster(ROSTER, 'research').agents[0]).toMatchObject({ name: 'research', isHome: true });
+    // A home no row names (`current: 'custom'`, profiles.py) marks none: not the first row.
+    expect(parseAgentRoster(ROSTER, 'custom').agents.some((a) => a.isHome)).toBe(false);
   });
 
   it('reads nothing from a shape it does not know', () => {
-    expect(parseAgentRoster(null, null).agents).toEqual([]);
+    expect(parseAgentRoster(null, 'default').agents).toEqual([]);
     expect(parseAgentRoster({ profiles: {} }, 'x').agents).toEqual([]);
   });
 
@@ -94,6 +94,23 @@ describe('a chat’s profile binding (D150)', () => {
     p.noteRuntime('bc-2', 'rt-2');
     expect(p.scope({ session_id: 'rt-1' })).toEqual({ session_id: 'rt-1', profile: 'research' });
     expect(p.scope({ session_id: 'rt-2' })).toEqual({ session_id: 'rt-2', profile: 'research' });
+  });
+
+  it('lets go of a chat’s runtime ids when its binding is forgotten or evicted', () => {
+    const p = new ChatProfiles();
+    p.bind('gone', 'research');
+    p.noteRuntime('gone', 'rt-gone');
+    p.forget('gone');
+    // Bound again later, the deleted chat's old runtime id names nothing: it was dropped with the binding.
+    p.bind('gone', 'ops');
+    expect(p.scope({ session_id: 'rt-gone' })).toEqual({ session_id: 'rt-gone' });
+
+    p.bind('old', 'research');
+    p.noteRuntime('old', 'rt-old');
+    for (let i = 0; i < MAX_BOUND_CHATS; i++) p.bind(`c${i}`, 'research');
+    expect(p.profileOf('old')).toBeNull();
+    p.bind('old', 'ops');
+    expect(p.scope({ session_id: 'rt-old' })).toEqual({ session_id: 'rt-old' });
   });
 
   it('names the profile on REST session routes, and a branch inherits it; the home profile is unbound', () => {
@@ -410,11 +427,42 @@ describe('agents on a dashboard (D150)', () => {
     expect(saves.at(-1)).toEqual([]);
   });
 
+  it('names the profile on a bound chat’s file routes, as Hermes checks the chat is that profile’s own', async () => {
+    const server = new FakeServer();
+    const seen: { url: string; init: unknown }[] = [];
+    const c = client(
+      server,
+      seenFetch(seen, {
+        '/api/sessions/bc-2': { cwd: '/srv/research' },
+        '/api/fs/list': { entries: [] },
+        '/api/fs/read-text': { text: 'hi', byteSize: 2 },
+        '/api/fs/read-data-url': { dataUrl: 'data:text/plain;base64,aGk=' },
+      }),
+    );
+    await c.openAgentChat({ name: 'research', label: 'Research', isHome: false, reachable: true, chat: { id: 'bc-2', preview: null, lastActive: null } });
+    await c.listFolder('bc-2', '');
+    await c.readFile('bc-2', 'a.txt');
+    await c.fileDataUrl('bc-2', 'a.txt');
+    const fs = seen.filter((s) => s.url.startsWith('/api/fs/')).map((s) => s.url);
+    expect(fs).toEqual([
+      '/api/fs/list?path=%2Fsrv%2Fresearch&profile=research',
+      '/api/fs/read-text?path=%2Fsrv%2Fresearch%2Fa.txt&session_id=bc-2&profile=research',
+      '/api/fs/read-data-url?path=%2Fsrv%2Fresearch%2Fa.txt&session_id=bc-2&profile=research',
+    ]);
+  });
+
+  it('fails plainly when the home the dashboard names is not in the roster, rather than mark none as home', async () => {
+    const server = new FakeServer();
+    server.handlers['profiles.list'] = () => ROSTER;
+    const c = client(server, okFetch({ '/api/profiles/active': { active: 'default', current: 'custom' } }));
+    await expect(c.agents()).rejects.toThrow(/didn’t say which agent is its own/);
+  });
+
   it('refuses to open an agent the gateway does not serve, without sending anything', async () => {
     const server = new FakeServer();
     const c = client(server, seenFetch([]));
     const ops = { name: 'ops', label: 'Ops', isHome: false, reachable: false, chat: null };
-    await expect(c.openAgentChat(ops)).rejects.toThrow('isn’t running on your gateway');
+    await expect(c.openAgentChat(ops)).rejects.toThrow(/isn’t running on your gateway.*Start that profile on your gateway, then pull to refresh\./);
     expect(server.sockets).toHaveLength(0);
   });
 
@@ -469,7 +517,7 @@ describe('another agent’s chat makes no copies and keeps its title (D150)', ()
     expect(store.replyChoices(id, reply)).toEqual({ branch: false, regenerate: false });
     await expect(store.branchFrom(id, reply)).rejects.toThrow('can’t be copied');
     await expect(store.regenerateAsNewChat(id, reply)).rejects.toThrow('can’t be copied');
-    await expect(store.editAsNewChat(id, user, 'edited')).rejects.toThrow('can’t be copied');
+    await expect(store.editAsNewChat(id, user, 'edited')).rejects.toThrow(/can’t be copied.*Send it as a new message in this chat instead\./);
     // The default agent's chats are unchanged.
     const own = await demo.openAgentChat((await demo.agents()).agents[0]!);
     expect(store.canCopyOrRename(own)).toBe(true);
