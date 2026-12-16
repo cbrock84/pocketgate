@@ -479,7 +479,9 @@ export function taskConfirm(
       else if (ctx.to === 'ready') what = ` ${MAY_START.charAt(0).toUpperCase()}${MAY_START.slice(1)}`;
       else if (ctx.to === 'todo') what = ` The gateway moves it on to Ready by itself once the tasks it waits on are done, straight away if it waits on none, and then ${MAY_START}`;
       else if (ctx.to === 'triage') what = ` ${triageWords(ctx.autoDecompose)}`;
-      return { title: `Move ${task} to ${to}?`, body: `${ctx.gateway} moves it to ${to}.${what}${stops}`, button: `Move to ${to}`, destructive: false };
+      // Reopening a done task: _set_status_direct runs invalidate_descendants_for_parent_reopen (kanban_db.py).
+      const reopens = ctx.from === 'done' && ctx.hasChildren && ctx.to !== 'done' ? ' Tasks that waited on it go back to To do, and agents working on them are stopped.' : '';
+      return { title: `Move ${task} to ${to}?`, body: `${ctx.gateway} moves it to ${to}.${what}${stops}${reopens}`, button: `Move to ${to}`, destructive: false };
     }
     case 'archive':
       return {

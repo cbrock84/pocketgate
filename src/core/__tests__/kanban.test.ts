@@ -240,6 +240,13 @@ describe('confirms', () => {
     expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'triage', from: 'todo', autoDecompose: false }).body).toContain('Nothing starts on it until you move it to Ready');
   });
 
+  it('warn that reopening a done task sends tasks waiting on it back to To do', () => {
+    const reopen = taskConfirm('move', { gateway: 'G', title: 'T', to: 'todo', from: 'done', hasChildren: true }).body;
+    expect(reopen).toContain('go back to To do');
+    expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'todo', from: 'done', hasChildren: false }).body).not.toContain('go back to To do');
+    expect(taskConfirm('move', { gateway: 'G', title: 'T', to: 'todo', from: 'ready', hasChildren: true }).body).not.toContain('go back to To do');
+  });
+
   it('say tasks waiting on it may start when one with children is archived or deleted', () => {
     for (const a of ['archive', 'delete'] as const) {
       expect(taskConfirm(a, { gateway: 'G', title: 'T', hasChildren: true }).body).toContain('Tasks waiting on it may start');
