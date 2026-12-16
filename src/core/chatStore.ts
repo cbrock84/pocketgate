@@ -29,7 +29,7 @@ import {
   type SentPrompt,
 } from './deliveryCheck';
 import { MAX_CACHED_CHATS, REFRESH_HINT_MS, reconcileItems } from './transcriptCache';
-import { ChatStarts, type StartStore } from './startInstruction';
+import { ChatStarts, type SkipReason, type StartStore } from './startInstruction';
 
 
 /** Events that show the gateway took a submitted message and is answering it. */
@@ -1000,18 +1000,18 @@ export class ChatStore {
   /**
    * Follows one send's word on the starting instruction (D148): settled `sent` once the gateway takes a message
    * that carried it, `not-sent` as soon as the gateway is found unable to take it, and noted as skipped when the
-   * gateway took a message that went without it for its image or PDF.
+   * gateway took a message that went without it for its image or PDF, or for being a "/" command.
    */
   private followStart(sessionId: string): (event: ChatEvent) => void {
-    let carried: boolean | 'withheld' | null = null;
+    let carried: boolean | SkipReason | null = null;
     return (event) => {
       if (event.type === 'instruction.carried') {
-        carried = event.withheld ? 'withheld' : event.carried;
+        carried = event.withheld ?? event.carried;
         if (carried === false) this.starts.settle(sessionId, false);
       }
       if (event.type !== 'prompt.accepted') return;
       if (carried === true) this.starts.settle(sessionId, true);
-      else if (carried === 'withheld') this.starts.skip(sessionId);
+      else if (typeof carried === 'string') this.starts.skip(sessionId, carried);
     };
   }
 

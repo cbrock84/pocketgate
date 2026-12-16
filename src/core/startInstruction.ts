@@ -14,10 +14,11 @@
  *   sent with every message of the chat.
  * - Hermes 1.0 gateway sessions: `prompt.submit` `api_text`, the model-facing
  *   text of that one turn while the stored message stays as typed, sent with
- *   every message of the chat, except a message that stages an image or PDF:
- *   Hermes puts `api_text` in place of the text its inbound step annotated
- *   (an image's description for a model without vision, a PDF's pages), so
- *   such a message goes without the instruction, and the chat says so.
+ *   every message of the chat, except a message that stages an image or PDF,
+ *   or one that starts with "/": Hermes puts `api_text` in place of the text
+ *   its inbound step built (an image's description for a model without vision,
+ *   a PDF's pages, a /skill or /queue command's rewrite), so such a message
+ *   goes without the instruction, and the chat says so.
  * - A legacy dashboard session has neither, so the instruction is not sent and
  *   the chat says so. It is never added to the person's visible message.
  *
@@ -39,15 +40,19 @@ export const MAX_START_CHATS = 300;
  */
 export type StartStatus = 'waiting' | 'sent' | 'not-sent';
 
+/** Why one message went without the instruction on a gateway session (D148). */
+export type SkipReason = 'attachment' | 'command';
+
 export interface ChatStart {
   /** The instruction exactly as it was when the chat started. */
   text: string;
   status: StartStatus;
   /**
-   * The newest message the gateway took went without it because it staged an image or PDF (a gateway session's
-   * `api_text` would replace Hermes's notes on those files). Cleared by the next message that carries it.
+   * The newest message the gateway took went without it, and why: it staged an image or PDF, or it was a "/"
+   * command (a gateway session's `api_text` would replace what Hermes built from either). Cleared by the next
+   * message that carries it.
    */
-  skipped?: true;
+  skipped?: SkipReason;
 }
 
 export interface SavedStarts {
@@ -128,13 +133,13 @@ export function settleStart(saved: SavedStarts, chatId: string, carried: boolean
 }
 
 /**
- * The gateway took a message that went without the instruction because it staged an image or PDF (D148). The
- * chat's status stays as it was; the note says this message went without it.
+ * The gateway took a message that went without the instruction because it staged an image or PDF, or was a "/"
+ * command (D148). The chat's status stays as it was; the note says this message went without it, and why.
  */
-export function skipStart(saved: SavedStarts, chatId: string): SavedStarts {
+export function skipStart(saved: SavedStarts, chatId: string, reason: SkipReason): SavedStarts {
   const start = startOf(saved, chatId);
-  if (!start || start.status === 'not-sent' || start.skipped) return saved;
-  return withChat(saved, chatId, { ...start, skipped: true });
+  if (!start || start.status === 'not-sent' || start.skipped === reason) return saved;
+  return withChat(saved, chatId, { ...start, skipped: reason });
 }
 
 /** A chat deleted from the app: its copy goes with it. */
@@ -164,7 +169,11 @@ export function startLine(status: StartStatus): string {
 }
 
 /** The note's extra line while the newest message went without the instruction (D148). */
-export const SKIPPED_LINE = 'Not sent with your last message: it had an image or PDF attached.';
+export function skippedLine(reason: SkipReason): string {
+  return reason === 'command'
+    ? 'Not sent with your last message: it was a / command.'
+    : 'Not sent with your last message: it had an image or PDF attached.';
+}
 
 const STATUSES: readonly StartStatus[] = ['waiting', 'sent', 'not-sent'];
 
@@ -186,7 +195,9 @@ export function readSavedStarts(raw: unknown): SavedStarts {
     const text = typeof s.t === 'number' ? texts[s.t] : typeof s.text === 'string' ? cleanInstruction(s.text) : undefined;
     if (!text) continue;
     const start: ChatStart = { text, status: s.status as StartStatus };
-    if (s.skipped === true && start.status !== 'not-sent') start.skipped = true;
+    // `true` is what the first build of D148 wrote, when an image or PDF was the only reason.
+    const skipped = s.skipped === true ? 'attachment' : s.skipped === 'attachment' || s.skipped === 'command' ? s.skipped : undefined;
+    if (skipped && start.status !== 'not-sent') start.skipped = skipped;
     chats.push([entry[0], start]);
   }
   return { instruction, chats: chats.slice(-MAX_START_CHATS) };
@@ -202,7 +213,7 @@ export function writeSavedStarts(saved: SavedStarts): string {
       t = texts.push(start.text) - 1;
       place.set(start.text, t);
     }
-    return [id, { t, status: start.status, ...(start.skipped ? { skipped: true } : {}) }];
+    return [id, { t, status: start.status, ...(start.skipped ? { skipped: start.skipped } : {}) }];
   });
   return JSON.stringify({ v: 2, instruction: saved.instruction, texts, chats });
 }
@@ -278,8 +289,8 @@ export class ChatStarts {
     this.change((s) => settleStart(s, chatId, carried));
   }
 
-  skip(chatId: string): void {
-    this.change((s) => skipStart(s, chatId));
+  skip(chatId: string, reason: SkipReason): void {
+    this.change((s) => skipStart(s, chatId, reason));
   }
 
   /** The chat was deleted: its copy goes too. */

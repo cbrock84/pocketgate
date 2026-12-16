@@ -23,7 +23,7 @@ import {
   setInstruction,
   settleStart,
   skipStart,
-  SKIPPED_LINE,
+  skippedLine,
   startLine,
   startOf,
   withInstruction,
@@ -323,7 +323,7 @@ describe('how each chat’s copy is kept (QC on PR 57)', () => {
     s = beginChat(s, 'b');
     s = setInstruction(s, 'Answer in French.');
     s = beginChat(s, 'c');
-    s = skipStart(settleStart(s, 'c', true), 'c');
+    s = skipStart(settleStart(s, 'c', true), 'c', 'attachment');
     const raw = JSON.parse(writeSavedStarts(s)) as { texts: string[]; chats: [string, { t: number }][] };
     expect(raw.texts).toEqual(['Be brief.', 'Answer in French.']);
     expect(raw.chats.map(([, c]) => c.t)).toEqual([0, 0, 1]);
@@ -376,6 +376,31 @@ describe('a message with an image or PDF (QC on PR 57)', () => {
     }
   });
 
+  it('sends a gateway session no api_text with a "/" command, whose rewrite api_text would replace (QC round 2)', async () => {
+    for (const typed of ['/skill review the diff', '  /queue later']) {
+      const { server, submitted } = gatewaySession();
+      const { events, on } = collect();
+      await client(server).sendMessage('s', typed, on, [], { instruction: 'Be brief.' }).done;
+      expect(submitted[0]).toMatchObject({ text: typed });
+      expect(submitted[0]).not.toHaveProperty('api_text');
+      expect(events).toContainEqual({ type: 'instruction.carried', carried: false, withheld: 'command' });
+    }
+    // A "/" inside the message is not a command.
+    const { server, submitted } = gatewaySession();
+    await client(server).sendMessage('s', 'use a/b', () => undefined, [], { instruction: 'Be brief.' }).done;
+    expect(submitted[0]).toMatchObject({ api_text: withInstruction('Be brief.', 'use a/b') });
+  });
+
+  it('keeps why a message went without it, through storage', () => {
+    let s = beginChat(setInstruction(emptyStarts, 'Be brief.'), 'c');
+    s = skipStart(s, 'c', 'command');
+    expect(startOf(readSavedStarts(JSON.parse(writeSavedStarts(s))), 'c')?.skipped).toBe('command');
+    expect(skippedLine('command')).toBe('Not sent with your last message: it was a / command.');
+    // The first build wrote `true`, when an image or PDF was the only reason.
+    const old = { v: 2, instruction: '', texts: ['x'], chats: [['c', { t: 0, status: 'sent', skipped: true }]] };
+    expect(readSavedStarts(old).chats[0]![1].skipped).toBe('attachment');
+  });
+
   it('keeps it with a text file, whose @file reference Hermes expands in api_text too', async () => {
     const { server, submitted } = gatewaySession();
     await client(server).sendMessage('s', 'read', () => undefined, [textFile], { instruction: 'Be brief.' }).done;
@@ -403,7 +428,7 @@ describe('a message with an image or PDF (QC on PR 57)', () => {
     s.sends[0]!.emit({ type: 'instruction.carried', carried: false, withheld: 'attachment' });
     expect(chats.starts.of(made.id)?.skipped).toBeUndefined();
     s.sends[0]!.emit({ type: 'prompt.accepted' });
-    expect(chats.starts.of(made.id)).toEqual({ text: 'Be brief.', status: 'waiting', skipped: true });
+    expect(chats.starts.of(made.id)).toEqual({ text: 'Be brief.', status: 'waiting', skipped: 'attachment' });
     s.sends[0]!.emit({ type: 'done' });
     s.sends[0]!.end();
     await flush();
@@ -416,7 +441,7 @@ describe('a message with an image or PDF (QC on PR 57)', () => {
   });
 
   it('says so on the note in plain words', () => {
-    expect(SKIPPED_LINE).toBe('Not sent with your last message: it had an image or PDF attached.');
+    expect(skippedLine('attachment')).toBe('Not sent with your last message: it had an image or PDF attached.');
     expect(startLine('waiting')).toBe('Goes to your agent with your next message.');
   });
 });

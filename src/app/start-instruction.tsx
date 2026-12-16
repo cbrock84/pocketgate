@@ -87,6 +87,10 @@ export default function StartInstructionScreen() {
           Kept on this device and sent only to this gateway, with each message in the chats that have it. If this
           gateway’s Hermes has no way to take it, the chat says it wasn’t sent. It is never added to your message.
         </Text>
+        <Text style={styles.small}>
+          A message with an image or PDF, or one that starts with “/”, goes without it, and the chat says so. Hermes
+          reads an @file or @folder in the instruction on every message, so leave those out unless you mean it.
+        </Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );

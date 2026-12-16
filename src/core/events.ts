@@ -73,7 +73,7 @@ export type ChatEvent =
    * `withheld: 'attachment'`: this message alone went without it, because it stages an image or PDF on a gateway
    * session, where `api_text` would replace Hermes's notes on those files; the chat's later messages still carry it.
    */
-  | { type: 'instruction.carried'; carried: boolean; withheld?: 'attachment' }
+  | { type: 'instruction.carried'; carried: boolean; withheld?: 'attachment' | 'command' }
   | { type: 'assistant.delta'; runId?: string; delta: string }
   | { type: 'assistant.commentary'; runId?: string; text: string; alreadyStreamed: boolean }
   | { type: 'assistant.reasoning'; runId?: string; delta: string }

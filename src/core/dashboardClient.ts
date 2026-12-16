@@ -1807,14 +1807,17 @@ export class DashboardClient implements Gateway {
         // Hermes sets the turn's message to `api_text` (run_turn_runner.py:1059-1065) after its inbound step built it
         // (run_inbound.py `_prepare_inbound_message_text`): with an image or PDF staged (a PDF goes as page images),
         // that text holds the image's description for a model without vision, so `api_text` would drop it. Such a
-        // message goes without the instruction. Decided from this send's own files only, which a resend repeats
-        // (D147), so the same message always carries the same payload. A text file's `@file:` reference is kept:
-        // Hermes expands the references in `api_text` too (session_context_refs.py `turn_references`).
+        // message goes without the instruction. So does a message that starts with "/": the inbound step rewrites
+        // /skill, /queue, /steer, /init and /moa into the turn's text (run_inbound.py, run_inbound_moa.py), and
+        // `api_text` would replace that rewrite (QC round 2). Decided from this send's own files and typed text
+        // only, which a resend repeats (D147), so the same message always carries the same payload. A text file's
+        // `@file:` reference is kept: Hermes expands the references in `api_text` too (session_context_refs.py
+        // `turn_references`).
         const gatewaySession = this.generations.has(runtimeId);
-        const withheld = gatewaySession && images;
+        const withheld = !gatewaySession ? undefined : images ? 'attachment' : submit.text.trimStart().startsWith('/') ? 'command' : undefined;
         const told = submit.instruction && gatewaySession && !withheld ? { api_text: withInstruction(submit.instruction, text) } : {};
         if (submit.instruction) {
-          onEvent(withheld ? { type: 'instruction.carried', carried: false, withheld: 'attachment' } : { type: 'instruction.carried', carried: gatewaySession });
+          onEvent(withheld ? { type: 'instruction.carried', carried: false, withheld } : { type: 'instruction.carried', carried: gatewaySession });
         }
         if (key && !sid) {
           // Remember the new connection's staging, so a second resend on it stages nothing again (QC round 2).
