@@ -210,9 +210,12 @@ function refusal(err: HermesError): HermesError {
   return err;
 }
 
-/** The gateway answered the request with an HTTP error: a refusal (D147), not a connection that may have lost it. */
+/**
+ * The gateway answered the request with a client error: a refusal (D147). A 408 or any 5xx, often from a proxy in
+ * front of the gateway, may come after the run started, so it is not called a refusal.
+ */
 function refusedBy(e: unknown): boolean {
-  return e instanceof HermesError && e.status !== undefined;
+  return e instanceof HermesError && e.status !== undefined && e.status >= 400 && e.status < 500 && e.status !== 408;
 }
 
 function messageOf(e: unknown): string {

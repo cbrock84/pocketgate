@@ -380,7 +380,7 @@ export class DashboardClient implements Gateway {
    * id's first admission (gateway/session_controls.py `submission`, `submit`); a new connection starts
    * with nothing staged (`_release`). Bounded: only the last few prompts can be resent.
    */
-  private readonly stagedFor = new Map<string, { socket: RpcSocket; refs: string[]; images: boolean }>();
+  private readonly stagedFor = new Map<string, { socket: RpcSocket; refs: string[]; images: boolean; noId?: boolean }>();
   /**
    * Hermes 1.0 gateway sessions (`dashboard.sessions: gateway`): prompts carry a `prompt_id` and are
    * answered with `approval.respond` / `clarify.respond` naming the run's execution generation.
@@ -1611,7 +1611,7 @@ export class DashboardClient implements Gateway {
     if (known === undefined || !this.generations.has(known)) return false;
     // Images staged on a connection that has since closed go again without the id (see the submit): a second copy is possible.
     const staged = submissionId !== undefined ? this.stagedFor.get(submissionId) : undefined;
-    return !(staged?.images && !this.sameConnection(staged.socket));
+    return !(staged?.noId || (staged?.images && !this.sameConnection(staged.socket)));
   }
 
   private sameConnection(socket: RpcSocket): boolean {
@@ -1759,8 +1759,9 @@ export class DashboardClient implements Gateway {
       const firstWatch = watch(socket);
       if (submit) {
         // D147: the gateway's idempotency key, only where it is known (a legacy dashboard refuses an unknown key).
-        let sid = submit.submissionId && this.generations.has(runtimeId) ? submit.submissionId : undefined;
-        const before = sid ? this.stagedFor.get(sid) : undefined;
+        const key = submit.submissionId && this.generations.has(runtimeId) ? submit.submissionId : undefined;
+        let sid = key;
+        const before = key ? this.stagedFor.get(key) : undefined;
         const staged = (a: Attachment) => a.kind === 'image' || a.kind === 'pdf';
         const images = submit.attachments.some(staged);
         let refs: string[];
@@ -1769,6 +1770,8 @@ export class DashboardClient implements Gateway {
           // admission's images, or still holds them if it never admitted it. Staging them again would
           // leave the new copies for the next prompt.
           refs = before.refs;
+          // An earlier resend went without the id (below): this one does too, so it can't conflict with it.
+          if (before.noId) sid = undefined;
         } else if (before) {
           // A new connection staged nothing yet: images go again. A text file's reference names a file the
           // gateway keeps, so the text stays the same. Without the id, since a conflict (the first copy
@@ -1784,6 +1787,11 @@ export class DashboardClient implements Gateway {
         const cut =
           submit.truncateBeforeRowId !== undefined ? { truncate_before_row_id: submit.truncateBeforeRowId, confirm_truncate: true } : {};
         const id = sid ? { submission_id: sid } : {};
+        if (key && !sid) {
+          // Remember the new connection's staging, so a second resend on it stages nothing again (QC round 2).
+          this.stagedFor.delete(key);
+          this.stagedFor.set(key, { socket, refs, images, noId: true });
+        }
         if (sid) {
           this.stagedFor.delete(sid);
           this.stagedFor.set(sid, { socket, refs, images });

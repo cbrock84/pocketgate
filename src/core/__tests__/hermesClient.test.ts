@@ -204,6 +204,15 @@ describe('HermesClient runs transport (D9)', () => {
     expect(b.find((e) => e.type === 'error')).not.toHaveProperty('refused');
   });
 
+  it('does not call a proxy timeout or server error a refusal (QC round 2)', async () => {
+    for (const status of [408, 502, 504]) {
+      const proxied = runsFake([], (call) => (call.url.endsWith('/v1/runs') ? jsonRes(status, { error: { message: 'upstream' } }) : undefined));
+      const events: ChatEvent[] = [];
+      await proxied.client.sendMessage('s', 'x', (e) => events.push(e)).done;
+      expect(events.find((e) => e.type === 'error')).not.toHaveProperty('refused');
+    }
+  });
+
   it('starts a run with the session id and an idempotency key, then streams its events', async () => {
     const { calls, client } = runsFake([
       () =>

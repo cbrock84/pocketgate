@@ -702,6 +702,11 @@ describe('a dashboard resend with images (QC 2)', () => {
     await c.sendMessage('s', 'look', () => undefined, [image()], { submissionId: 'pg-prompt-1' }).done;
     expect(staged).toEqual(['shot.png', 'shot.png']);
     expect(submitted[1]).not.toHaveProperty('submission_id');
+    // A second resend on that connection stages nothing again and still goes without the id (QC round 2).
+    await c.sendMessage('s', 'look', () => undefined, [image()], { submissionId: 'pg-prompt-1' }).done;
+    expect(staged).toEqual(['shot.png', 'shot.png']);
+    expect(submitted[2]).not.toHaveProperty('submission_id');
+    expect(c.repeatSafe('s', 'pg-prompt-1')).toBe(false);
   });
 });
 
