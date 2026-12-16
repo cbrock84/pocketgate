@@ -804,4 +804,4 @@ Rejected: keeping the roadmap's wording (it promises a mode Hermes does not have
 
 ## D130. A real Android phone for testing
 
-2026-12-16, monetary, owner card pending; no council pick. Options: recruit testers on a free Play closed track (recommended: costs nothing and meets D126's tester gate); buy one mid-range Android 16 phone (the only option that also unblocks Tier 2 and lets us judge how fluid the app feels); neither for now.
+2026-12-16, monetary, Chris's card: option A, recruit testers on a free Play closed track (no council pick; recommended because it costs nothing; D126 B dropped the tester gate, so testers inform fixes rather than block releases). Other options were: buying one mid-range Android 16 phone (the only option that also unblocks Tier 2 and lets us judge how fluid the app feels); neither for now.
