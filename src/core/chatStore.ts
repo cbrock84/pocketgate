@@ -11,6 +11,7 @@ import { editTarget, newestReplyId, replyTarget, type ReplyAddress, type TurnAdd
 import { BLOCKED_COMMANDS, splitCommand, type SlashCommand } from './slashCommands';
 import { ChatMarks, type MarksStore } from './chatMarks';
 import { ChatSeen, type SeenStore } from './chatSeen';
+import { isJobResult } from './jobInbox';
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
 import type { Attachment, CompressResult, Gateway, SessionSummary, StreamHandle } from './gateway';
 import { chatReducer, historyToItems, initialChatState, type ChatAction, type ChatState } from './transcript';
@@ -59,6 +60,7 @@ export class ChatStore {
   private readonly loadErrors = new Map<string, string>();
   private readonly streams = new Map<string, StreamHandle>();
   private readonly drafts = new Map<string, string>();
+  private readonly jobRows = new Map<string, SessionSummary>();
   private readonly pendingFiles = new Map<string, Attachment[]>();
   /** Messages typed during a run, sent one at a time as each turn ends. */
   private readonly queues = new Map<string, string[]>();
@@ -169,6 +171,25 @@ export class ChatStore {
     if (text === '') this.drafts.delete(sessionId);
     else this.drafts.set(sessionId, text);
     this.draftStore?.save(Object.fromEntries(this.drafts));
+  }
+
+  /**
+   * Scheduled jobs' runs (D145), by chat id, as the last listing showed them. A run takes no
+   * messages on the gateway, so its chat shows Reply in place of the message box. Memory only.
+   */
+  noteJobResults(rows: readonly SessionSummary[]): void {
+    let added = false;
+    for (const s of rows) {
+      if (!isJobResult(s)) continue;
+      if (!this.jobRows.has(s.id)) added = true;
+      this.jobRows.set(s.id, s);
+    }
+    if (added) this.emit();
+  }
+
+  /** The listed run this chat is, or undefined for an ordinary chat (or one never listed as a run). */
+  jobResult(sessionId: string): SessionSummary | undefined {
+    return this.jobRows.get(sessionId);
   }
 
   /** Chats with unsent text, for the "Draft" mark on the Chats list. */

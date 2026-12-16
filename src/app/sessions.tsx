@@ -10,6 +10,7 @@ import { ListingQueue } from '../core/chatSeen';
 import { MUTE_CHOICES, muteSeconds, mutedLabel, type MuteChoice } from '../core/chatMarks';
 import { CHAT_FILTERS, chatGroups, filterCounts, keepFilter, projectChoices, projectMenuItem, type ChatFilter, type GroupInput, type ProjectChoice } from '../core/chatFilters';
 import { rowFacts } from '../core/chatRowFacts';
+import { INBOX_LABEL, jobRowTitle, splitInbox } from '../core/jobInbox';
 import { shortWhen, withDayHeaders } from '../core/dayGroups';
 import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { ChatStatus } from '../core/chatStore';
@@ -104,7 +105,7 @@ function pushChat(id: string, title: string | null) {
  */
 type ListRow =
   | { kind: 'header'; id: string; title: string }
-  | { kind: 'item'; id: string; item: SessionSummary; pinned?: boolean; gatewayId?: string; host?: HostMark };
+  | { kind: 'item'; id: string; item: SessionSummary; pinned?: boolean; gatewayId?: string; host?: HostMark; /** A scheduled job's run, under Inbox (D145). */ job?: true };
 
 /**
  * The Chats list. On a wide window it is a sidebar with the open chat beside
@@ -265,6 +266,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     changePanes((st) => openBeside(st, id));
   };
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
+  // Scheduled jobs' runs for the Inbox filter (D145); null when the gateway's rows never say where a chat came from.
+  const [inbox, setInbox] = useState<SessionSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // A short "Copied chat ID" under the title: a copy from a menu has no button to change.
   const [copied, setCopied] = useState(false);
@@ -331,11 +334,18 @@ function ChatsScreen({ scope }: { scope: string | null }) {
         // gateway again or write its marks back.
         if (!chats.alive) return false;
         try {
-          const list = await gateway.listSessions();
+          // Job runs are listed apart (D145); a gateway without that listing, or one that refuses it, shows no Inbox.
+          const [listed, jobRows] = await Promise.all([
+            gateway.listSessions(),
+            gateway.listJobResults ? gateway.listJobResults().catch(() => null) : Promise.resolve(null),
+          ]);
           if (!chats.alive) return false;
+          const { chats: list, inbox: runs, offered } = splitInbox(listed, jobRows);
           setSessions(list);
-          chats.marks.prune(list);
-          chats.seen.noteList(list);
+          setInbox(offered ? runs : null);
+          chats.noteJobResults(runs);
+          chats.marks.prune([...list, ...runs]);
+          chats.seen.noteList([...list, ...runs]);
           setError(null);
           // The chats most likely opened next read ahead, in memory only and never resuming a run (1.2.x).
           chats.prefetch(prefetchOrder(list, chats.marks.pinnedIds()));
@@ -363,7 +373,13 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   );
   const [showDone, setShowDone] = useState(false);
   // All, Unread, Working or one Project (1.3, D110, D118). Needs you shows above the list under every filter.
-  const [chosenFilter, setFilter] = useState<ChatFilter>('all');
+  const [chosenFilter, setChosenFilter] = useState<ChatFilter>('all');
+  // Inbox (D145) is a filter like the others, one at a time: choosing any other filter leaves it.
+  const [inboxChosen, setInboxChosen] = useState(false);
+  const setFilter = (next: ChatFilter) => {
+    setInboxChosen(false);
+    setChosenFilter(next);
+  };
 
   // In two-pane mode the list stays on screen: refresh it when an open chat's
   // run starts or ends, so its title and preview follow the conversation.
@@ -535,7 +551,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     focused,
   );
 
-  const titleOf = (id: string) => chats.get(id).title || (sessions?.find((s) => s.id === id)?.title ?? null);
+  const titleOf = (id: string) => chats.get(id).title || (sessions?.find((s) => s.id === id)?.title ?? inbox?.find((s) => s.id === id)?.title ?? null);
   const paneTitle = (id: string) => titleOf(id) || openedTitles.current.get(id) || 'Chat';
   // One row per chat that needs the person: the exact command or question when this
   // app is watching the run, and a plain "waiting" row when the server reports one it is not.
@@ -658,6 +674,10 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const shownFilter: ChatFilter = across ? across.filter : filter;
   // Needs you from the gateway in use shows unless the gateway filter is another gateway.
   const openShown = !across || across.host === 'all' || across.host.gatewayId === openId;
+  // Inbox is the gateway in use's only, as Project is (D118): offered while the gateway filter is that gateway,
+  // and only when its rows say where chats came from, so an older gateway never shows an empty Inbox (D145).
+  const inboxOffered = inbox !== null && (!across || across.projectOffered);
+  const inboxShown = inboxChosen && inboxOffered && !searching;
   const asRow = (r: MergedRow<SessionSummary>, pinned = false): Extract<ListRow, { kind: 'item' }> => ({ kind: 'item', id: r.key, item: r.session, pinned, gatewayId: r.gatewayId, host: r.host });
   const pinnedChats = searching ? [] : groups.pinned;
   const doneChats = searching ? [] : groups.done;
@@ -780,8 +800,33 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     />
     );
 
+  // A scheduled job's run under Inbox (D145): titled with the job's name. It is a chat on the gateway in use, so it
+  // opens, opens beside, copies its ID and deletes like one. Pin, Done and mute are left out (a run shows only under
+  // Inbox, where they would change nothing), and so is Rename (the job names the run).
+  const jobRowFor = (item: SessionSummary) => (
+    <SessionRow
+      item={item}
+      menu={rowMenu(rowActions(openId, openId), { pinned: false, muted: false, besideRoom: canOpenBeside(split, item.id, besidePossible) }).filter((id) => id !== 'rename' && id !== 'pin' && id !== 'done' && id !== 'mute')}
+      pinned={false}
+      title={jobRowTitle(item)}
+      status={chats.statusOf(item.id)}
+      unread={chats.seen.isUnread(item)}
+      draft={false}
+      preview={rowPreview(item, chats.get(item.id).items)}
+      selected={twoPane && view.panes.some((p) => p.id === item.id)}
+      mutedUntil={null}
+      done={false}
+      onOpen={() => openChat(item.id, item.title ?? jobRowTitle(item))}
+      onOpenBeside={canOpenBeside(split, item.id, besidePossible) ? () => openChatBeside(item.id, item.title ?? jobRowTitle(item)) : undefined}
+      onDelete={() => confirmDelete(item)}
+      onDone={() => undefined}
+      onPin={() => undefined}
+      onCopyId={() => copyId(item)}
+    />
+  );
+
   const doneFooter =
-    doneRows.length > 0 ? (
+    doneRows.length > 0 && !inboxShown ? (
       <View>
         <Pressable
           accessibilityRole="button"
@@ -804,7 +849,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           : null}
       </View>
     ) : undefined;
-  const rows: ListRow[] = searching
+  const rows: ListRow[] = inboxShown
+    ? withDayHeaders(inbox ?? [], new Date()).map((g): ListRow => (g.kind === 'header' ? g : { ...g, job: true }))
+    : searching
     ? // Search looks on the gateway in use only; its rows carry that gateway's mark once two or more are saved.
       rest.map((item) => ({ kind: 'item', id: item.id, item, gatewayId: across ? (openId ?? undefined) : undefined, host: across?.openMark }))
     : across
@@ -850,10 +897,10 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           style={styles.search}
         />
       ) : null}
-      {!searching && sessions !== null && (listedCount > 0 || shownFilter !== 'all') ? (
+      {!searching && sessions !== null && (listedCount > 0 || shownFilter !== 'all' || inboxShown || (inboxOffered && (inbox?.length ?? 0) > 0)) ? (
         <View accessibilityRole="tablist" style={styles.filters}>
           {CHAT_FILTERS.map((f) => {
-            const on = shownFilter === f.id;
+            const on = !inboxShown && shownFilter === f.id;
             const count = f.id === 'all' ? null : counts[f.id];
             return (
               <Pressable
@@ -878,12 +925,28 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           {projects && (!across || across.projectOffered) ? (
             <ProjectMenu
               choices={projects}
-              chosen={typeof shownFilter === 'object' ? shownFilter.project : undefined}
+              chosen={!inboxShown && typeof shownFilter === 'object' ? shownFilter.project : undefined}
               onChoose={(project) => {
                 haptic.tap();
                 setFilter({ project });
               }}
             />
+          ) : null}
+          {inboxOffered ? (
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: inboxShown }}
+              accessibilityLabel={`${INBOX_LABEL}, scheduled jobs’ results${inbox && inbox.length > 0 ? `, ${inbox.length}` : ''}`}
+              onPress={() => {
+                haptic.tap();
+                setInboxChosen(true);
+              }}
+              style={styles.filterTarget}
+            >
+              <Text style={[styles.filterChip, inboxShown && styles.filterChipOn]} maxFontSizeMultiplier={1.6}>
+                {INBOX_LABEL}
+              </Text>
+            </Pressable>
           ) : null}
         </View>
       ) : null}
@@ -976,7 +1039,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
             />
           }
           ListEmptyComponent={
-            !searching && (shownFilter === 'unread' || shownFilter === 'working') && sessions !== null ? (
+            inboxShown ? (
+              <Text style={styles.empty}>No scheduled jobs’ results yet.</Text>
+            ) : !searching && (shownFilter === 'unread' || shownFilter === 'working') && sessions !== null ? (
               <Text style={styles.empty}>{shownFilter === 'unread' ? 'No unread chats.' : 'No chats are working.'}</Text>
             ) : doneRows.length > 0 ? (
               <Text style={styles.empty}>All caught up.</Text>
@@ -1014,6 +1079,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
               <Text accessibilityRole="header" style={[styles.sectionLabel, styles.dayHeader]}>
                 {row.title}
               </Text>
+            ) : row.job ? (
+              jobRowFor(row.item)
             ) : (
               rowFor(row.item, false, row.pinned, row.gatewayId, row.host)
             )

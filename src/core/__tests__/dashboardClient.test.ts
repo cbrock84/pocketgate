@@ -39,6 +39,16 @@ describe('dashboard client (D11)', () => {
     ]);
   });
 
+  it('asks for scheduled jobs’ runs as the desktop app does, with source=cron (D145)', async () => {
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const server = new FakeServer();
+    const rows = [{ id: 'r1', title: 'Backup · Dec 16 02:00', started_at: 7, message_count: 2, source: 'cron', cwd: '/srv/backup' }];
+    const c = client(server, okFetch({ '/api/sessions': { sessions: rows } }, seen));
+    expect(await c.listJobResults()).toEqual([{ id: 'r1', title: 'Backup · Dec 16 02:00', preview: null, lastActive: 7, messageCount: 2, folder: '/srv/backup', source: 'cron' }]);
+    expect(seen[0]!.url).toContain('/api/sessions?');
+    expect(new URL(seen[0]!.url).searchParams.get('source')).toBe('cron');
+  });
+
   it('reads a chat it just created as empty: the server has no row for it until the first message', async () => {
     const server = new FakeServer();
     server.handlers['session.create'] = () => ({ session_id: 'rt-9', stored_session_id: 'new-1' });

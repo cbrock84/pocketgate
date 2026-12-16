@@ -751,6 +751,17 @@ export class DashboardClient implements Gateway {
   }
 
   /**
+   * Scheduled jobs' runs (D145): the rows `listSessions` leaves out, as the desktop app lists them
+   * (`source=cron`, hermes_cli/web_routers/sessions.py at v1.0.0). `splitInbox` keeps only rows whose
+   * own `source` is `cron`, so a gateway that ignores the parameter shows no runs rather than every chat.
+   */
+  async listJobResults(): Promise<SessionSummary[]> {
+    const body = obj(await this.request('GET', '/api/sessions?order=recent&limit=50&source=cron'));
+    const rows = Array.isArray(body.sessions) ? body.sessions : [];
+    return rows.map(toSessionSummary).filter((s): s is SessionSummary => s !== null);
+  }
+
+  /**
    * The newest reply per chat, from a Hermes 1.0 gateway's stored listing
    * (`session.list` with `picker`). Asked only on a socket that is already
    * open, never waits long, and is empty on a gateway that does not offer it.

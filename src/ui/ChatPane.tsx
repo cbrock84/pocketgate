@@ -33,6 +33,7 @@ import { choiceTarget, composerTakesFocus, cursorBackAfterSheet, cursorOwedOnClo
 import { admit, MAX_ATTACHMENTS, sizeLabel } from '../core/attachmentRules';
 import { detectLongPaste, pastedFile, putBack, removePasted, type PastedSpan } from '../core/longPaste';
 import { withQuote } from '../core/quote';
+import { JOB_CHAT_NOTE, jobName, jobResultText, replySeed } from '../core/jobInbox';
 import { finalReplyIds, toRows } from '../core/rows';
 import { stopSpeaking } from '../platform/speech';
 import { modelNotice } from '../core/modelPicker';
@@ -328,6 +329,29 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
 
   const state = chats.get(id);
   const loadError = chats.loadError(id);
+  // A scheduled job's run takes no messages on the gateway (cron_session_read_only), and a branch of it refuses too:
+  // Reply starts a new chat with the result quoted in its message box, unsent (D145).
+  const job = chats.jobResult(id);
+  const [replying, setReplying] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
+  useEffect(() => setReplyError(null), [id]);
+  async function replyToJob() {
+    if (!job || replying) return;
+    setReplying(true);
+    setReplyError(null);
+    try {
+      const made = await gateway.createSession();
+      chats.setDraft(made.id, replySeed({ job: jobName(job), result: jobResultText(state.items, job), folder: job.folder ?? null }));
+      haptic.light();
+      if (onOpenChat) onOpenChat(made.id, 'New chat');
+      else router.push({ pathname: '/chat/[id]', params: { id: made.id, title: 'New chat' } });
+    } catch (e) {
+      haptic.error();
+      setReplyError(`Couldn’t start a new chat: ${(e as Error).message}`);
+    } finally {
+      setReplying(false);
+    }
+  }
   const rows = useMemo(() => toRows(state.items), [state.items]);
   const finalReplies = useMemo(() => finalReplyIds(rows, state.busy), [rows, state.busy]);
   // Edit and resend (D75): the newest message gets a visible Edit; any message opens it with a long press.
@@ -1156,6 +1180,17 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
             <Button label="Queue" compact onPress={queueDraft} accessibilityLabel="Queue: send after this turn" />
           </View>
         ) : null}
+        {job ? (
+          <View style={styles.jobReply}>
+            <Text style={styles.jobReplyText}>{JOB_CHAT_NOTE}</Text>
+            {replyError ? (
+              <Text accessibilityRole="alert" style={styles.composerError}>
+                {replyError}
+              </Text>
+            ) : null}
+            <Button label="Reply" busy={replying} onPress={() => void replyToJob()} accessibilityLabel="Reply in a new chat with this result quoted" />
+          </View>
+        ) : (
         <View style={styles.composer}>
           <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
             <View accessible accessibilityRole="button" accessibilityLabel="Attach, model, context and share" style={styles.more}>
@@ -1208,6 +1243,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
             </Pressable>
           )}
         </View>
+        )}
       </View>
       <ApprovalSheet
         approval={host && sheetAllowed ? (sheetItem?.approval ?? null) : null}
@@ -1388,6 +1424,8 @@ const useStyles = themed((t) =>
     fileRemove: { fontSize: 13, color: t.muted },
     putBack: { minHeight: 36, justifyContent: 'center' },
     putBackText: { fontFamily: font.semibold, fontSize: 13, color: t.link },
+    jobReply: { gap: 10, padding: 12, paddingLeft: 14, borderRadius: radius.card, backgroundColor: t.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.divider },
+    jobReplyText: { fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: t.text },
     pasteOffer: { gap: 10, padding: 12, paddingLeft: 14, borderRadius: radius.card, backgroundColor: t.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.divider },
     pasteOfferText: { fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: t.text },
     pasteOfferActions: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 },

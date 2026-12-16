@@ -120,6 +120,11 @@ export interface Gateway {
   readonly kind: 'hermes' | 'demo';
   testConnection(): Promise<ConnectionReport>;
   listSessions(): Promise<SessionSummary[]>;
+  /**
+   * Scheduled jobs' runs, newest first (1.4 Inbox, D145): Hermes's `source=cron` rows, which
+   * `listSessions` leaves out. Absent on a gateway with no such listing (Basic, the API server).
+   */
+  listJobResults?(): Promise<SessionSummary[]>;
   createSession(title?: string): Promise<SessionSummary>;
   renameSession(id: string, title: string): Promise<void>;
   deleteSession(id: string): Promise<void>;
