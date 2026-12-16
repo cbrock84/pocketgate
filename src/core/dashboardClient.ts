@@ -1770,8 +1770,13 @@ export class DashboardClient implements Gateway {
           // admission's images, or still holds them if it never admitted it. Staging them again would
           // leave the new copies for the next prompt.
           refs = before.refs;
-          // An earlier resend went without the id (below): this one does too, so it can't conflict with it.
-          if (before.noId) sid = undefined;
+          if (before.noId) {
+            // An earlier resend went without the id (below), so this one does too. Without an id there is no
+            // replay: if that copy was admitted it used its images, so they go again rather than the resend
+            // arriving without them (Codex P2). The confirm already warned of a second copy.
+            sid = undefined;
+            if (before.images) await this.upload(socket, runtimeId, submit.attachments.filter(staged));
+          }
         } else if (before) {
           // A new connection staged nothing yet: images go again. A text file's reference names a file the
           // gateway keeps, so the text stays the same. Without the id, since a conflict (the first copy

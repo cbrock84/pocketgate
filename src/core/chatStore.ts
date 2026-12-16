@@ -993,7 +993,8 @@ export class ChatStore {
     const items = this.get(sessionId).items;
     const at = items.findIndex((i) => i.id === record.itemId);
     if (at < 0) return false;
-    return items.slice(at + 1).some((i) => (i.kind === 'assistant' && i.text.trim() !== '') || i.kind === 'tool');
+    // A "/" command's printed output is this phone's, not the agent's: it says nothing about the prompt (Codex P2).
+    return items.slice(at + 1).some((i) => (i.kind === 'assistant' && !i.command && i.text.trim() !== '') || i.kind === 'tool');
   }
 
   /** The stream a prompt went out on closed: true when the gateway never showed it took that prompt. */

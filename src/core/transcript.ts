@@ -24,7 +24,7 @@ export type PromptStatus = 'pending' | 'sending' | 'answered' | 'skipped' | 'exp
 
 export type ChatItem =
   | { kind: 'user'; id: string; text: string; attachments?: string[]; /** Sent into a running turn (steer), not as a new message. */ steer?: true }
-  | { kind: 'assistant'; id: string; text: string; streaming: boolean; runId?: string }
+  | { kind: 'assistant'; id: string; text: string; streaming: boolean; runId?: string; /** A "/" command's printed output, not a reply. */ command?: true }
   /** The model's reasoning before a reply, shown folded. */
   | { kind: 'reasoning'; id: string; text: string; streaming: boolean }
   | {
@@ -180,7 +180,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
 
     case 'local.commandOutput':
       // What the gateway printed. Shown on this phone only; Hermes keeps no transcript row for it.
-      return withItem(state, (id) => ({ kind: 'assistant', id, text: action.text, streaming: false }));
+      return withItem(state, (id) => ({ kind: 'assistant', id, text: action.text, streaming: false, command: true }));
 
     case 'local.history':
       // Ids never go back: the approval sheet keys its folder reading and its "decide later" set by

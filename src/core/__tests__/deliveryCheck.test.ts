@@ -537,6 +537,12 @@ describe('a submit whose answer was lost while the gateway ran the prompt (QC 1)
     chats.dispatch('c', { type: 'assistant.completed', content: 'Deployed.' } as ChatEvent);
     expect(chats.delivery('c').state).toBe('none');
   });
+
+  it('keeps the notice when only a "/" command printed after the prompt (Codex P2)', async () => {
+    const { chats } = await unanswered();
+    chats.dispatch('c', { type: 'local.commandOutput', text: 'Model: grok-4' } as never);
+    expect(chats.delivery('c').state).toBe('no-reply');
+  });
 });
 
 describe('the held message and a prompt with no reply (QC 5)', () => {
@@ -702,9 +708,10 @@ describe('a dashboard resend with images (QC 2)', () => {
     await c.sendMessage('s', 'look', () => undefined, [image()], { submissionId: 'pg-prompt-1' }).done;
     expect(staged).toEqual(['shot.png', 'shot.png']);
     expect(submitted[1]).not.toHaveProperty('submission_id');
-    // A second resend on that connection stages nothing again and still goes without the id (QC round 2).
+    // A second resend on that connection goes without the id too, and with its images again: with no id there
+    // is no replay, so an admitted copy used them (Codex P2).
     await c.sendMessage('s', 'look', () => undefined, [image()], { submissionId: 'pg-prompt-1' }).done;
-    expect(staged).toEqual(['shot.png', 'shot.png']);
+    expect(staged).toEqual(['shot.png', 'shot.png', 'shot.png']);
     expect(submitted[2]).not.toHaveProperty('submission_id');
     expect(c.repeatSafe('s', 'pg-prompt-1')).toBe(false);
   });
