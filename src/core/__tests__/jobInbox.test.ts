@@ -226,14 +226,17 @@ describe('chatActions: what a job’s run offers (D145)', () => {
 });
 
 describe('JobRows: a full listing replaces, other listings add (D145)', () => {
-  it('forgets a run the next full listing no longer has, and keeps one noted from search', () => {
+  it('keeps a run the next full listing no longer has, and one noted from search', () => {
     const jobs = new JobRows();
     expect(jobs.replaceListed([row('j1', { source: 'cron' }), row('j2', { source: 'cron' }), row('c1', { source: 'tui' })])).toBe(true);
     expect(jobs.has('c1')).toBe(false);
     expect(jobs.note([row('old', { source: 'cron' })])).toBe(true);
     expect(jobs.replaceListed([row('j2', { source: 'cron' })])).toBe(true);
-    expect(jobs.has('j1')).toBe(false);
+    // Past the listing's window is not deleted: an open pane keeps its Reply.
+    expect(jobs.has('j1')).toBe(true);
     expect(jobs.has('j2')).toBe(true);
+    jobs.forget('j1');
+    expect(jobs.has('j1')).toBe(false);
     expect(jobs.has('old')).toBe(true);
     expect(jobs.replaceListed([row('j2', { source: 'cron' })])).toBe(false);
   });
@@ -252,9 +255,9 @@ describe('JobRows: a full listing replaces, other listings add (D145)', () => {
     expect(jobs.note([row('found', { source: 'cron' })])).toBe(true);
     expect(jobs.note(listed)).toBe(false);
     expect(jobs.has('found')).toBe(true);
-    // A listed run is forgotten when the next full listing drops it, even after being seen elsewhere.
+    // A listed run the next full listing drops is still a run.
     jobs.replaceListed(listed.slice(1));
-    expect(jobs.has('l0')).toBe(false);
+    expect(jobs.has('l0')).toBe(true);
   });
 
   it('marks a chat the gateway refused as a run, once', () => {

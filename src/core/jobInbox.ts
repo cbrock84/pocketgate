@@ -180,7 +180,8 @@ export const NOTED_JOBS_MAX = 200;
 
 /**
  * Which chats are job runs, for one gateway's chat store. A full job listing replaces what the last one said
- * (`replaceListed`), so a deleted run is forgotten; runs seen elsewhere (search, the Active chats sheet, a
+ * (`replaceListed`); a run that drops out of it (past the listing's newest 50) moves to the noted runs, since a
+ * run never stops being one and an open pane must keep its Reply. A deleted run goes through `forget`. Runs seen elsewhere (search, the Active chats sheet, a
  * refused message) are noted apart, at most `NOTED_JOBS_MAX`, so a run opened from search keeps its Reply after
  * the next listing. Only a row whose own `source` is `cron` is taken.
  */
@@ -193,7 +194,10 @@ export class JobRows {
     const next = new Map<string, SessionSummary>();
     for (const s of rows) if (isJobResult(s)) next.set(s.id, s);
     const changed = next.size !== this.listed.size || [...next.keys()].some((id) => !this.listed.has(id));
+    const dropped = [...this.listed.values()].filter((s) => !next.has(s.id));
     this.listed = next;
+    for (const s of next.keys()) this.noted.delete(s);
+    this.note(dropped);
     return changed;
   }
 
