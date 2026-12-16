@@ -67,6 +67,14 @@ export type ChatEvent =
   | { type: 'run.started'; runId: string; sessionId?: string }
   /** The gateway answered the submit: it has the prompt (D147). Said by the client, never parsed from a frame. */
   | { type: 'prompt.accepted' }
+  /**
+   * Whether this send carried the chat's starting instruction (D148): said by the client just before it submits,
+   * only when it was given one. `false`: the gateway has no way to take it (a legacy dashboard session).
+   * `withheld: 'attachment'`: this message alone went without it, because it stages an image or PDF on a gateway
+   * session, where `api_text` would replace Hermes's notes on those files; `withheld: 'command'`: likewise for a
+   * message that starts with "/", whose command rewrite `api_text` would replace. The chat's later messages still carry it.
+   */
+  | { type: 'instruction.carried'; carried: boolean; withheld?: 'attachment' | 'command' }
   | { type: 'assistant.delta'; runId?: string; delta: string }
   | { type: 'assistant.commentary'; runId?: string; text: string; alreadyStreamed: boolean }
   | { type: 'assistant.reasoning'; runId?: string; delta: string }

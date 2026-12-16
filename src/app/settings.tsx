@@ -1,7 +1,7 @@
 import { MenuView } from '@react-native-menu/menu';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { APPEARANCE_CHOICES } from '../core/appearance';
@@ -52,6 +52,9 @@ const GATEWAY_ROWS = [
 const TASKS_ROW = { label: 'Tasks', path: '/server/tasks', hint: 'Shows and changes the tasks on the Kanban board', info: false } as const;
 const ABOUT_LINKS = [{ label: 'Source code', url: 'https://github.com/cbrock84/pocketgate' }];
 
+const noSubscribe = () => () => undefined;
+const noVersion = () => 0;
+
 export default function Settings() {
   const styles = useStyles();
   const t = useTheme();
@@ -85,6 +88,9 @@ export default function Settings() {
   const profile = state.status === 'ready' ? state.profile : null;
   const activeId = profile?.mode === 'hermes' ? profile.gateway.id : null;
   const gateway = state.status === 'ready' ? state.gateway : null;
+  // The open gateway's starting instruction (D148), shown on its row; redrawn when it is edited.
+  const openChats = state.status === 'ready' ? state.chats : null;
+  useSyncExternalStore(openChats?.subscribe ?? noSubscribe, openChats?.getVersion ?? noVersion);
   const updates = useUpdateNotices(gateway);
   const tasksOffered = useTasksOffered(gateway?.server?.tasks);
   const [steps, setSteps] = useState<CheckStep[] | null>(null);
@@ -284,6 +290,30 @@ export default function Settings() {
                 <Text style={styles.chevron}>›</Text>
               </Pressable>
             ))}
+          </View>
+        </Section>
+      ) : null}
+
+      {gateway && state.status === 'ready' ? (
+        <Section
+          title="New chats"
+          footer="Told to your agent in each new chat you start from Pocketgate on this gateway. Chats already started keep what they were told."
+        >
+          <View style={styles.card}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityHint="Opens the starting instruction for this gateway"
+              onPress={() => router.push('/start-instruction')}
+              style={({ pressed }) => [styles.row, styles.linkRow, pressed && { opacity: 0.6 }]}
+            >
+              <View style={styles.rowText}>
+                <Text style={styles.value}>Starting instruction</Text>
+                <Text numberOfLines={1} style={styles.small}>
+                  {state.chats.starts.instruction === '' ? 'None' : state.chats.starts.instruction.replace(/\s+/g, ' ')}
+                </Text>
+              </View>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
           </View>
         </Section>
       ) : null}

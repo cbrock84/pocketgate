@@ -58,6 +58,7 @@ import type { ChatItem } from '../core/transcript';
 import { readShrink, updateShrink, useShrink } from '../platform/cardShrinkStore';
 import { ShrunkPill } from './ShrunkPill';
 import { DeliveryNotice } from './DeliveryNotice';
+import { StartNote } from './StartNote';
 import { resendWarning } from '../core/deliveryCheck';
 import { ActiveChatsSheet, ContextSheet, StatusSlotBar } from './ChatStatus';
 import { haptic } from './haptics';
@@ -346,6 +347,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
 
   const state = chats.get(id);
   const loadError = chats.loadError(id);
+  const start = chats.starts.of(id);
   // A scheduled job's run takes no messages on the gateway (cron_session_read_only), and a branch of it refuses too:
   // Reply starts a new chat with the result quoted in its message box, unsent (D145).
   const job = chats.jobResult(id);
@@ -361,7 +363,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
     setReplying(true);
     setReplyError(null);
     try {
-      const made = await gateway.createSession();
+      // A new chat: it takes the gateway's starting instruction; the quote below is unchanged (D148).
+      const made = await chats.createChat();
       // Only a reply read from the transcript is quoted: a row's preview is often the job's prompt, not its result.
       const result = quoted ?? (chats.isLoaded(id) ? jobResultText(state.items) : null);
       // Whatever was typed in the run and refused or never sent goes under the quote (D145).
@@ -965,6 +968,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="interactive"
         >
+          {start ? <StartNote start={start} /> : null}
           <Text accessibilityRole="header" style={styles.emptyTitle}>
             What should your agent do?
           </Text>
@@ -1047,7 +1051,15 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
               </View>
             ) : undefined
           }
-          ListHeaderComponent={loadError ? <Text style={[styles.banner, { color: t.error }]}>{loadError}</Text> : undefined}
+          ListHeaderComponent={
+            loadError || start ? (
+              <>
+                {loadError ? <Text style={[styles.banner, { color: t.error }]}>{loadError}</Text> : null}
+                {/* The chat's own copy of its starting instruction, as it was when the chat started (D148). */}
+                {start ? <StartNote start={start} /> : null}
+              </>
+            ) : undefined
+          }
           // A chat that is still being read from the server says so instead of showing a blank screen.
           ListEmptyComponent={
             !loaded && !loadError ? <ActivityIndicator accessibilityLabel="Loading chat" style={styles.loading} color={t.accent} /> : undefined

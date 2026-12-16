@@ -438,9 +438,11 @@ export class DemoGateway implements Gateway {
     text: string,
     onEvent: (event: ChatEvent) => void,
     attachments?: readonly Attachment[],
-    options?: { truncateBeforeRowId?: number; submissionId?: string },
+    options?: { truncateBeforeRowId?: number; submissionId?: string; instruction?: string },
   ): StreamHandle {
     const session = this.find(sessionId);
+    // D148: the demo takes a starting instruction as a gateway would; nothing leaves the phone.
+    if (options?.instruction) onEvent({ type: 'instruction.carried', carried: true });
     if (options?.submissionId !== undefined) {
       if (this.submitted.has(options.submissionId)) {
         // Already here: nothing is added or run again; the stored chat is the record.

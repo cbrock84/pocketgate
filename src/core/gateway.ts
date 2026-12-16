@@ -143,8 +143,11 @@ export interface Gateway {
     /**
      * Replace from here (D75): cut the chat before this stored user row, then send. Only when canReplace() said yes.
      * `submissionId` (D147): the prompt's own id, the same on a resend, for a gateway that drops a copy it already has.
+     * `instruction` (D148): the chat's starting instruction, sent only to this gateway, by its own mechanism
+     * (the API server's `instructions`, a gateway session's `api_text`); never added to the visible message.
+     * A client given one says `instruction.carried` before it submits.
      */
-    options?: { truncateBeforeRowId?: number; submissionId?: string },
+    options?: { truncateBeforeRowId?: number; submissionId?: string; instruction?: string },
   ): StreamHandle;
   /**
    * True when this gateway is known to drop a resent prompt it already has, by the id sent with it (D147):

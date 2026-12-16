@@ -51,6 +51,11 @@ export interface SentPrompt {
   files: readonly Attachment[];
   /** Sent with the prompt and again with a resend, so a gateway that keeps it drops a copy it already has. */
   submissionId: string;
+  /**
+   * The chat's starting instruction as this prompt first carried it (D148), kept so a resend sends exactly the same
+   * payload even if the chat's copy was since evicted or settled.
+   */
+  instruction?: string;
   sentAt: number;
   /** The gateway showed it took this prompt. */
   took: boolean;

@@ -118,6 +118,7 @@ import {
   type KanbanTask,
 } from './kanban';
 import { BLOCKED_COMMANDS, parseCatalog, parseDirective, parseRoutes, resolveRoute, splitCommand, type CommandResult, type CommandRoutes, type SlashCommand } from './slashCommands';
+import { startsAsCommand, withInstruction } from './startInstruction';
 import { RpcError, RpcRefused, RpcSocket, type OpenSocket, type RpcEvent, type ServerRequest } from './rpcSocket';
 
 /** Kanban's offer and orchestration settings, read together (D141, D144). */
@@ -346,6 +347,8 @@ interface Submit {
   truncateBeforeRowId?: number;
   /** The prompt's own id (D147), sent as `submission_id` where the gateway keeps it; the same on a resend. */
   submissionId?: string;
+  /** The chat's starting instruction (D148), sent as `api_text` to a gateway session only. */
+  instruction?: string;
 }
 
 /** Prompts whose staging is remembered for a resend (D147). */
@@ -1590,11 +1593,17 @@ export class DashboardClient implements Gateway {
     text: string,
     onEvent: (event: ChatEvent) => void,
     attachments?: readonly Attachment[],
-    options?: { truncateBeforeRowId?: number; submissionId?: string },
+    options?: { truncateBeforeRowId?: number; submissionId?: string; instruction?: string },
   ): StreamHandle {
     return this.watchTurn(
       sessionId,
-      { text, attachments: attachments ?? [], truncateBeforeRowId: options?.truncateBeforeRowId, submissionId: options?.submissionId },
+      {
+        text,
+        attachments: attachments ?? [],
+        truncateBeforeRowId: options?.truncateBeforeRowId,
+        submissionId: options?.submissionId,
+        instruction: options?.instruction || undefined,
+      },
       onEvent,
     );
   }
@@ -1792,6 +1801,24 @@ export class DashboardClient implements Gateway {
         const cut =
           submit.truncateBeforeRowId !== undefined ? { truncate_before_row_id: submit.truncateBeforeRowId, confirm_truncate: true } : {};
         const id = sid ? { submission_id: sid } : {};
+        // D148: a gateway session takes `api_text`, the model-facing text of this one turn, while the stored message
+        // stays `text` (gateway/session_cli_turn.py, run_turn_runner.py `_prepare_turn_message`). A legacy dashboard
+        // session has no such field and refuses an unknown key, so there the instruction is not sent, and said so.
+        // Hermes sets the turn's message to `api_text` (run_turn_runner.py:1059-1065) after its inbound step built it
+        // (run_inbound.py `_prepare_inbound_message_text`): with an image or PDF staged (a PDF goes as page images),
+        // that text holds the image's description for a model without vision, so `api_text` would drop it. Such a
+        // message goes without the instruction. So does a message that starts with "/": the inbound step rewrites
+        // /skill, /queue, /steer, /init, /moa, /learn, /plan, /blueprint and quick commands, among others, into the turn's text (run_inbound.py, run_inbound_moa.py), and
+        // `api_text` would replace that rewrite (QC round 2). Decided from this send's own files and typed text
+        // only, which a resend repeats (D147), so the same message always carries the same payload. A text file's
+        // `@file:` reference is kept: Hermes expands the references in `api_text` too (session_context_refs.py
+        // `turn_references`).
+        const gatewaySession = this.generations.has(runtimeId);
+        const withheld = !gatewaySession ? undefined : images ? 'attachment' : startsAsCommand(submit.text) ? 'command' : undefined;
+        const told = submit.instruction && gatewaySession && !withheld ? { api_text: withInstruction(submit.instruction, text) } : {};
+        if (submit.instruction) {
+          onEvent(withheld ? { type: 'instruction.carried', carried: false, withheld } : { type: 'instruction.carried', carried: gatewaySession });
+        }
         if (key && !sid) {
           // Remember the new connection's staging, so a second resend on it stages nothing again (QC round 2).
           this.stagedFor.delete(key);
@@ -1804,7 +1831,7 @@ export class DashboardClient implements Gateway {
         }
         let status: string | undefined;
         try {
-          status = str(obj(await socket.call('prompt.submit', { session_id: runtimeId, text, ...cut, ...id })).status);
+          status = str(obj(await socket.call('prompt.submit', { session_id: runtimeId, text, ...cut, ...id, ...told })).status);
         } catch (e) {
           // The same id with another payload: the first copy is the one on the gateway, in a state not said.
           if (!sid || !(e instanceof RpcError) || refusalReason(e.data, e.message) !== 'admission_conflict') throw e;

@@ -404,6 +404,7 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
     }
 
     case 'prompt.accepted':
+    case 'instruction.carried':
     case 'unknown':
       return state;
   }

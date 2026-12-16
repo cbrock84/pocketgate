@@ -486,7 +486,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     creating.current = true;
     setCreatingChat(true);
     try {
-      const s = await gateway.createSession();
+      // A new chat takes the gateway's starting instruction as it is now (D148).
+      const s = await chats.createChat();
       haptic.light();
       if (voice) armVoiceFor(s.id);
       const now = opener.current;
@@ -523,6 +524,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
             setSplit((st) => dropChat(st, s.id));
             // A deleted chat keeps no pin. (The other way round never happens: unpinning deletes nothing.)
             chats.marks.unpin(s.id);
+            // Nor its copy of the starting instruction (D148).
+            chats.starts.drop(s.id);
             return load();
           }, (e: Error) => setError(e.message)),
       },

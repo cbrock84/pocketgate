@@ -21,6 +21,7 @@ not comments or code.
 | **Step** | One thing the agent did in a chat, such as running a command or reading a file: one tool call. Chat rows and the chat's steps chip count them (1.3, D117). | tool call, action (in labels) |
 | **Shrink** | Make a waiting approval or question card small, to read the chat behind it. The pill it leaves ("Approval waiting", "Question waiting") only brings the card back (1.4, D146). | minimize, collapse |
 | **Files** | What your agent made (1.2). | artifacts, library |
+| **Starting instruction** | What a gateway's new chats are told at their start, set in Settings, New chats; each chat keeps its own copy and shows it in a note at its top (1.4, D148). | system prompt, personality, preset |
 
 Allowed phrases that keep the banned words: "API server" (Hermes's own name for
 its Basic mode), "no Pocketgate server", "ntfy server", "speech server", and

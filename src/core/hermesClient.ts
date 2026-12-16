@@ -373,11 +373,14 @@ export class HermesClient implements Gateway {
     text: string,
     onEvent: (event: ChatEvent) => void,
     _attachments?: readonly unknown[],
-    options?: { submissionId?: string },
+    options?: { submissionId?: string; instruction?: string },
   ): StreamHandle {
     const controller = new AbortController();
     const waker = new Waker();
-    const done = this.runTurn(sessionId, text, onEvent, controller.signal, waker, options?.submissionId).finally(() => {
+    const instruction = options?.instruction || undefined;
+    // D148: both routes take an ephemeral system prompt per request, so every message of the chat carries it.
+    if (instruction) onEvent({ type: 'instruction.carried', carried: true });
+    const done = this.runTurn(sessionId, text, onEvent, controller.signal, waker, options?.submissionId, instruction).finally(() => {
       // Asked after the turn, so it never holds up the reply: whether a resend here is safe (D147).
       if (this.runsRoute === true) this.probeIdempotency();
     });
@@ -413,6 +416,7 @@ export class HermesClient implements Gateway {
     signal: AbortSignal,
     waker: Waker,
     submissionId?: string,
+    instruction?: string,
   ): Promise<void> {
     let runId: string;
     try {
@@ -420,12 +424,13 @@ export class HermesClient implements Gateway {
         method: 'POST',
         // D147: the prompt's own id, the same on a resend, so the API server answers a repeat with the run it already made.
         headers: this.headers({ 'Content-Type': 'application/json', 'Idempotency-Key': submissionId ?? idempotencyKey() }),
-        body: JSON.stringify({ input: text, session_id: sessionId }),
+        // D148: Hermes's `instructions`, the run's ephemeral system prompt (api_server_runs.py), never stored with the message.
+        body: JSON.stringify({ input: text, session_id: sessionId, ...(instruction ? { instructions: instruction } : {}) }),
         signal,
       });
       if (res.status === 404 || res.status === 405) {
         this.runsRoute = false;
-        return this.stream(sessionId, text, onEvent, signal);
+        return this.stream(sessionId, text, onEvent, signal, instruction);
       }
       this.runsRoute = true;
       if (!res.ok) throw refusal(await errorFrom(res, `The gateway refused the message (HTTP ${res.status}).`));
@@ -561,6 +566,7 @@ export class HermesClient implements Gateway {
     text: string,
     onEvent: (event: ChatEvent) => void,
     signal: AbortSignal,
+    instruction?: string,
   ): Promise<void> {
     let sawTerminal = false;
     const emit = (event: ChatEvent) => {
@@ -571,7 +577,8 @@ export class HermesClient implements Gateway {
       const res = await this.fetchImpl(`${this.baseUrl}/api/sessions/${encodeURIComponent(sessionId)}/chat/stream`, {
         method: 'POST',
         headers: this.headers({ 'Content-Type': 'application/json', Accept: 'text/event-stream' }),
-        body: JSON.stringify({ message: text }),
+        // D148: the session stream's `system_message`, the same ephemeral system prompt (api_server.py _prepare_session_chat).
+        body: JSON.stringify({ message: text, ...(instruction ? { system_message: instruction } : {}) }),
         signal,
       });
       if (!res.ok) {

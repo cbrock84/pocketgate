@@ -91,8 +91,9 @@ export default function ShareScreen() {
     if (!ready || !shared || busy) return;
     setBusy(true);
     try {
-      const id = chatId ?? (await ready.gateway.createSession()).id;
       const { chats } = ready;
+      // A new chat takes the gateway's starting instruction, as any chat started from the app does (D148).
+      const id = chatId ?? (await chats.createChat()).id;
       const left: string[] = shared.refused.map(refusalText);
       for (const f of shared.files) {
         try {
