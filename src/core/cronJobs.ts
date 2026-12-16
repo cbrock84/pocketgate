@@ -160,18 +160,51 @@ export interface JobControls {
   resume: boolean;
   /** The editor's "Runs on its schedule" switch. */
   scheduleSwitch: boolean;
+  /** Whether the editor offers a new schedule. */
+  schedule: boolean;
 }
 
 /**
- * Which state controls a job offers. A finished job (Hermes state
- * "completed", enabled false) is not paused: resuming it is refused (Hermes
- * answers 500 from _reject_terminal_activation) and pausing it with 409, so it
- * offers neither, nor Run now, nor the on/off switch.
+ * Whether Hermes holds the job as done for good: is_terminal_job and not
+ * _is_recoverable_error_job (cron/jobs.py). State "completed" is terminal;
+ * so is "error" on a one-shot. A recurring job in "error" (its next run could
+ * not be computed) is not: Hermes lets it resume and heal.
  */
-export function jobControls(job: Pick<CronJobDetail, 'health'>): JobControls {
-  if (job.health === 'finished') return { run: false, pause: false, resume: false, scheduleSwitch: false };
+export function isTerminal(job: Pick<CronJobDetail, 'state' | 'raw'>): boolean {
+  if (job.state === 'completed') return true;
+  if (job.state !== 'error') return false;
+  const kind = obj(job.raw.schedule).kind;
+  return kind !== 'cron' && kind !== 'interval';
+}
+
+/**
+ * Which state controls a job offers. A terminal job (Hermes state
+ * "completed", or "error" on a one-shot) is not paused: resuming it is
+ * refused (Hermes answers 500 from _reject_terminal_activation) and pausing
+ * it with 409, so it offers neither, nor Run now, nor the on/off switch.
+ * Its health still says Finished or Failed.
+ *
+ * Nor a new schedule: update_job computes a next run for it, and
+ * _reject_terminal_activation refuses any update that gives a terminal job
+ * one (400 "Cannot activate terminal cron job …"). Its name, prompt and
+ * delivery still save.
+ */
+export function jobControls(job: Pick<CronJobDetail, 'health' | 'state' | 'raw'>): JobControls {
+  if (isTerminal(job)) return { run: false, pause: false, resume: false, scheduleSwitch: false, schedule: false };
   const paused = job.health === 'paused';
-  return { run: true, pause: !paused, resume: paused, scheduleSwitch: true };
+  return { run: true, pause: !paused, resume: paused, scheduleSwitch: true, schedule: true };
+}
+
+/** Why a terminal job's editor shows its schedule without offering a new one. */
+export const TERMINAL_SCHEDULE_LINE = 'This job has finished its runs, so Hermes won’t take a new schedule or pause or resume it. Add a new job to run it again.';
+
+/**
+ * Whether the job screen offers no changes: the gateway's Hermes is older
+ * (D141), which shows as the one-job read falling back to the list, or the
+ * runs route missing (`runsMissing`).
+ */
+export function jobReadOnly(job: Pick<CronJobDetail, 'listedOnly'>, runsMissing: boolean): boolean {
+  return job.listedOnly === true || runsMissing;
 }
 
 function valueText(key: string, v: unknown): string {
@@ -254,6 +287,32 @@ export function jobEdits(original: CronJobDetail, draft: JobDraft): Partial<Reco
     if (!sameText(before[key], draft[key])) out[key] = key === 'prompt' ? draft.prompt : draft[key].trim();
   }
   return out;
+}
+
+/**
+ * The job to compare the draft with after the PUT went through but a later
+ * step (pause or resume) failed, so a retry sends only what is still unsaved.
+ * The fields sent are taken as sent: Hermes may word a schedule its own way,
+ * and that must not read as a change.
+ */
+export function savedBase(returned: CronJobDetail, sent: Partial<Record<EditedField, string>>): CronJobDetail {
+  return {
+    ...returned,
+    ...(sent.name !== undefined ? { name: sent.name } : {}),
+    ...(sent.schedule !== undefined ? { scheduleText: sent.schedule } : {}),
+    ...(sent.prompt !== undefined ? { prompt: sent.prompt } : {}),
+    ...(sent.deliver !== undefined ? { deliver: sent.deliver } : {}),
+  };
+}
+
+/**
+ * The notice when a save did not go through, or went only partly through:
+ * the fields saved but the pause or resume after them was refused.
+ */
+export function saveFailure(creating: boolean, fieldsSaved: boolean, message: string): { title: string; body: string } {
+  if (creating) return { title: 'Not added', body: message };
+  if (fieldsSaved) return { title: 'Partly saved', body: `Your other changes were saved. ${message}` };
+  return { title: 'Not saved', body: message };
 }
 
 /** Whether saving also pauses or resumes the job. */
@@ -517,21 +576,41 @@ export const UNAVAILABLE: Readonly<Record<JobAction | 'runs' | 'targets', string
   targets: 'This gateway’s Hermes doesn’t list where jobs can deliver.',
 };
 
+/** HermesError.code for a 2xx answer whose body is not JSON. */
+export const NOT_JSON = 'not_json';
+
+/** A 2xx answer that is a page, not JSON: an older Hermes's web app answering a path it has no API route for. */
+export function notJsonPage(status: number | undefined, code: string | undefined): boolean {
+  return code === NOT_JSON && status !== undefined && status >= 200 && status < 300;
+}
+
 /**
- * Whether a refusal means the route itself is missing. Hermes answers an
+ * Whether a refusal means the route itself is missing. Hermes 1.0 answers an
  * unknown GET under /api/ with 404 "No such API endpoint: /api/…"
  * (web_server_dashboard.py), Starlette an unmatched path with "Not Found", and
- * a write to a path only the catch-all GET serves with 405. Every other 404
- * names something that is missing on a route that exists: "Job not found", or
- * "Profile 'x' does not exist." (web_server_cron.py _cron_profile_home). A
- * 404 with no detail (a proxy's page) reads as a missing route; the client
- * words that as "… failed with HTTP 404."
+ * a write to a path only the catch-all GET serves with 405. An older Hermes
+ * served its web app's index page, with 200, for an unknown /api/ GET: a 2xx
+ * answer that is not JSON (`code` NOT_JSON) is a missing route too. Every
+ * other 404 names something that is missing on a route that exists: "Job not
+ * found", or "Profile 'x' does not exist." (web_server_cron.py
+ * _cron_profile_home). A 404 with no detail (a proxy's page) reads as a
+ * missing route; the client words that as "… failed with HTTP 404."
  */
-export function routeMissing(status: number | undefined, message: string): boolean {
+export function routeMissing(status: number | undefined, message: string, code?: string): boolean {
+  if (notJsonPage(status, code)) return true;
   if (status === 405) return true;
   if (status !== 404) return false;
   const m = message.trim();
   return m === '' || /^no such api endpoint\b/i.test(m) || /^not found\.?$/i.test(m) || /failed with HTTP 404\.$/.test(m);
+}
+
+/**
+ * Whether a 404 says the job itself is gone: Hermes's "Job not found"
+ * (web_routers/cron.py _job_not_found). Any other 404 on a route that exists
+ * (a missing profile) is shown in the gateway's own words.
+ */
+export function jobNotFound(status: number | undefined, message: string): boolean {
+  return status === 404 && /^job not found/i.test(message.trim());
 }
 
 /**

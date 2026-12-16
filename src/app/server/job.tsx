@@ -1,5 +1,5 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 
 import {
@@ -9,6 +9,7 @@ import {
   formatIn,
   jobConfirm,
   jobControls,
+  jobReadOnly,
   runNowFailure,
   type CronJobDetail,
   type CronJobsSource,
@@ -64,6 +65,14 @@ function JobView({ jobs, jobRef, demo, gatewayName }: { jobs: CronJobsSource; jo
   // A confirm on screen, or a change in flight: a second tap stacks nothing.
   const asking = useRef(false);
   const sending = useRef<Set<JobAction>>(new Set());
+  // The reload shortly after Run now is sent, so the run shows as working while Hermes runs it.
+  const runReload = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (runReload.current) clearTimeout(runReload.current);
+    },
+    [],
+  );
 
   const reload = useCallback(() => Promise.all([reloadJob(), reloadRuns()]).then(() => undefined), [reloadJob, reloadRuns]);
   // Back from the edit screen: show what was saved.
@@ -86,7 +95,7 @@ function JobView({ jobs, jobRef, demo, gatewayName }: { jobs: CronJobsSource; jo
   const controls = jobControls(j);
   const paused = j.health === 'paused';
   // An older Hermes (D141): the runs route or the one-job route is missing, and with them every change.
-  const readOnly = j.listedOnly === true || (runs.status === 'ok' && runs.value === null);
+  const readOnly = jobReadOnly(j, runs.status === 'ok' && runs.value === null);
   const offered = (a: JobAction) => !readOnly && !hidden.has(a);
 
   const unavailable = (action: JobAction, e: ControlUnavailable) => {
@@ -101,10 +110,18 @@ function JobView({ jobs, jobRef, demo, gatewayName }: { jobs: CronJobsSource; jo
    */
   const runNow = async (ref: JobRef) => {
     setRunPending(true);
-    setNote({ title: 'Run requested', body: `${gatewayName} runs it once. It shows under Recent runs, and this can take a while.` });
+    const requested = { title: 'Run requested', body: `${gatewayName} runs it once. It shows under Recent runs, and this can take a while.` };
+    setNote(requested);
+    if (runReload.current) clearTimeout(runReload.current);
+    runReload.current = setTimeout(() => {
+      runReload.current = null;
+      void reload();
+    }, 2000);
     try {
       await jobs.trigger(ref);
       haptic.success();
+      // The run is done and shows under Recent runs: the note has said all it had to.
+      setNote((n) => (n === requested ? null : n));
     } catch (e) {
       haptic.error();
       if (e instanceof ControlUnavailable) unavailable('run', e);

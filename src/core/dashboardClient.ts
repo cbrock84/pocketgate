@@ -87,6 +87,9 @@ import {
   parseJobList,
   parseJobRuns,
   profileQuery,
+  jobNotFound,
+  NOT_JSON,
+  notJsonPage,
   routeMissing,
   UPDATABLE_FIELDS,
   type CronJobDetail,
@@ -429,7 +432,9 @@ export class DashboardClient implements Gateway {
     try {
       return JSON.parse(text);
     } catch {
-      throw new HermesError(`${method} ${path} returned a response that is not JSON. Is this a Hermes dashboard?`);
+      // Kept apart from a refusal: an older Hermes answers an unknown /api/* GET with its web
+      // app's page and 200 (routeMissing, D141).
+      throw new HermesError(`${method} ${path} returned a response that is not JSON. Is this a Hermes dashboard?`, res.status, NOT_JSON);
     }
   }
 
@@ -448,12 +453,14 @@ export class DashboardClient implements Gateway {
   /**
    * GET-only reads for the Server tab (D43). A 404 means this Hermes, or the proxy in
    * front of it, does not serve that path: the card is hidden rather than shown as an error.
+   * So does a page that is not JSON with a 2xx status: an older Hermes serves its web app's
+   * page for any path it has no route for (D141).
    */
   private async optional<T>(path: string, parse: (body: unknown) => T): Promise<T | null> {
     try {
       return parse(await this.request('GET', path));
     } catch (e) {
-      if (e instanceof HermesError && e.status === 404) return null;
+      if (e instanceof HermesError && (e.status === 404 || notJsonPage(e.status, e.code))) return null;
       throw e;
     }
   }
@@ -466,8 +473,8 @@ export class DashboardClient implements Gateway {
     try {
       return parse(await this.request(method, path, body));
     } catch (e) {
-      if (e instanceof HermesError && routeMissing(e.status, e.message)) throw new ControlUnavailable(action);
-      if (e instanceof HermesError && e.status === 404) throw new HermesError(JOB_GONE, 404);
+      if (e instanceof HermesError && routeMissing(e.status, e.message, e.code)) throw new ControlUnavailable(action);
+      if (e instanceof HermesError && jobNotFound(e.status, e.message)) throw new HermesError(JOB_GONE, 404);
       throw e;
     }
   }
@@ -490,13 +497,14 @@ export class DashboardClient implements Gateway {
         return parseJob(await this.request('GET', this.jobPath(ref)));
       } catch (e) {
         if (!(e instanceof HermesError)) throw e;
-        if (routeMissing(e.status, e.message)) {
+        if (routeMissing(e.status, e.message, e.code)) {
           // An older Hermes lists jobs but has no route for one: the list carries the whole record.
           const all = (await this.optional('/api/cron/jobs', parseJobList)) ?? [];
           const found = all.find((j) => j.id === ref.id);
           return found ? { ...found, listedOnly: true } : null;
         }
-        if (e.status === 404) return null;
+        // Only a missing job is "gone": a missing profile keeps the gateway's own words.
+        if (jobNotFound(e.status, e.message)) return null;
         throw e;
       }
     },
@@ -506,7 +514,7 @@ export class DashboardClient implements Gateway {
       try {
         return parseDeliveryTargets(await this.request('GET', `/api/cron/delivery-targets${profileQuery(profile)}`));
       } catch (e) {
-        if (e instanceof HermesError && routeMissing(e.status, e.message)) return null;
+        if (e instanceof HermesError && routeMissing(e.status, e.message, e.code)) return null;
         throw e;
       }
     },
@@ -517,7 +525,7 @@ export class DashboardClient implements Gateway {
         await this.request('GET', '/api/cron/delivery-targets');
         return true;
       } catch (e) {
-        return !(e instanceof HermesError && routeMissing(e.status, e.message));
+        return !(e instanceof HermesError && routeMissing(e.status, e.message, e.code));
       }
     },
     create: (draft, profile) => this.cronCall('create', 'POST', `/api/cron/jobs${profileQuery(profile)}`, createBody(draft), (b) => this.returnedJob(b)),

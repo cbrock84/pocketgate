@@ -8,6 +8,11 @@ import {
   draftOf,
   draftProblem,
   EDITED_FIELDS,
+  isTerminal,
+  jobNotFound,
+  jobReadOnly,
+  saveFailure,
+  savedBase,
   enabledChange,
   formatDuration,
   jobConfirm,
@@ -96,10 +101,55 @@ describe('a finished job', () => {
     expect(done().enabled).toBe(false);
   });
 
-  it('offers no Resume (Hermes answers 500), no Pause (409), no Run now and no on/off switch', () => {
-    expect(jobControls(done())).toEqual({ run: false, pause: false, resume: false, scheduleSwitch: false });
-    expect(jobControls(parseJob({ ...RECORD, enabled: false, state: 'paused' })!)).toEqual({ run: true, pause: false, resume: true, scheduleSwitch: true });
-    expect(jobControls(job())).toEqual({ run: true, pause: true, resume: false, scheduleSwitch: true });
+  it('offers no Resume (Hermes answers 500), no Pause (409), no Run now, no on/off switch and no new schedule', () => {
+    expect(jobControls(done())).toEqual({ run: false, pause: false, resume: false, scheduleSwitch: false, schedule: false });
+    expect(jobControls(parseJob({ ...RECORD, enabled: false, state: 'paused' })!)).toEqual({ run: true, pause: false, resume: true, scheduleSwitch: true, schedule: true });
+    expect(jobControls(job())).toEqual({ run: true, pause: true, resume: false, scheduleSwitch: true, schedule: true });
+  });
+});
+
+describe('a job in state "error"', () => {
+  // cron/jobs.py: is_terminal_job counts "error"; _is_recoverable_error_job exempts a recurring one.
+  const once = () => parseJob({ ...RECORD, enabled: false, state: 'error', schedule: { kind: 'once', run_at: '2026-12-01T09:00:00+00:00' }, last_error: 'boom' })!;
+  const recurring = () => parseJob({ ...RECORD, state: 'error', last_error: 'croniter missing' })!;
+
+  it('on a one-shot is terminal: no Run now, Resume, Pause, switch or new schedule, and its health still says failed', () => {
+    expect(isTerminal(once())).toBe(true);
+    expect(once().health).toBe('failed');
+    expect(jobControls(once())).toEqual({ run: false, pause: false, resume: false, scheduleSwitch: false, schedule: false });
+  });
+
+  it('on a recurring job is not terminal: Hermes lets it pause, resume and take a new schedule', () => {
+    expect(isTerminal(recurring())).toBe(false);
+    expect(isTerminal(parseJob({ ...RECORD, state: 'error', schedule: { kind: 'interval', minutes: 30 } })!)).toBe(false);
+    expect(recurring().health).toBe('failed');
+    expect(jobControls(recurring())).toEqual({ run: true, pause: true, resume: false, scheduleSwitch: true, schedule: true });
+  });
+});
+
+describe('the job screen and editor wording', () => {
+  it('is read-only on a job found only in the list, or when the runs route is missing', () => {
+    expect(jobReadOnly({ listedOnly: true }, false)).toBe(true);
+    expect(jobReadOnly({}, true)).toBe(true);
+    expect(jobReadOnly({}, false)).toBe(false);
+  });
+
+  it('titles a save whose fields went through but whose pause failed "Partly saved", not "Not saved"', () => {
+    expect(saveFailure(false, true, 'Refused.')).toEqual({ title: 'Partly saved', body: 'Your other changes were saved. Refused.' });
+    expect(saveFailure(false, false, 'Refused.')).toEqual({ title: 'Not saved', body: 'Refused.' });
+    expect(saveFailure(true, false, 'Refused.')).toEqual({ title: 'Not added', body: 'Refused.' });
+  });
+
+  it('compares a retry with what was saved, so saved fields are not sent again', () => {
+    const j = job();
+    const draft = { ...draftOf(j), prompt: 'New', schedule: 'every 2h', enabled: false };
+    const sent = jobEdits(j, draft);
+    // Hermes words the schedule its own way and sends the job back still enabled (the pause comes after).
+    const returned = parseJob({ ...RECORD, prompt: 'New', schedule: { kind: 'interval', minutes: 120, display: 'every 120m' }, schedule_display: 'every 120m' })!;
+    const base = savedBase(returned, sent);
+    expect(jobEdits(base, draft)).toEqual({});
+    expect(enabledChange(base, draft)).toBe('pause');
+    expect(base.raw).toBe(returned.raw);
   });
 });
 
@@ -203,6 +253,13 @@ describe('a schedule edit that flips once and recurring', () => {
     expect(repeatFollowsSchedule(o, { ...draftOf(o), schedule: 'in 3h' })).toBe(false);
   });
 
+  it('goes by the stored kind, not the schedule text', () => {
+    // A one-shot with no run_at keeps its display, which reads as recurring by its words alone.
+    const o = parseJob({ ...RECORD, schedule: { kind: 'once', display: 'tomorrow at 9am' }, schedule_display: 'tomorrow at 9am', repeat: { times: 1, completed: 0 } })!;
+    expect(scheduleIsOnce(o.scheduleText)).toBe(false);
+    expect(repeatFollowsSchedule(o, { ...draftOf(o), schedule: 'every 2h' })).toBe(true);
+  });
+
   it('puts it in the save confirm', () => {
     expect(jobConfirm('save', { gateway: 'Home', name: 'A', changes: ['Schedule: x → in 2h'], repeatFollows: true }).body).toContain(keptLine(true));
     expect(keptLine(true)).toMatch(/except Repeat/);
@@ -297,6 +354,18 @@ describe('a missing route', () => {
     expect(routeMissing(404, 'Plugin not found')).toBe(false);
   });
 
+  it('is a page with 2xx that is not JSON, as an older Hermes serves for an unknown /api/ path', () => {
+    expect(routeMissing(200, 'GET /api/cron/jobs/j1 returned a response that is not JSON.', 'not_json')).toBe(true);
+    expect(routeMissing(200, 'anything')).toBe(false);
+    expect(routeMissing(undefined, 'x', 'not_json')).toBe(false);
+  });
+
+  it('calls a job gone only on Hermes’s own "Job not found"', () => {
+    expect(jobNotFound(404, 'Job not found')).toBe(true);
+    expect(jobNotFound(404, "Profile 'work' does not exist.")).toBe(false);
+    expect(jobNotFound(400, 'Job not found')).toBe(false);
+  });
+
   it('is a 404 with no detail, as the client words it', () => {
     expect(routeMissing(404, '')).toBe(true);
     expect(routeMissing(404, 'GET /api/cron/jobs/j1/runs failed with HTTP 404.')).toBe(true);
@@ -318,7 +387,8 @@ function dashboard(routes: Record<string, { status: number; body: unknown }>, ca
     calls.push({ method, url, body: init.body ? JSON.parse(init.body as string) : undefined });
     const path = url.replace('https://dash.example.com', '').split('?')[0]!;
     const r = routes[`${method} ${path}`] ?? (method === 'GET' ? { status: 404, body: { detail: `No such API endpoint: ${path}` } } : { status: 405, body: { detail: 'Method Not Allowed' } });
-    return { ok: r.status < 400, status: r.status, text: async () => JSON.stringify(r.body), body: null };
+    // A string body goes out as it is: a page, not JSON.
+    return { ok: r.status < 400, status: r.status, text: async () => (typeof r.body === 'string' ? r.body : JSON.stringify(r.body)), body: null };
   };
   const c = new DashboardClient({ baseUrl: 'https://dash.example.com', token: 'tok', fetch, openSocket: () => { throw new Error('no socket'); } });
   return c.server.jobs!;
@@ -425,9 +495,47 @@ describe('dashboard job calls', () => {
     expect(await dashboard({ 'GET /api/cron/delivery-targets': { status: 404, body: { detail: "Profile 'x' does not exist." } } }, []).offersChanges()).toBe(true);
   });
 
-  it('keeps a missing profile as the gateway’s words, not a hidden control', async () => {
-    const jobs = dashboard({ 'POST /api/cron/jobs/j1/pause': { status: 404, body: { detail: "Profile 'work' does not exist." } } }, []);
+  it('keeps a missing profile as the gateway’s words, not a hidden control or a gone job', async () => {
+    const gone = "Profile 'work' does not exist.";
+    const jobs = dashboard(
+      {
+        'POST /api/cron/jobs/j1/pause': { status: 404, body: { detail: gone } },
+        'GET /api/cron/jobs/j1': { status: 404, body: { detail: gone } },
+        'GET /api/cron/jobs/j1/runs': { status: 404, body: { detail: gone } },
+      },
+      [],
+    );
     await expect(jobs.pause(REF)).rejects.not.toBeInstanceOf(ControlUnavailable);
+    await expect(jobs.pause(REF)).rejects.toThrow(gone);
+    await expect(jobs.get(REF)).rejects.toThrow(gone);
+    await expect(jobs.runs(REF)).rejects.toThrow(gone);
+  });
+
+  it('reads a missing job on get as null', async () => {
+    const jobs = dashboard({ 'GET /api/cron/jobs/j1': { status: 404, body: { detail: 'Job not found' } } }, []);
+    expect(await jobs.get(REF)).toBeNull();
+  });
+
+  it('treats an older Hermes’s page (200, not JSON) as a missing route: read-only, not an error', async () => {
+    const page = '<!doctype html><html><body><div id="root"></div></body></html>';
+    const calls: Call[] = [];
+    const jobs = dashboard(
+      {
+        'GET /api/cron/jobs': { status: 200, body: [RECORD] },
+        'GET /api/cron/jobs/j1': { status: 200, body: page },
+        'GET /api/cron/jobs/j1/runs': { status: 200, body: page },
+        'GET /api/cron/delivery-targets': { status: 200, body: page },
+      },
+      calls,
+    );
+    const j = await jobs.get(REF);
+    expect(j?.listedOnly).toBe(true);
+    expect(j?.raw).toEqual(RECORD);
+    await expect(jobs.runs(REF)).rejects.toMatchObject({ action: 'runs' });
+    expect(await jobs.offersChanges()).toBe(false);
+    expect(await jobs.deliveryTargets(null)).toBeNull();
+    // The list read itself on a gateway that serves a page there hides the card instead of failing.
+    expect(await dashboard({ 'GET /api/cron/jobs': { status: 200, body: page } }, []).list()).toBeNull();
   });
 
   it('reads delivery targets', async () => {
@@ -464,6 +572,17 @@ describe('demo jobs', () => {
 });
 
 describe('demo job states', () => {
+  it('resumes a paused job when it is run now, as Hermes does', async () => {
+    const { source } = demoJobs(() => 1_796_000_000, 0);
+    const brief = (await source.get({ id: 'demo-brief', profile: null }))!;
+    await source.pause(brief);
+    expect((await source.get(brief))!.health).toBe('paused');
+    const ran = await source.trigger(brief);
+    expect(ran.enabled).toBe(true);
+    expect(ran.health).not.toBe('paused');
+    expect((await source.get(brief))!.enabled).toBe(true);
+  });
+
   it('keeps the next run on a pause, as Hermes does', async () => {
     const { source } = demoJobs(() => 1_796_000_000, 0);
     const brief = (await source.get({ id: 'demo-brief', profile: null }))!;

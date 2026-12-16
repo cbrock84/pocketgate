@@ -211,6 +211,8 @@ export function healthOf(o: Json): JobHealth {
   // Hermes retires a job that ran its last time as enabled: false, state "completed"
   // (cron/jobs.py _complete_job_record): finished, not paused, and it cannot be resumed.
   if (state === 'completed') return 'finished';
+  // "error" is kept over enabled: false too (cron/jobs.py derived state): failed, not paused.
+  if (state === 'error') return 'failed';
   if (o.enabled === false || o.paused === true || state === 'paused') return 'paused';
   const last = str(o.last_status);
   if (state === 'error' || last === 'error' || last === 'failed') return 'failed';

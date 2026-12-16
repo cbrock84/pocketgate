@@ -15,6 +15,9 @@ import {
   jobEdits,
   keptLine,
   repeatFollowsSchedule,
+  saveFailure,
+  savedBase,
+  TERMINAL_SCHEDULE_LINE,
   type CronJobDetail,
   type CronJobsSource,
   type DeliveryTarget,
@@ -56,15 +59,17 @@ function LoadThenEdit({ jobs, id, profile, demo, gatewayName }: { jobs: CronJobs
   return <JobForm jobs={jobs} original={job.value} profile={job.value.profile ?? profile} demo={demo} gatewayName={gatewayName} />;
 }
 
-function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJobsSource; original: CronJobDetail | null; profile: string | null; demo: boolean; gatewayName: string }) {
+function JobForm({ jobs, original: loaded, profile, demo, gatewayName }: { jobs: CronJobsSource; original: CronJobDetail | null; profile: string | null; demo: boolean; gatewayName: string }) {
   const t = useTheme();
   const styles = useStyles();
   const server = useServerStyles();
-  const [draft, setDraft] = useState<JobDraft>(original ? draftOf(original) : BLANK_DRAFT);
+  // What the draft is compared with: the job as loaded, then as saved when a save went only partly through.
+  const [original, setOriginal] = useState<CronJobDetail | null>(loaded);
+  const [draft, setDraft] = useState<JobDraft>(loaded ? draftOf(loaded) : BLANK_DRAFT);
   // undefined while loading, null when the gateway has no such route, 'failed' when the read failed.
   const [targets, setTargets] = useState<DeliveryTarget[] | null | 'failed' | undefined>(undefined);
   const [problem, setProblem] = useState<string | null>(null);
-  const [refusal, setRefusal] = useState<string | null>(null);
+  const [refusal, setRefusal] = useState<{ title: string; body: string } | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // A confirm on screen or a save in flight: a second tap on Save stacks nothing.
@@ -91,8 +96,10 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
   // so it can be picked again after trying another.
   const own = original ? (original.deliver ?? 'local') : BLANK_DRAFT.deliver;
   const choices = list ? [...(!list.some((x) => x.id === own) ? [{ id: own, name: own, ready: true }] : []), ...list] : null;
-  // A finished job can't be paused or resumed, so it has no on/off switch.
-  const showSwitch = original ? jobControls(original).scheduleSwitch : true;
+  // A finished job can't be paused or resumed, so it has no on/off switch, and Hermes refuses it a new schedule.
+  const controls = original ? jobControls(original) : null;
+  const showSwitch = controls ? controls.scheduleSwitch : true;
+  const scheduleEditable = controls ? controls.schedule : true;
   const repeatFollows = original ? repeatFollowsSchedule(original, draft) : false;
 
   const save = () => {
@@ -144,8 +151,10 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
         const ref = { id: original.id, profile: original.profile ?? profile };
         const edits = jobEdits(original, draft);
         if (Object.keys(edits).length > 0) {
-          await jobs.update(ref, edits);
+          const saved = await jobs.update(ref, edits);
           fieldsSaved = true;
+          // A retry after a refused pause or resume must not send these again.
+          setOriginal(savedBase(saved, edits));
         }
         const enable = enabledChange(original, draft);
         if (enable) {
@@ -157,11 +166,8 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
       router.back();
     } catch (e) {
       haptic.error();
-      const saved = fieldsSaved ? 'Your other changes were saved. ' : '';
-      if (e instanceof ControlUnavailable) {
-        if (step === 'save' || step === 'create') setUnavailable(e.message);
-        else setRefusal(`${saved}${e.message}`);
-      } else setRefusal(`${saved}${(e as Error).message}`);
+      if (e instanceof ControlUnavailable && (step === 'save' || step === 'create')) setUnavailable(e.message);
+      else setRefusal(saveFailure(!original, fieldsSaved, (e as Error).message));
     } finally {
       committing.current = false;
       setSaving(false);
@@ -175,9 +181,9 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
       {unavailable ? <Notice title="Not offered by this gateway" body={unavailable} /> : null}
       {refusal ? (
         <View accessibilityRole="alert" style={[server.notice, { borderWidth: 1, borderColor: t.error }]}>
-          <Text style={server.noticeTitle}>{original ? 'Not saved' : 'Not added'}</Text>
+          <Text style={server.noticeTitle}>{refusal.title}</Text>
           <Text selectable style={server.small}>
-            {refusal}
+            {refusal.body}
           </Text>
         </View>
       ) : null}
@@ -186,19 +192,23 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
         <Field label="Name">
           <TextInput value={draft.name} onChangeText={(v) => set({ name: v })} placeholder="Morning briefing" placeholderTextColor={t.muted} accessibilityLabel="Name" maxLength={200} style={styles.input} />
         </Field>
-        <Field label="Schedule" hint="Such as “every 2h”, “weekdays at 9am”, “0 9 * * *”, or “in 30m” for once. The gateway checks it.">
-          <TextInput
-            value={draft.schedule}
-            onChangeText={(v) => set({ schedule: v })}
-            placeholder="every day at 7am"
-            placeholderTextColor={t.muted}
-            autoCapitalize="none"
-            autoCorrect={false}
-            accessibilityLabel="Schedule"
-            maxLength={200}
-            style={[styles.input, { fontFamily: font.mono }]}
-          />
-        </Field>
+        {scheduleEditable ? (
+          <Field label="Schedule" hint="Such as “every 2h”, “weekdays at 9am”, “0 9 * * *”, or “in 30m” for once. The gateway checks it.">
+            <TextInput
+              value={draft.schedule}
+              onChangeText={(v) => set({ schedule: v })}
+              placeholder="every day at 7am"
+              placeholderTextColor={t.muted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="Schedule"
+              maxLength={200}
+              style={[styles.input, { fontFamily: font.mono }]}
+            />
+          </Field>
+        ) : (
+          <Stat label="Schedule" value={original?.scheduleDisplay ?? draft.schedule} />
+        )}
         <Field label="Prompt" hint="What the agent is asked each time the job runs.">
           <TextInput
             value={draft.prompt}
@@ -220,7 +230,7 @@ function JobForm({ jobs, original, profile, demo, gatewayName }: { jobs: CronJob
             <Switch accessibilityLabel="Runs on its schedule" value={draft.enabled} onValueChange={(on) => set({ enabled: on })} trackColor={{ true: t.accent, false: t.border }} />
           </View>
         ) : (
-          <Text style={server.small}>This job has finished its runs, so it can’t be paused or resumed.</Text>
+          <Text style={server.small}>{TERMINAL_SCHEDULE_LINE}</Text>
         )}
       </Card>
 
