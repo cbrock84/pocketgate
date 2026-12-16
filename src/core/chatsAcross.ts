@@ -16,6 +16,7 @@
 import { chatGroups, type ChatFilter, type GroupInput, type TabFilter } from './chatFilters';
 import type { SessionSummary } from './gateway';
 import type { WatchReport } from './gatewayWatch';
+import type { InboxScope } from './jobInbox';
 import { cutText } from './textCut';
 import { hostMarks, keepHost, mergeChats, rowKey, type GatewayChats, type HostFilter, type HostMark, type MergedRow } from './multiGateway';
 
@@ -63,6 +64,20 @@ export interface AcrossView {
   working(gatewayId: string, sessionId: string): boolean;
   /** Whether a watched gateway's chat is unread, by its saved read marks. */
   unread(gatewayId: string, s: SessionSummary): boolean;
+}
+
+/**
+ * Where the Chats list is looking, for the Inbox (D145): 'single' when there is no list across gateways (as
+ * `chatsAcross` is null), else every gateway, the gateway in use alone, or another gateway alone.
+ */
+export function inboxScope(gateways: AcrossInput['gateways'], openId: string | null, chosen: HostFilter): InboxScope {
+  if (openId === null || gateways.length < 2 || !gateways.some((g) => g.id === openId)) return 'single';
+  const host = keepHost(
+    chosen,
+    gateways.map((g) => ({ gateway: g })),
+  );
+  if (host === 'all') return 'all';
+  return host.gatewayId === openId ? 'open' : 'other';
 }
 
 /**

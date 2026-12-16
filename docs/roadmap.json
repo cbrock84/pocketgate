@@ -133,7 +133,7 @@
         { "title": "See and edit your host's own command allowlist: the exact rule is shown before saving, saving needs the hold and Face ID, and a rule is never offered from an approval or an alert", "status": "planned" },
         { "title": "Edit a profile's personality, settings and default working folder", "status": "planned" },
         { "title": "Every host change shows what will change and on which host before you confirm; keys, installs, restarts and deletions also ask for Face ID, Touch ID or fingerprint", "status": "planned" },
-        { "title": "Inbox: scheduled-job results as a filter in Chats; reply to one to keep going", "status": "planned" },
+        { "title": "Inbox: scheduled-job results as a filter in Chats; reply to one to keep going: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
         { "title": "Tell Pocketgate's chats from CLI and terminal chats, filter by where a chat came from, or hide a source, once Pocketgate's own chats can be told apart on the gateway", "status": "planned" },
         { "title": "Chat rows show file counts, once your gateway's chat list is shown to carry them", "status": "planned" },
         { "title": "All profiles' chats together in Chats, once Pocketgate names the profile on every request for another profile's chat and that has been tried on a live gateway with two profiles", "status": "planned" },

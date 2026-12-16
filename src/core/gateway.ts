@@ -46,6 +46,12 @@ export interface HistoryMessage {
   role: 'user' | 'assistant' | 'tool' | 'system';
   content: string;
   toolName?: string;
+  /**
+   * A turn Hermes stored as failed (`display_kind: failed_turn`): its `error_surface` code, or '' when it names
+   * none. Such a row is the failure's notice, not the agent's reply; a scheduled job's run stores its
+   * `cron_session_read_only` refusal this way (D145).
+   */
+  failedCode?: string;
 }
 
 export interface ConnectionReport {
@@ -120,6 +126,11 @@ export interface Gateway {
   readonly kind: 'hermes' | 'demo';
   testConnection(): Promise<ConnectionReport>;
   listSessions(): Promise<SessionSummary[]>;
+  /**
+   * Scheduled jobs' runs, newest first (1.4 Inbox, D145): Hermes's `source=cron` rows, which
+   * `listSessions` leaves out. Absent on a gateway with no such listing (Basic, the API server).
+   */
+  listJobResults?(): Promise<SessionSummary[]>;
   createSession(title?: string): Promise<SessionSummary>;
   renameSession(id: string, title: string): Promise<void>;
   deleteSession(id: string): Promise<void>;

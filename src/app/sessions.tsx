@@ -10,6 +10,7 @@ import { ListingQueue } from '../core/chatSeen';
 import { MUTE_CHOICES, muteSeconds, mutedLabel, type MuteChoice } from '../core/chatMarks';
 import { CHAT_FILTERS, chatGroups, filterCounts, keepFilter, projectChoices, projectMenuItem, type ChatFilter, type GroupInput, type ProjectChoice } from '../core/chatFilters';
 import { rowFacts } from '../core/chatRowFacts';
+import { chatsForAll, inboxChip, inboxEmptyText, inboxOfferedIn, INBOX_STALE, jobRowTitle, nextInbox, type InboxListing } from '../core/jobInbox';
 import { shortWhen, withDayHeaders } from '../core/dayGroups';
 import { APPEARANCE_CHOICES, parseAppearance } from '../core/appearance';
 import type { ChatStatus } from '../core/chatStore';
@@ -66,6 +67,7 @@ import { failedSwitchClears, watchedOpen, type WatchLine, type WatchedWaiting } 
 import {
   ALL_GATEWAYS_LABEL,
   chatsAcross,
+  inboxScope,
   hostFilterLabel,
   hostPill,
   needsQuickHost,
@@ -104,7 +106,7 @@ function pushChat(id: string, title: string | null) {
  */
 type ListRow =
   | { kind: 'header'; id: string; title: string }
-  | { kind: 'item'; id: string; item: SessionSummary; pinned?: boolean; gatewayId?: string; host?: HostMark };
+  | { kind: 'item'; id: string; item: SessionSummary; pinned?: boolean; gatewayId?: string; host?: HostMark; /** A scheduled job's run, under Inbox (D145). */ job?: true };
 
 /**
  * The Chats list. On a wide window it is a sidebar with the open chat beside
@@ -265,6 +267,15 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     changePanes((st) => openBeside(st, id));
   };
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
+  // Scheduled jobs' runs for the Inbox filter (D145); null when the gateway's rows never say where a chat came from.
+  // A failed job listing keeps the last runs read, marked failed, and never reads as "no results" (`nextInbox`).
+  const [inbox, setInbox] = useState<InboxListing<SessionSummary> | null>(null);
+  const inboxRef = useRef<InboxListing<SessionSummary> | null>(null);
+  // Another gateway's runs are not this one's: its Inbox starts over.
+  useEffect(() => {
+    inboxRef.current = null;
+    setInbox(null);
+  }, [gateway]);
   const [error, setError] = useState<string | null>(null);
   // A short "Copied chat ID" under the title: a copy from a menu has no button to change.
   const [copied, setCopied] = useState(false);
@@ -310,6 +321,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
         (found) => {
           if (!live) return;
           setResults(found);
+          // A run found by search opens with Reply, not a message box Hermes would refuse (D145).
+          chats.noteJobResults(found);
           // A search that works again clears the message a failed one left behind.
           setError(null);
         },
@@ -320,7 +333,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
       live = false;
       clearTimeout(timer);
     };
-  }, [query, canSearch, gateway]);
+  }, [query, canSearch, gateway, chats]);
 
   // One listing at a time: returning from a chat both refocuses this list and asks for a listing (D109).
   // Refreshing shares a listing in flight; closing a chat queues one behind it (`ListingQueue`).
@@ -331,11 +344,22 @@ function ChatsScreen({ scope }: { scope: string | null }) {
         // gateway again or write its marks back.
         if (!chats.alive) return false;
         try {
-          const list = await gateway.listSessions();
+          // Job runs are listed apart (D145); a gateway without that listing, or one that refuses it, shows no Inbox.
+          const [listed, jobRows] = await Promise.all([
+            gateway.listSessions(),
+            gateway.listJobResults ? gateway.listJobResults().catch(() => 'failed' as const) : Promise.resolve(null),
+          ]);
           if (!chats.alive) return false;
+          const { chats: list, inbox: runs, listing } = nextInbox(inboxRef.current, listed, jobRows);
+          inboxRef.current = listing;
           setSessions(list);
-          chats.marks.prune(list);
-          chats.seen.noteList(list);
+          setInbox(listing);
+          // A full job listing replaces the runs the store knew; a failed one leaves them as they were.
+          if (jobRows !== 'failed') chats.replaceJobResults(runs);
+          // A run that came in the chat listing (a gateway that ignored exclude_sources) is still a run.
+          chats.noteJobResults(listed);
+          chats.marks.prune([...list, ...runs]);
+          chats.seen.noteList([...list, ...runs]);
           setError(null);
           // The chats most likely opened next read ahead, in memory only and never resuming a run (1.2.x).
           chats.prefetch(prefetchOrder(list, chats.marks.pinnedIds()));
@@ -363,7 +387,13 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   );
   const [showDone, setShowDone] = useState(false);
   // All, Unread, Working or one Project (1.3, D110, D118). Needs you shows above the list under every filter.
-  const [chosenFilter, setFilter] = useState<ChatFilter>('all');
+  const [chosenFilter, setChosenFilter] = useState<ChatFilter>('all');
+  // Inbox (D145) is a filter like the others, one at a time: choosing any other filter leaves it.
+  const [inboxChosen, setInboxChosen] = useState(false);
+  const setFilter = (next: ChatFilter) => {
+    setInboxChosen(false);
+    setChosenFilter(next);
+  };
 
   // In two-pane mode the list stays on screen: refresh it when an open chat's
   // run starts or ends, so its title and preview follow the conversation.
@@ -535,7 +565,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     focused,
   );
 
-  const titleOf = (id: string) => chats.get(id).title || (sessions?.find((s) => s.id === id)?.title ?? null);
+  const titleOf = (id: string) => chats.get(id).title || (sessions?.find((s) => s.id === id)?.title ?? inbox?.runs.find((s) => s.id === id)?.title ?? null);
   const paneTitle = (id: string) => titleOf(id) || openedTitles.current.get(id) || 'Chat';
   // One row per chat that needs the person: the exact command or question when this
   // app is watching the run, and a plain "waiting" row when the server reports one it is not.
@@ -626,8 +656,12 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   }, [lookForNeeds, sessions]);
   // Pinned chats lead the list in pin order (1.2.x); one waiting on the person shows under Needs you instead, once.
   // Filters (1.3) narrow the pinned chats and the list the same way; src/core/chatFilters.ts has the rules.
+  // Inbox (D145): the runs are the gateway in use's, so it is offered wherever that gateway's chats show, under every
+  // gateway too, and only when its rows say where chats came from. Runs leave All only where the Inbox holds them.
+  const inboxOffered = inbox !== null && inboxOfferedIn(true, inboxScope(book.gateways, openId, hostChoice));
+  const listedForAll = useMemo(() => (sessions === null ? null : chatsForAll({ chats: sessions, inbox: inbox?.runs ?? [] }, inboxOffered)), [sessions, inbox, inboxOffered]);
   const groupInput: GroupInput<SessionSummary> = {
-    sessions: sessions ?? [],
+    sessions: listedForAll ?? [],
     pinnedIds: chats.marks.pinnedIds(),
     waiting: (id) => waiting.has(id),
     working: (id) => chats.statusOf(id) === 'working',
@@ -638,9 +672,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   // Needs you, as the filter does; recomputed only when the listing or the set of waiting chats changes.
   const waitingKey = [...waiting].sort().join('\n');
   const projects = useMemo(
-    () => projectChoices(sessions ?? [], (id) => waiting.has(id)),
+    () => projectChoices(listedForAll ?? [], (id) => waiting.has(id)),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [sessions, waitingKey],
+    [listedForAll, waitingKey],
   );
   const filter = keepFilter(chosenFilter, projects);
   // A chosen folder that leaves the listing falls back to All, and stays there when it comes back.
@@ -658,6 +692,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
   const shownFilter: ChatFilter = across ? across.filter : filter;
   // Needs you from the gateway in use shows unless the gateway filter is another gateway.
   const openShown = !across || across.host === 'all' || across.host.gatewayId === openId;
+  const inboxShown = inboxChosen && inboxOffered && !searching;
+  // Unread runs on the Inbox chip, spoken in its label (D145).
+  const inboxChipNow = inboxChip(inboxOffered ? (inbox?.runs.filter((s) => chats.seen.isUnread(s)).length ?? 0) : 0);
   const asRow = (r: MergedRow<SessionSummary>, pinned = false): Extract<ListRow, { kind: 'item' }> => ({ kind: 'item', id: r.key, item: r.session, pinned, gatewayId: r.gatewayId, host: r.host });
   const pinnedChats = searching ? [] : groups.pinned;
   const doneChats = searching ? [] : groups.done;
@@ -780,8 +817,33 @@ function ChatsScreen({ scope }: { scope: string | null }) {
     />
     );
 
+  // A scheduled job's run under Inbox (D145): titled with the job's name. It is a chat on the gateway in use, so it
+  // opens, opens beside, copies its ID and deletes like one. Pin, Done and mute are left out (a run shows only under
+  // Inbox, where they would change nothing), and so is Rename (the job names the run).
+  const jobRowFor = (item: SessionSummary) => (
+    <SessionRow
+      item={item}
+      menu={rowMenu(rowActions(openId, openId), { pinned: false, muted: false, besideRoom: canOpenBeside(split, item.id, besidePossible) }).filter((id) => id !== 'rename' && id !== 'pin' && id !== 'done' && id !== 'mute')}
+      pinned={false}
+      title={jobRowTitle(item)}
+      status={chats.statusOf(item.id)}
+      unread={chats.seen.isUnread(item)}
+      draft={false}
+      preview={rowPreview(item, chats.get(item.id).items)}
+      selected={twoPane && view.panes.some((p) => p.id === item.id)}
+      mutedUntil={null}
+      done={false}
+      onOpen={() => openChat(item.id, item.title ?? jobRowTitle(item))}
+      onOpenBeside={canOpenBeside(split, item.id, besidePossible) ? () => openChatBeside(item.id, item.title ?? jobRowTitle(item)) : undefined}
+      onDelete={() => confirmDelete(item)}
+      onDone={() => undefined}
+      onPin={() => undefined}
+      onCopyId={() => copyId(item)}
+    />
+  );
+
   const doneFooter =
-    doneRows.length > 0 ? (
+    doneRows.length > 0 && !inboxShown ? (
       <View>
         <Pressable
           accessibilityRole="button"
@@ -804,7 +866,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           : null}
       </View>
     ) : undefined;
-  const rows: ListRow[] = searching
+  const rows: ListRow[] = inboxShown
+    ? withDayHeaders(inbox?.runs ?? [], new Date()).map((g): ListRow => (g.kind === 'header' ? g : { ...g, job: true }))
+    : searching
     ? // Search looks on the gateway in use only; its rows carry that gateway's mark once two or more are saved.
       rest.map((item) => ({ kind: 'item', id: item.id, item, gatewayId: across ? (openId ?? undefined) : undefined, host: across?.openMark }))
     : across
@@ -821,7 +885,7 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           ...pinnedChats.map((item) => ({ kind: 'item' as const, id: item.id, item, pinned: true })),
           ...withDayHeaders(rest, new Date()),
         ];
-  const listedCount = across ? across.counts.all : (sessions?.length ?? 0);
+  const listedCount = across ? across.counts.all : (listedForAll?.length ?? 0);
   const openRetry = searching ? null : openListingRetry({ failed: sessions === null && error !== null, rows: rows.length, openShown, openMark: across?.openMark ?? null });
 
   const header = (
@@ -850,10 +914,10 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           style={styles.search}
         />
       ) : null}
-      {!searching && sessions !== null && (listedCount > 0 || shownFilter !== 'all') ? (
+      {!searching && sessions !== null && (listedCount > 0 || shownFilter !== 'all' || inboxShown || (inboxOffered && (inbox?.runs.length ?? 0) > 0)) ? (
         <View accessibilityRole="tablist" style={styles.filters}>
           {CHAT_FILTERS.map((f) => {
-            const on = shownFilter === f.id;
+            const on = !inboxShown && shownFilter === f.id;
             const count = f.id === 'all' ? null : counts[f.id];
             return (
               <Pressable
@@ -878,16 +942,37 @@ function ChatsScreen({ scope }: { scope: string | null }) {
           {projects && (!across || across.projectOffered) ? (
             <ProjectMenu
               choices={projects}
-              chosen={typeof shownFilter === 'object' ? shownFilter.project : undefined}
+              chosen={!inboxShown && typeof shownFilter === 'object' ? shownFilter.project : undefined}
               onChoose={(project) => {
                 haptic.tap();
                 setFilter({ project });
               }}
             />
           ) : null}
+          {inboxOffered ? (
+            <Pressable
+              accessibilityRole="tab"
+              accessibilityState={{ selected: inboxShown }}
+              accessibilityLabel={inboxChipNow.label}
+              onPress={() => {
+                haptic.tap();
+                setInboxChosen(true);
+              }}
+              style={styles.filterTarget}
+            >
+              <Text style={[styles.filterChip, inboxShown && styles.filterChipOn]} maxFontSizeMultiplier={1.6}>
+                {inboxChipNow.text}
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       ) : null}
       <UpdateNoticeLine notices={updates} onPress={() => router.push('/settings')} />
+      {inboxShown && inbox?.failed && inbox.runs.length > 0 ? (
+        <Text accessibilityLiveRegion="polite" style={styles.copied}>
+          {INBOX_STALE}
+        </Text>
+      ) : null}
       {copied ? (
         <Text accessibilityLiveRegion="polite" style={styles.copied}>
           Copied chat ID
@@ -976,7 +1061,9 @@ function ChatsScreen({ scope }: { scope: string | null }) {
             />
           }
           ListEmptyComponent={
-            !searching && (shownFilter === 'unread' || shownFilter === 'working') && sessions !== null ? (
+            inboxShown ? (
+              <Text style={styles.empty}>{inboxEmptyText(inbox)}</Text>
+            ) : !searching && (shownFilter === 'unread' || shownFilter === 'working') && sessions !== null ? (
               <Text style={styles.empty}>{shownFilter === 'unread' ? 'No unread chats.' : 'No chats are working.'}</Text>
             ) : doneRows.length > 0 ? (
               <Text style={styles.empty}>All caught up.</Text>
@@ -1014,6 +1101,8 @@ function ChatsScreen({ scope }: { scope: string | null }) {
               <Text accessibilityRole="header" style={[styles.sectionLabel, styles.dayHeader]}>
                 {row.title}
               </Text>
+            ) : row.job ? (
+              jobRowFor(row.item)
             ) : (
               rowFor(row.item, false, row.pinned, row.gatewayId, row.host)
             )

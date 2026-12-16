@@ -11,6 +11,7 @@ import { editTarget, newestReplyId, replyTarget, type ReplyAddress, type TurnAdd
 import { BLOCKED_COMMANDS, splitCommand, type SlashCommand } from './slashCommands';
 import { ChatMarks, type MarksStore } from './chatMarks';
 import { ChatSeen, type SeenStore } from './chatSeen';
+import { JOB_READ_ONLY_CODE, JobRows } from './jobInbox';
 import type { ApprovalChoice, ApprovalRequest, PromptAnswer, PromptRequest } from './events';
 import type { Attachment, CompressResult, Gateway, SessionSummary, StreamHandle } from './gateway';
 import { chatReducer, historyToItems, initialChatState, type ChatAction, type ChatState } from './transcript';
@@ -59,9 +60,12 @@ export class ChatStore {
   private readonly loadErrors = new Map<string, string>();
   private readonly streams = new Map<string, StreamHandle>();
   private readonly drafts = new Map<string, string>();
+  private readonly jobRows = new JobRows();
   private readonly pendingFiles = new Map<string, Attachment[]>();
   /** Messages typed during a run, sent one at a time as each turn ends. */
   private readonly queues = new Map<string, string[]>();
+  /** The text of the message each chat's stream is sending, until that stream closes. */
+  private readonly sending = new Map<string, string>();
   private readonly loaded = new Set<string>();
   /** Chats holding a transcript, least recently opened first (D90: memory only, at most MAX_CACHED_CHATS). */
   private readonly recent = new Map<string, true>();
@@ -169,6 +173,46 @@ export class ChatStore {
     if (text === '') this.drafts.delete(sessionId);
     else this.drafts.set(sessionId, text);
     this.draftStore?.save(Object.fromEntries(this.drafts));
+  }
+
+  /**
+   * Scheduled jobs' runs (D145), by chat id. A run takes no messages on the gateway, so its chat shows Reply in
+   * place of the message box. `replaceJobResults` takes a full job listing (and forgets runs it no longer has);
+   * `noteJobResults` takes rows from any other listing (search, the Active chats sheet). Memory only.
+   */
+  replaceJobResults(rows: readonly SessionSummary[]): void {
+    if (this.jobRows.replaceListed(rows)) this.emit();
+  }
+
+  noteJobResults(rows: readonly SessionSummary[]): void {
+    if (this.jobRows.note(rows)) this.emit();
+  }
+
+  /** The listed run this chat is, or undefined for an ordinary chat (or one never seen as a run). */
+  jobResult(sessionId: string): SessionSummary | undefined {
+    return this.jobRows.get(sessionId);
+  }
+
+  /**
+   * The gateway refused a message as a job's run (`cron_session_read_only`): from now on the chat shows Reply.
+   * Nothing typed is lost: the refused message, those queued after it and the draft wait in this chat's draft,
+   * in that order, and Reply carries them into the new chat (`startJobReply`).
+   */
+  private markJobResult(sessionId: string): void {
+    const kept = [this.sending.get(sessionId) ?? '', ...this.queued(sessionId), this.draft(sessionId)].filter((t) => t.trim() !== '');
+    this.sending.delete(sessionId);
+    this.queues.delete(sessionId);
+    this.setDraft(sessionId, kept.join('\n\n'));
+    this.jobRows.mark(sessionId, this.get(sessionId).title ?? null);
+  }
+
+  /**
+   * Reply to a job's run (D145): the new chat's message box gets `seed` (the quote) and, under it, whatever was
+   * typed in the run and refused or never sent. The run's own draft is then cleared. Nothing is sent.
+   */
+  startJobReply(runId: string, newId: string, seed: string): void {
+    this.setDraft(newId, seed + this.draft(runId));
+    this.setDraft(runId, '');
   }
 
   /** Chats with unsent text, for the "Draft" mark on the Chats list. */
@@ -366,6 +410,7 @@ export class ChatStore {
     const release = () => {
       if (this.streams.get(sessionId) !== handle) return;
       this.streams.delete(sessionId);
+      this.sending.delete(sessionId);
       this.waitingElsewhere.delete(sessionId);
       if (this.disposed) return;
       this.emit();
@@ -389,6 +434,8 @@ export class ChatStore {
 
   dispatch(sessionId: string, action: ChatAction): void {
     if (this.disposed) return;
+    // Reached outside the Inbox (a link, an alert, an old listing): the gateway's refusal says it is a job's run.
+    if (action.type === 'run.terminal' && action.code === JOB_READ_ONLY_CODE) this.markJobResult(sessionId);
     const before = this.get(sessionId);
     const wasBusy = before.busy;
     this.chats.set(sessionId, chatReducer(before, action));
@@ -819,6 +866,8 @@ export class ChatStore {
     const trimmed = text.trim();
     const files = this.files(sessionId);
     if ((trimmed === '' && files.length === 0) || this.get(sessionId).busy || this.disposed) return false;
+    // A scheduled job's run takes no messages (D145): its chat offers Reply instead.
+    if (this.jobRows.has(sessionId)) return false;
     // A blocked command is refused even with a file attached: it must never reach the agent as text.
     const command = display !== undefined ? null : files.length === 0 ? this.commandIn(trimmed) : this.blockedIn(trimmed);
     if (command) {
@@ -832,6 +881,7 @@ export class ChatStore {
     this.touch(sessionId);
     this.bump(sessionId);
     this.dispatch(sessionId, { type: 'local.send', text: display ?? trimmed, attachments: files.map((f) => f.name) });
+    this.sending.set(sessionId, trimmed);
     let reload = false;
     const handle = this.gateway.sendMessage(
       sessionId,
@@ -891,6 +941,8 @@ export class ChatStore {
   replyChoices(sessionId: string, itemId: string): { branch: boolean; regenerate: boolean } {
     const state = this.get(sessionId);
     const none = { branch: false, regenerate: false };
+    // A copy of a job's run keeps its policy and refuses messages too (D145).
+    if (this.jobRows.has(sessionId)) return none;
     if (state.busy || !this.gateway.forkChat || !this.gateway.locateReply) return none;
     if (this.gateway.canFork && !this.gateway.canFork(sessionId)) return none;
     if (!replyTarget(state.items, itemId)) return none;

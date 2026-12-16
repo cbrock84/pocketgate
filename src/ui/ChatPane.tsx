@@ -33,6 +33,7 @@ import { choiceTarget, composerTakesFocus, cursorBackAfterSheet, cursorOwedOnClo
 import { admit, MAX_ATTACHMENTS, sizeLabel } from '../core/attachmentRules';
 import { detectLongPaste, pastedFile, putBack, removePasted, type PastedSpan } from '../core/longPaste';
 import { withQuote } from '../core/quote';
+import { chatActions, JOB_CHAT_NOTE, jobName, jobResultText, replySeed } from '../core/jobInbox';
 import { finalReplyIds, toRows } from '../core/rows';
 import { stopSpeaking } from '../platform/speech';
 import { modelNotice } from '../core/modelPicker';
@@ -328,10 +329,52 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
 
   const state = chats.get(id);
   const loadError = chats.loadError(id);
+  // A scheduled job's run takes no messages on the gateway (cron_session_read_only), and a branch of it refuses too:
+  // Reply starts a new chat with the result quoted in its message box, unsent (D145).
+  const job = chats.jobResult(id);
+  const [replying, setReplying] = useState(false);
+  const [replyError, setReplyError] = useState<string | null>(null);
+  useEffect(() => setReplyError(null), [id]);
+  // Quote a message (from its menu) to quote it in place of the run's last reply.
+  // A list row can hold an older render's closure: the ref stops a second new chat while one is being made.
+  const replyingRef = useRef(false);
+  async function replyToJob(quoted?: string) {
+    if (!job || replyingRef.current) return;
+    replyingRef.current = true;
+    setReplying(true);
+    setReplyError(null);
+    try {
+      const made = await gateway.createSession();
+      // Only a reply read from the transcript is quoted: a row's preview is often the job's prompt, not its result.
+      const result = quoted ?? (chats.isLoaded(id) ? jobResultText(state.items) : null);
+      // Whatever was typed in the run and refused or never sent goes under the quote (D145).
+      chats.startJobReply(id, made.id, replySeed({ job: jobName(job), result, folder: job.folder ?? null }));
+      haptic.light();
+      if (onOpenChat) onOpenChat(made.id, 'New chat');
+      else router.push({ pathname: '/chat/[id]', params: { id: made.id, title: 'New chat' } });
+    } catch (e) {
+      haptic.error();
+      setReplyError(`Couldn’t start a new chat: ${(e as Error).message}`);
+    } finally {
+      replyingRef.current = false;
+      setReplying(false);
+    }
+  }
   const rows = useMemo(() => toRows(state.items), [state.items]);
   const finalReplies = useMemo(() => finalReplyIds(rows, state.busy), [rows, state.busy]);
   // Edit and resend (D75): the newest message gets a visible Edit; any message opens it with a long press.
-  const canEdit = typeof gateway.locateTurn === 'function' && !state.busy;
+  // A job's run offers none of it, nor Branch, and Quote starts a Reply (D145, `chatActions`).
+  const acts = chatActions({
+    job: !!job,
+    loaded: chats.isLoaded(id),
+    loadFailed: !!loadError,
+    edit: typeof gateway.locateTurn === 'function' && !state.busy,
+    branch: true,
+    regenerate: true,
+    draftChoices: !state.busy,
+    replying,
+  });
+  const canEdit = acts.edit;
   // Review choices go only under the newest reply, and only once the turn has ended.
   const lastReplyId = useMemo(() => {
     // Only when that reply is the last thing in the chat: after a failed turn or a newer message, the choices go away.
@@ -864,6 +907,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
         <FlatList
           ref={list}
           data={rows}
+          // Rows redraw when Quote's place changes (a run's Reply loading or starting, D145).
+          extraData={acts.quote}
           keyExtractor={(r) => r.id}
           contentContainerStyle={[styles.list, { paddingHorizontal: side }]}
           keyboardDismissMode="interactive"
@@ -931,13 +976,20 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
                 actions={finalReplies.has(item.id)}
                 onEdit={canEdit ? (itemId) => router.push({ pathname: '/edit-message', params: { id, item: itemId } }) : undefined}
                 editAction={item.id === lastUserId}
-                onQuote={(text) => {
-                  // Read the box as it is now: a list cell can hold an older render's closure.
-                  setDraft(withQuote(draftRef.current, text));
-                  input.current?.focus();
-                }}
+                onQuote={
+                  // In a job's run Quote is Reply with that message quoted: offered only when Reply could start (D145).
+                  acts.quote === 'reply'
+                    ? (text) => void replyToJob(text)
+                    : acts.quote === 'composer'
+                      ? (text) => {
+                          // Read the box as it is now: a list cell can hold an older render's closure.
+                          setDraft(withQuote(draftRef.current, text));
+                          input.current?.focus();
+                        }
+                      : undefined
+                }
                 onDraft={
-                  item.id === lastReplyId && !state.busy
+                  item.id === lastReplyId && acts.draftChoices
                     ? (text) => {
                         // Never throw away what the person already typed: add the choice after it.
                         setDraft(draft.trim() === '' ? text : `${draft.trimEnd()}\n\n${text}`);
@@ -945,8 +997,8 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
                       }
                     : undefined
                 }
-                onBranch={choices?.branch ? (itemId) => newChatFrom(itemId, 'branch') : undefined}
-                onRegenerate={choices?.regenerate ? (itemId) => newChatFrom(itemId, 'regenerate') : undefined}
+                onBranch={choices?.branch && acts.branch ? (itemId) => newChatFrom(itemId, 'branch') : undefined}
+                onRegenerate={choices?.regenerate && acts.regenerate ? (itemId) => newChatFrom(itemId, 'regenerate') : undefined}
                 onAnswer={(itemId, answer) => void chats.answer(id, itemId, answer)}
                 focusSignal={promptFocus && promptFocus.id === item.id ? promptFocus.signal : undefined}
                 questionNumber={item.kind === 'prompt' ? questionNumber(state.items, item.id) : undefined}
@@ -1156,6 +1208,23 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
             <Button label="Queue" compact onPress={queueDraft} accessibilityLabel="Queue: send after this turn" />
           </View>
         ) : null}
+        {!acts.composer ? (
+          <View style={styles.jobReply}>
+            <Text style={styles.jobReplyText}>{JOB_CHAT_NOTE}</Text>
+            {replyError ? (
+              <Text accessibilityRole="alert" style={styles.composerError}>
+                {replyError}
+              </Text>
+            ) : null}
+            <Button
+              label="Reply"
+              busy={replying}
+              disabled={!acts.replyReady || replying}
+              onPress={() => void replyToJob()}
+              accessibilityLabel={acts.replyReady ? 'Reply in a new chat with this result quoted' : 'Reply, waiting for the result to load'}
+            />
+          </View>
+        ) : (
         <View style={styles.composer}>
           <MenuView actions={menuActions} onPressAction={({ nativeEvent }) => onMenu(nativeEvent.event)}>
             <View accessible accessibilityRole="button" accessibilityLabel="Attach, model, context and share" style={styles.more}>
@@ -1208,6 +1277,7 @@ export function ChatPane({ id, title, showTitleBar, onOpenChat, listToggle, spli
             </Pressable>
           )}
         </View>
+        )}
       </View>
       <ApprovalSheet
         approval={host && sheetAllowed ? (sheetItem?.approval ?? null) : null}
@@ -1388,6 +1458,8 @@ const useStyles = themed((t) =>
     fileRemove: { fontSize: 13, color: t.muted },
     putBack: { minHeight: 36, justifyContent: 'center' },
     putBackText: { fontFamily: font.semibold, fontSize: 13, color: t.link },
+    jobReply: { gap: 10, padding: 12, paddingLeft: 14, borderRadius: radius.card, backgroundColor: t.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.divider },
+    jobReplyText: { fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: t.text },
     pasteOffer: { gap: 10, padding: 12, paddingLeft: 14, borderRadius: radius.card, backgroundColor: t.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: t.divider },
     pasteOfferText: { fontFamily: font.medium, fontSize: 14, lineHeight: 20, color: t.text },
     pasteOfferActions: { flexDirection: 'row', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 },

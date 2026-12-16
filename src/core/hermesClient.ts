@@ -164,7 +164,21 @@ export function toHistoryMessage(raw: unknown, index: number): HistoryMessage | 
   const message: HistoryMessage = { id, role, content: contentText(o.content) };
   const toolName = str(o.tool_name);
   if (toolName) message.toolName = toolName;
+  if (o.display_kind === 'failed_turn') message.failedCode = failedTurnCode(o.display_metadata);
   return message;
+}
+
+/** The `error_surface` code a stored failed turn carries in its `display_metadata` (an object, or JSON text). */
+function failedTurnCode(raw: unknown): string {
+  let metadata = raw;
+  if (typeof raw === 'string') {
+    try {
+      metadata = JSON.parse(raw);
+    } catch {
+      return '';
+    }
+  }
+  return str(asObject(asObject(metadata).error_surface).code) ?? '';
 }
 
 async function errorFrom(res: FetchResponseLike, fallback: string): Promise<HermesError> {

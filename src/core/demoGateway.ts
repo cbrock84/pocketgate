@@ -18,6 +18,7 @@ import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
 import { demoServer } from './demoServer';
+import { isJobResult, JOB_SOURCE } from './jobInbox';
 import type { Attachment, CheckStep, CompressResult, ConnectionReport, Gateway, HistoryMessage, ModelChoice, ModelList, SessionSummary, StreamHandle } from './gateway';
 import type { ServerSource } from './serverStats';
 import { demoHostAlerts } from './demoHostAlerts';
@@ -121,6 +122,36 @@ const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], stri
   },
 ];
 
+/**
+ * Two scheduled jobs' results for the Inbox (D145): stored chats whose `source` is `cron`, titled as
+ * Hermes titles a run ("<job name> · <Mon DD HH:MM>"), and left out of the chat listing as a Hermes 1.0
+ * dashboard leaves them out. `hoursAgo` places each run.
+ */
+const JOB_SEED: Array<{ name: string; hoursAgo: number; prompt: string; result: string }> = [
+  {
+    name: 'Morning briefing',
+    hoursAgo: 2,
+    prompt: 'Summarize my calendar and anything urgent in my mail for today.',
+    result:
+      'Good morning. Today you have **3 meetings**: design review at 10:00, lunch with Sam at 12:30, and the release check-in at 16:00.\n\nOne thing looks urgent: the domain renewal for `example.org` is due tomorrow.\n\nThis is a demo result; nothing was read.',
+  },
+  {
+    name: 'Repository digest',
+    hoursAgo: 26,
+    prompt: 'Tell me what changed in my repositories since yesterday.',
+    result: 'Three repositories changed since yesterday:\n\n- **pocketgate**: 14 commits, mostly the Tasks board.\n- **notes**: 2 commits.\n- **site**: 1 commit fixing a broken link.\n\nThis is a demo result; no repository was read.',
+  },
+];
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "Dec 16 07:00" in UTC, as the stamp on a run's title reads; the demo does not need the phone's time zone. */
+function runStamp(seconds: number): string {
+  const d = new Date(seconds * 1000);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${MONTHS[d.getUTCMonth()]} ${two(d.getUTCDate())} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+}
+
 export class DemoGateway implements Gateway {
   readonly kind = 'demo' as const;
   /** Files are accepted and named back; nothing leaves the phone. */
@@ -164,6 +195,18 @@ export class DemoGateway implements Gateway {
         turns: 1,
       });
     });
+    for (const job of JOB_SEED) {
+      const id = `demo-job-${this.nextId++}`;
+      const at = this.now() - job.hoursAgo * 3600;
+      this.sessions.push({
+        summary: { id, title: `${job.name} · ${runStamp(at)}`, preview: job.prompt, lastActive: at, messageCount: 2, source: JOB_SOURCE },
+        messages: [
+          { id: `${id}-0`, role: 'user', content: job.prompt },
+          { id: `${id}-1`, role: 'assistant', content: job.result },
+        ],
+        turns: 1,
+      });
+    }
   }
 
   async testConnection(): Promise<ConnectionReport> {
@@ -172,13 +215,23 @@ export class DemoGateway implements Gateway {
 
   async listSessions(): Promise<SessionSummary[]> {
     // Each row carries its folder and step count, as a Hermes 1.0 dashboard row does (D117, D118).
+    // Scheduled jobs' runs are listed apart (listJobResults), as Hermes 1.0's `exclude_sources=cron` leaves them out.
     return [...this.sessions]
+      .filter((s) => !isJobResult(s.summary))
       .sort((a, b) => (b.summary.lastActive ?? 0) - (a.summary.lastActive ?? 0))
       .map((s) => ({
         ...s.summary,
         toolCalls: s.messages.filter((m) => m.role === 'tool').length,
         folder: this.folders.get(s.summary.id) ?? DEMO_FOLDER,
       }));
+  }
+
+  /** Scheduled jobs' runs for the Inbox (D145), newest first, each with its folder as a Hermes 1.0 row has. */
+  async listJobResults(): Promise<SessionSummary[]> {
+    return this.sessions
+      .filter((s) => isJobResult(s.summary))
+      .sort((a, b) => (b.summary.lastActive ?? 0) - (a.summary.lastActive ?? 0))
+      .map((s) => ({ ...s.summary, folder: this.folders.get(s.summary.id) ?? DEMO_FOLDER }));
   }
 
   /** Titles and message text, matched on the phone. Nothing is sent anywhere. */

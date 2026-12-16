@@ -9,6 +9,7 @@ import type { ContextUsage } from './contextUsage';
 import type { TodoState } from './todos';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptRequest } from './events';
 import type { HistoryMessage } from './gateway';
+import { JOB_READ_ONLY_CODE, JOB_REFUSED_NOTE } from './jobInbox';
 
 /** The notice left when an answer reached the gateway after it had stopped waiting for one. */
 export const PROMPT_EXPIRED_NOTICE = 'Your gateway stopped waiting before your answer arrived, so the agent carried on without it.';
@@ -373,6 +374,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
         case 'interrupted':
           return notice(ended, 'The gateway restarted and interrupted this run.', 'error');
         case 'failed':
+          // A message typed into a scheduled job's run: said calmly, with the way on (D145).
+          if (action.code === JOB_READ_ONLY_CODE) return notice(ended, JOB_REFUSED_NOTE, 'info');
           return notice(ended, action.error ?? action.reason ?? 'The run failed.', 'error');
       }
       return ended;
@@ -408,6 +411,8 @@ export function historyToItems(messages: readonly HistoryMessage[]): ChatItem[] 
   for (const m of messages) {
     const id = `h${m.id}`;
     if (m.role === 'user' && m.content.trim() !== '') items.push({ kind: 'user', id, text: m.content });
+    // A message typed into a scheduled job's run, refused: shown as the live refusal is, never as the agent's reply (D145).
+    else if (m.role === 'assistant' && m.failedCode === JOB_READ_ONLY_CODE) items.push({ kind: 'notice', id, text: JOB_REFUSED_NOTE, tone: 'info' });
     else if (m.role === 'assistant' && m.content.trim() !== '') {
       items.push({ kind: 'assistant', id, text: m.content, streaming: false });
     } else if (m.role === 'tool') {

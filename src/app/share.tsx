@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { admit, sizeLabel } from '../core/attachmentRules';
+import { isJobResult } from '../core/jobInbox';
 import type { SessionSummary } from '../core/gateway';
 import { revealHidden } from '../core/hiddenText';
 import { refusalText, shareDraft, shareSummary } from '../core/shareIn';
@@ -56,7 +57,7 @@ export default function ShareScreen() {
     setListError(null);
     ready.gateway
       .listSessions()
-      .then((all) => live && setRecent([...all].sort((a, b) => (b.lastActive ?? 0) - (a.lastActive ?? 0)).slice(0, RECENT)))
+      .then((all) => live && setRecent(all.filter((s) => !isJobResult(s)).sort((a, b) => (b.lastActive ?? 0) - (a.lastActive ?? 0)).slice(0, RECENT)))
       .catch((e: Error) => live && setListError(e.message));
     return () => {
       live = false;

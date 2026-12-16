@@ -39,6 +39,48 @@ describe('dashboard client (D11)', () => {
     ]);
   });
 
+  it('leaves scheduled jobs’ runs out of the chat listing with exclude_sources=cron (D145)', async () => {
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const server = new FakeServer();
+    const c = client(server, okFetch({ '/api/sessions': { sessions: [] } }, seen));
+    await c.listSessions();
+    const url = new URL(seen.find((s) => s.url.includes('/api/sessions'))!.url);
+    expect(url.searchParams.get('exclude_sources')).toBe('cron');
+    expect(url.searchParams.get('source')).toBeNull();
+  });
+
+  it('carries the gateway’s refusal code from error_surface, and never shows the refusal as the agent’s reply (D145)', async () => {
+    // Hermes's own shape (gateway/session_cron.py, session_settlement_recovery.completion_payload): the refusal
+    // sentence is the turn's text, the descriptor is error_surface, and there is no `error` key.
+    const refusal = '⚠️ This chat belongs to a scheduled job and only runs that job, so your message was not run. Start a new chat to send it.';
+    const server = new FakeServer();
+    server.handlers['prompt.submit'] = (_p, sock) => {
+      sock.event('message.complete', 'rt-1', 1, {
+        text: refusal,
+        content: refusal,
+        admission_id: 'adm-1',
+        outcome: 'failed',
+        status: 'error',
+        error_surface: { layer: 'gateway', code: 'cron_session_read_only', retryable: false },
+      });
+      return {};
+    };
+    const { events, on } = collect();
+    await client(server).sendMessage('s', 'x', on).done;
+    expect(events).toContainEqual({ type: 'run.terminal', runId: 'rt-1', status: 'failed', code: 'cron_session_read_only' });
+    expect(events.some((e) => e.type === 'assistant.completed')).toBe(false);
+  });
+
+  it('asks for scheduled jobs’ runs as the desktop app does, with source=cron (D145)', async () => {
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    const server = new FakeServer();
+    const rows = [{ id: 'r1', title: 'Backup · Dec 16 02:00', started_at: 7, message_count: 2, source: 'cron', cwd: '/srv/backup' }];
+    const c = client(server, okFetch({ '/api/sessions': { sessions: rows } }, seen));
+    expect(await c.listJobResults()).toEqual([{ id: 'r1', title: 'Backup · Dec 16 02:00', preview: null, lastActive: 7, messageCount: 2, folder: '/srv/backup', source: 'cron' }]);
+    expect(seen[0]!.url).toContain('/api/sessions?');
+    expect(new URL(seen[0]!.url).searchParams.get('source')).toBe('cron');
+  });
+
   it('reads a chat it just created as empty: the server has no row for it until the first message', async () => {
     const server = new FakeServer();
     server.handlers['session.create'] = () => ({ session_id: 'rt-9', stored_session_id: 'new-1' });
