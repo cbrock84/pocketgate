@@ -25,7 +25,10 @@ export default function EditMessage() {
   const [text, setText] = useState(original?.kind === 'user' ? original.text : '');
   const [busy, setBusy] = useState<'fork' | 'replace' | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [canReplace, setCanReplace] = useState(false);
+  // Null until the gateway answers: the "can't replace" note shows only on a definite no.
+  const [canReplace, setCanReplace] = useState<boolean | null>(gateway.canReplace ? null : false);
+  // A chat with an agent other than the gateway's own makes no copies: Chats could not list one (D150).
+  const copyable = chats.canCopyOrRename(id);
 
   useEffect(() => {
     let live = true;
@@ -110,9 +113,15 @@ export default function EditMessage() {
           {error}
         </Text>
       ) : null}
-      <Button label="Send as a new chat" busy={busy === 'fork'} disabled={!changed || busy !== null} onPress={() => void fork()} />
-      <Text style={styles.small}>Keeps this chat as it is. The new chat holds everything before this message, then your edit.</Text>
-      {canReplace ? (
+      {copyable ? (
+        <>
+          <Button label="Send as a new chat" busy={busy === 'fork'} disabled={!changed || busy !== null} onPress={() => void fork()} />
+          <Text style={styles.small}>Keeps this chat as it is. The new chat holds everything before this message, then your edit.</Text>
+        </>
+      ) : canReplace === false ? (
+        <Text style={styles.small}>A chat with this agent can’t be copied into a new chat, and your gateway can’t replace a message in it. Copy your edit and send it as a new message instead.</Text>
+      ) : null}
+      {canReplace === true ? (
         <>
           <Button label="Replace from here…" variant="secondary" busy={busy === 'replace'} disabled={!changed || busy !== null} onPress={replace} />
           <Text style={styles.small}>Deletes this message and everything after it in this chat, then sends your edit.</Text>

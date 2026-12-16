@@ -1213,11 +1213,29 @@ export class ChatStore {
   }
 
   /** A new chat with everything before the edited message, then the edit sent there. The original is untouched. */
+  /**
+   * Whether a new chat may be made from this one (Branch, Edit as a new chat, Regenerate as a new chat) and
+   * whether it may be renamed: not in a chat with an agent other than the gateway's own (D150). Chats lists
+   * only that agent's chats, so a copy could not be found again, and Hermes finds the agent's ongoing chat
+   * by its title. Edits in place (Replace from here) stay.
+   */
+  canCopyOrRename(sessionId: string): boolean {
+    return !this.gateway.agentOf?.(sessionId);
+  }
+
+  private refuseAgentCopy(sessionId: string): void {
+    if (!this.canCopyOrRename(sessionId)) {
+      throw new Error('A chat with this agent can’t be copied into a new chat: Chats lists only your gateway’s own agent’s chats, so you couldn’t find the copy again. Send it as a new message in this chat instead.');
+    }
+  }
+
   async editAsNewChat(sessionId: string, itemId: string, text: string): Promise<{ sessionId: string; title: string }> {
     const trimmed = text.trim();
     if (trimmed === '') throw new Error('Type the edited message first.');
     if (!this.gateway.forkChat) throw new Error('This gateway can’t make an edited copy of a chat.');
     const address = await this.locateEdit(sessionId, itemId);
+    // Read after the gateway answered, so a binding saved before a restart is known by now.
+    this.refuseAgentCopy(sessionId);
     // The chat's saved instruction must be read before the edit goes (D148).
     await this.starts.ready;
     // As the reply menu hides Branch (replyChoices): a chat whose gateway refused a copy for good.
@@ -1228,7 +1246,7 @@ export class ChatStore {
     const fork =
       address.count > 0
         ? await this.gateway.forkChat(sessionId, address.count, address.beforeRowId)
-        : await this.gateway.createSession().then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
+        : await this.gateway.createSession(undefined, sessionId).then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
     // The copy continues this chat: it carries this chat's starting instruction, never the gateway's current one (D148).
     this.starts.carry(sessionId, fork.sessionId);
     await this.load(fork.sessionId).catch(() => undefined);
@@ -1248,6 +1266,7 @@ export class ChatStore {
     if (this.jobRows.has(sessionId)) return none;
     if (state.busy || !this.gateway.forkChat || !this.gateway.locateReply) return none;
     if (this.gateway.canFork && !this.gateway.canFork(sessionId)) return none;
+    if (!this.canCopyOrRename(sessionId)) return none;
     if (!replyTarget(state.items, itemId)) return none;
     return { branch: true, regenerate: newestReplyId(state.items) === itemId };
   }
@@ -1267,6 +1286,7 @@ export class ChatStore {
   /** A new chat with everything up to and including this reply. The original is untouched. */
   async branchFrom(sessionId: string, itemId: string): Promise<{ sessionId: string; title: string }> {
     const address = await this.locateReply(sessionId, itemId);
+    this.refuseAgentCopy(sessionId);
     const fork = await this.gateway.forkChat!(sessionId, address.through, address.throughRowId);
     this.starts.carry(sessionId, fork.sessionId);
     await this.load(fork.sessionId).catch(() => undefined);
@@ -1280,11 +1300,12 @@ export class ChatStore {
   async regenerateAsNewChat(sessionId: string, itemId: string): Promise<{ sessionId: string; title: string }> {
     if (newestReplyId(this.get(sessionId).items) !== itemId) throw new Error('Only the newest reply can be asked again.');
     const address = await this.locateReply(sessionId, itemId);
-    // The chat's first message has nothing before it to keep: it simply starts a new chat.
+    this.refuseAgentCopy(sessionId);
+    // The chat's first message has nothing before it to keep: it simply starts a new chat, with the same agent (D150).
     const fork =
       address.before > 0
         ? await this.gateway.forkChat!(sessionId, address.before, address.beforeRowId)
-        : await this.gateway.createSession().then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
+        : await this.gateway.createSession(undefined, sessionId).then((s) => ({ sessionId: s.id, title: s.title ?? 'New chat' }));
     this.starts.carry(sessionId, fork.sessionId);
     await this.load(fork.sessionId).catch(() => undefined);
     this.send(fork.sessionId, address.promptText);

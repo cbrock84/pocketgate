@@ -26,6 +26,28 @@ export function latestOnly(): { begin(): () => boolean; cancel(): void } {
   };
 }
 
+/**
+ * One action at a time, decided at the tap rather than at the next render: a second tap that lands before
+ * React shows the first one as busy is refused (Agents, D150). `run` resolves with undefined when refused.
+ */
+export function oneAtATime(): { run<T>(action: () => Promise<T>): Promise<T | undefined>; readonly busy: boolean } {
+  let busy = false;
+  return {
+    get busy() {
+      return busy;
+    },
+    async run<T>(action: () => Promise<T>): Promise<T | undefined> {
+      if (busy) return undefined;
+      busy = true;
+      try {
+        return await action();
+      } finally {
+        busy = false;
+      }
+    },
+  };
+}
+
 /** A polled value: still loading, loaded (possibly stale after a failed refresh), or failed with nothing to show. */
 export type Polled<T> = { status: 'loading' } | { status: 'ok'; value: T; staleError?: string } | { status: 'error'; message: string };
 

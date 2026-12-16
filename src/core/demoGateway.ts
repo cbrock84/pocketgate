@@ -13,6 +13,8 @@ import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import { joinFolder, relativeTo, type FileContent, type FolderEntry } from './chatFiles';
 import { folderChangeRefusal, parentFolder, planFolderChange, sameFolder, type GatewayFolder } from './folderChange';
 import type { ProfileRoster } from './hermesProfiles';
+import type { Agent, AgentRoster } from './agents';
+import { oneLine } from './rowPreview';
 import type { Effort, EffortReading } from './modelPicker';
 import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
@@ -51,9 +53,19 @@ interface DemoSession {
   turns: number;
   /** Message count at the last compression, so the demo ring empties. */
   compressedAt?: number;
+  /** An agent's chat (D150): left out of Chats, which shows the default profile's chats only, as Hermes's does. */
+  agentChat?: true;
+  /** The agent this chat belongs to when it is not the default one (D150). */
+  agent?: string;
 }
 
 class Cancelled extends Error {}
+
+/** The Research agent's ongoing chat in the demo. */
+const AGENT_SEED = [
+  'Anything new in the papers I follow?',
+  'Two new preprints since Monday. The one on retrieval for long chats is worth a read. Want a short summary?',
+] as const;
 
 const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], string, string?]> }> = [
   {
@@ -171,6 +183,8 @@ export class DemoGateway implements Gateway {
   /** Chats moved to another folder with Change folder; every other chat works in DEMO_FOLDER. */
   private readonly folders = new Map<string, string>();
   private model = 'demo-large';
+  /** Each agent's ongoing chat, by profile name (D150). */
+  private readonly agentChats = new Map<string, string>();
   private provider = 'demo';
 
   constructor(options: DemoOptions = {}) {
@@ -197,6 +211,19 @@ export class DemoGateway implements Gateway {
         turns: 1,
       });
     });
+    // The Research agent's ongoing chat (D150); the default agent has none until it is opened.
+    const research = `demo-${this.nextId++}`;
+    this.sessions.push({
+      summary: { id: research, title: null, preview: AGENT_SEED[0], lastActive: this.now() - 1800, messageCount: 2 },
+      messages: [
+        { id: `${research}-0`, role: 'user', content: AGENT_SEED[0] },
+        { id: `${research}-1`, role: 'assistant', content: AGENT_SEED[1] },
+      ],
+      turns: 1,
+      agentChat: true,
+      agent: 'research',
+    });
+    this.agentChats.set('research', research);
     for (const job of JOB_SEED) {
       const id = `demo-job-${this.nextId++}`;
       const at = this.now() - job.hoursAgo * 3600;
@@ -219,7 +246,7 @@ export class DemoGateway implements Gateway {
     // Each row carries its folder and step count, as a Hermes 1.0 dashboard row does (D117, D118).
     // Scheduled jobs' runs are listed apart (listJobResults), as Hermes 1.0's `exclude_sources=cron` leaves them out.
     return [...this.sessions]
-      .filter((s) => !isJobResult(s.summary))
+      .filter((s) => !isJobResult(s.summary) && !s.agentChat)
       .sort((a, b) => (b.summary.lastActive ?? 0) - (a.summary.lastActive ?? 0))
       .map((s) => ({
         ...s.summary,
@@ -242,6 +269,7 @@ export class DemoGateway implements Gateway {
     if (q === '') return [];
     const found: SessionSummary[] = [];
     for (const s of this.sessions) {
+      if (s.agentChat) continue;
       const hit = s.messages.find((m) => m.content.toLowerCase().includes(q));
       if (hit) found.push({ ...s.summary, preview: hit.content.split('\n')[0] ?? null });
       else if ((s.summary.title ?? '').toLowerCase().includes(q)) found.push({ ...s.summary });
@@ -249,11 +277,14 @@ export class DemoGateway implements Gateway {
     return found.sort((a, b) => (b.lastActive ?? 0) - (a.lastActive ?? 0));
   }
 
-  async createSession(title?: string): Promise<SessionSummary> {
+  async createSession(title?: string, like?: string): Promise<SessionSummary> {
+    // Made like another chat: with that chat's agent (D150).
+    const agent = like ? this.sessions.find((s) => s.summary.id === like)?.agent : undefined;
     const session: DemoSession = {
       summary: { id: `demo-${this.nextId++}`, title: title ?? null, preview: null, lastActive: this.now(), messageCount: 0 },
       messages: [],
       turns: 0,
+      ...(agent ? { agent, agentChat: true as const } : {}),
     };
     this.sessions.push(session);
     return { ...session.summary };
@@ -293,7 +324,7 @@ export class DemoGateway implements Gateway {
       kept.push({ ...m });
     }
     const title = `${source.summary.title ?? 'Chat'} (edited)`;
-    const created = await this.createSession(title);
+    const created = await this.createSession(title, sessionId);
     const session = this.find(created.id);
     session.messages = kept;
     session.turns = source.turns;
@@ -388,6 +419,38 @@ export class DemoGateway implements Gateway {
     if (sameFolder(cwd, DEMO_FOLDER)) this.folders.delete(sessionId);
     else this.folders.set(sessionId, cwd);
     return cwd;
+  }
+
+  /** The two sample profiles as agents, each with its own ongoing chat (D150). */
+  async agents(): Promise<AgentRoster> {
+    const chatOf = (name: string) => {
+      const id = this.agentChats.get(name);
+      const s = id ? this.sessions.find((x) => x.summary.id === id) : undefined;
+      if (!id || !s) return null;
+      const last = [...s.messages].reverse().find((m) => m.role === 'user' || m.role === 'assistant');
+      return { id, preview: last ? oneLine(last.content) || null : null, lastActive: s.summary.lastActive };
+    };
+    return {
+      agents: [
+        { name: 'default', label: 'default', isHome: true, reachable: true, chat: chatOf('default') },
+        { name: 'research', label: 'Research', isHome: false, reachable: true, chat: chatOf('research') },
+      ],
+    };
+  }
+
+  async openAgentChat(agent: Agent): Promise<string> {
+    const known = this.agentChats.get(agent.name);
+    if (known && this.sessions.some((s) => s.summary.id === known)) return known;
+    const made = await this.createSession();
+    const session = this.find(made.id);
+    session.agentChat = true;
+    if (!agent.isHome) session.agent = agent.name;
+    this.agentChats.set(agent.name, made.id);
+    return made.id;
+  }
+
+  agentOf(sessionId: string): string | null {
+    return this.sessions.find((s) => s.summary.id === sessionId)?.agent ?? null;
   }
 
   /** Two sample profiles; the demo's chats belong to the default one. */

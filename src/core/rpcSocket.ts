@@ -104,6 +104,8 @@ export class RpcSocket {
   constructor(
     private readonly socket: SocketLike,
     private readonly timers: { readyMs: number; callMs: number } = { readyMs: READY_TIMEOUT_MS, callMs: CALL_TIMEOUT_MS },
+    /** Adds what every frame for a chat must carry (its profile, D150) before it is sent. */
+    private readonly scope?: (params: Record<string, unknown>) => Record<string, unknown>,
   ) {
     let markReady!: () => void;
     let failReady!: (e: Error) => void;
@@ -202,6 +204,7 @@ export class RpcSocket {
 
   call(method: string, params: Record<string, unknown>, timeoutMs: number = this.timers.callMs): Promise<unknown> {
     if (this.closedWith) return Promise.reject(this.closedWith);
+    if (this.scope) params = this.scope(params);
     const id = this.nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {

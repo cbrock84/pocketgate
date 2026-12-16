@@ -31,7 +31,7 @@ for (const dir of ['src/app', 'src/ui']) {
 for (const dir of ['src/app', 'src/ui', 'src/core', 'src/platform']) {
   for (const file of files(join(ROOT, dir))) {
     if (file.endsWith('sourceRules.ts')) continue;
-    for (const f of findBannedWords(readFileSync(file, 'utf8'), file.endsWith('.tsx'))) problems.push(`${relative(ROOT, file)}:${f.line} ${f.message}`);
+    for (const f of findBannedWords(readFileSync(file, 'utf8'), file.endsWith('.tsx'), relative(ROOT, file))) problems.push(`${relative(ROOT, file)}:${f.line} ${f.message}`);
   }
 }
 

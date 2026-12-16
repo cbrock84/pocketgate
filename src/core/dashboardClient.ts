@@ -71,6 +71,8 @@ import { waitLineFor } from './waitLine';
 import type { GatewayVersions } from './updates';
 import { FOLDER_CHANGE_UNAVAILABLE, folderChangeRefusal, gatewayFolders, planFolderChange, type GatewayFolder } from './folderChange';
 import { parseProfileRoster, type ProfileRoster } from './hermesProfiles';
+import { canonicalChatId, CANONICAL_CHAT_TITLE, parseAgentRoster, shownTitle, type Agent, type AgentRoster } from './agents';
+import { ChatProfiles, type ChatProfileStore } from './chatProfiles';
 import { JOB_READ_ONLY_CODE } from './jobInbox';
 import { HermesError, Waker, toHistoryMessage, toSessionSummary, type FetchLike } from './hermesClient';
 import {
@@ -141,10 +143,20 @@ export interface DashboardClientOptions {
   openSocket: OpenSocket;
   retryDelaysMs?: readonly number[];
   timers?: { readyMs: number; callMs: number };
+  /** Where this gateway's chat-to-profile bindings are kept between launches (D150). Memory only without it. */
+  chatProfiles?: ChatProfileStore;
 }
 
 /** A job call answered 404 "Job not found". */
 const JOB_GONE = 'This job is no longer on the gateway. Pull to refresh the list.';
+/** A Hermes older than the socket roster (no `profiles.list`). */
+const AGENTS_UNAVAILABLE = 'This gateway’s Hermes doesn’t list its agents. Agents needs Hermes 1.0 or later.';
+/** The dashboard did not say which profile is its own, and no earlier read did. */
+const AGENTS_HOME_UNKNOWN =
+  'Couldn’t load agents: your gateway didn’t say which agent is its own, so Pocketgate can’t tell which chats belong where. Pull to refresh to try again; if it keeps happening, check that the Hermes dashboard is running.';
+/** A profile the gateway lists but does not serve: a frame naming it is refused (`profile_mismatch`). */
+const AGENT_NOT_SERVED =
+  'This agent isn’t running on your gateway, so its chat can’t be opened from Pocketgate. Start that profile on your gateway, then pull to refresh.';
 /** A call on a client closed by a gateway switch or sign-out. */
 const DISPOSED_MESSAGE = 'This gateway was closed. Open it again from Settings.';
 const DEFAULT_RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000] as const;
@@ -314,7 +326,8 @@ export function toTurnEvent(event: RpcEvent): ChatEvent | null {
       return completed;
     }
     case 'session.title': {
-      const title = str(p.title);
+      // An agent's ongoing chat is shown by the agent's name, never its wire title (D150).
+      const title = shownTitle(str(p.title));
       return title ? { type: 'session.title', title } : null;
     }
     case 'status.update': {
@@ -377,6 +390,14 @@ export class DashboardClient implements Gateway {
   private readonly eventPrompts = new Map<string, { sessionId: string; kind: PromptKind }>();
   /** Stored session id to the runtime id the server gave it, for calls outside a turn. */
   private readonly runtimeIds = new Map<string, string>();
+  /** Chats in another profile than the dashboard's own, by stored id: every frame and session route for them names it (D150). */
+  private readonly chatProfiles: ChatProfiles;
+  /** The dashboard's own profile, as `/api/profiles/active` last said (D150). */
+  private homeProfile: string | null = null;
+  /** Each agent's ongoing chat this client made, by profile name, so a later open finds it even where a lookup can't. */
+  private readonly agentChatsMade = new Map<string, string>();
+  /** An agent's chat being found or made, by profile name: a second open joins it. */
+  private readonly agentOpens = new Map<string, Promise<string>>();
   /**
    * D147: where each prompt id's files were staged before its submit went out, and the file references
    * that came back. Hermes keeps staged images per connection and, on that connection, replays a repeated
@@ -426,6 +447,22 @@ export class DashboardClient implements Gateway {
     if (!options.login && !options.token) throw new HermesError('A dashboard needs a session token or a sign-in.');
     this.wsBase = `${this.baseUrl.replace(/^https:/i, 'wss:')}/api/ws`;
     this.retryDelays = options.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
+    this.chatProfiles = new ChatProfiles(options.chatProfiles);
+  }
+
+  /** Stored id to runtime id; the runtime id also names the chat's profile from now on (D150). */
+  private setRuntime(storedId: string, runtimeId: string): void {
+    this.runtimeIds.set(storedId, runtimeId);
+    this.chatProfiles.noteRuntime(storedId, runtimeId);
+  }
+
+  /**
+   * A REST session route for a chat, with its profile when it is bound (D150). Waits for the saved
+   * bindings first, so a chat opened from an alert after a restart never goes to the wrong profile.
+   */
+  private async sessionRoute(storedId: string, path: string): Promise<string> {
+    await this.chatProfiles.ready;
+    return this.chatProfiles.path(storedId, path);
   }
 
   // ── REST ───────────────────────────────────────────────────────────────────
@@ -817,21 +854,28 @@ export class DashboardClient implements Gateway {
   /** Chats created here that the server has not stored yet. */
   private readonly unsaved = new Set<string>();
 
-  async createSession(title?: string): Promise<SessionSummary> {
+  async createSession(title?: string, like?: string): Promise<SessionSummary> {
     const socket = await this.connection();
-    const result = obj(await socket.call('session.create', title ? { title } : {}));
+    // Made like another chat (Edit as a new chat, Regenerate on its first message): in that chat's profile (D150).
+    const profile = like ? this.chatProfiles.profileOf(like) : null;
+    const result = obj(await socket.call('session.create', { ...(title ? { title } : {}), ...(profile ? { profile } : {}) }));
     const id = str(result.stored_session_id) ?? str(result.session_id);
     if (!id) throw new HermesError('The dashboard created a session but did not return its id.');
     this.unsaved.add(id);
+    if (profile) this.chatProfiles.bind(id, profile);
     return { id, title: title ?? null, preview: null, lastActive: Date.now() / 1000, messageCount: 0 };
   }
 
   async renameSession(id: string, title: string): Promise<void> {
-    await this.request('PATCH', `/api/sessions/${encodeURIComponent(id)}`, { title });
+    await this.chatProfiles.ready;
+    await this.request('PATCH', `/api/sessions/${encodeURIComponent(id)}`, this.chatProfiles.body(id, { title }));
   }
 
   async deleteSession(id: string): Promise<void> {
-    await this.request('DELETE', `/api/sessions/${encodeURIComponent(id)}`);
+    await this.request('DELETE', await this.sessionRoute(id, `/api/sessions/${encodeURIComponent(id)}`));
+    this.chatProfiles.forget(id);
+    this.unsaved.delete(id);
+    for (const [name, made] of this.agentChatsMade) if (made === id) this.agentChatsMade.delete(name);
   }
 
   /**
@@ -893,7 +937,7 @@ export class DashboardClient implements Gateway {
   async chatFolder(sessionId: string): Promise<string | null> {
     let rowCwd: string | null = null;
     try {
-      rowCwd = str(obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}`)).cwd)?.trim() || null;
+      rowCwd = str(obj(await this.request('GET', await this.sessionRoute(sessionId, `/api/sessions/${encodeURIComponent(sessionId)}`))).cwd)?.trim() || null;
     } catch (e) {
       if (!(e instanceof HermesError) || e.status !== 404) throw e;
     }
@@ -936,7 +980,8 @@ export class DashboardClient implements Gateway {
     const folder = await this.chatFolder(sessionId);
     const path = folder ? joinFolder(folder, rel) : null;
     if (!folder || path === null) throw new HermesError('That folder is outside the chat’s folder.');
-    const raw = obj(await this.fsRequest(`/api/fs/list?path=${encodeURIComponent(path)}`));
+    // Hermes resolves the folder in the chat's own profile (hermes_cli/web_routers/files.py `fs_list`), so a bound chat names it (D150).
+    const raw = obj(await this.fsRequest(await this.sessionRoute(sessionId, `/api/fs/list?path=${encodeURIComponent(path)}`)));
     if (str(raw.error)) throw new HermesError(raw.error === 'ENOENT' ? 'This folder is gone.' : `Hermes could not read this folder (${str(raw.error)}).`);
     return parseListing(raw, folder);
   }
@@ -944,7 +989,8 @@ export class DashboardClient implements Gateway {
   async readFile(sessionId: string, rel: string): Promise<FileContent> {
     const path = await this.filePath(sessionId, rel);
     const content = parseFileText(
-      await this.fsRequest(`/api/fs/read-text?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`),
+      // Hermes checks the chat is the profile's own (`_fs_owned_session`), so a bound chat names it (D150).
+      await this.fsRequest(await this.sessionRoute(sessionId, `/api/fs/read-text?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`)),
     );
     if (!content) throw new HermesError('Hermes sent this file in a shape Pocketgate does not know.');
     return content;
@@ -952,7 +998,9 @@ export class DashboardClient implements Gateway {
 
   async fileDataUrl(sessionId: string, rel: string): Promise<string> {
     const path = await this.filePath(sessionId, rel);
-    const url = str(obj(await this.fsRequest(`/api/fs/read-data-url?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`)).dataUrl);
+    const url = str(
+      obj(await this.fsRequest(await this.sessionRoute(sessionId, `/api/fs/read-data-url?path=${encodeURIComponent(path)}&session_id=${encodeURIComponent(sessionId)}`))).dataUrl,
+    );
     if (!url || !/^data:[\w.+-]+\/[\w.+-]+(;[\w.+-]+=[\w.+-]+)*;base64,/.test(url)) throw new HermesError('Hermes did not send this file.');
     return url;
   }
@@ -1080,6 +1128,92 @@ export class DashboardClient implements Gateway {
     return parseProfileRoster(list, active, totals);
   }
 
+  /**
+   * The agents (1.4, D150): socket `profiles.list`, whose rows carry each profile's ongoing chat;
+   * REST `/api/profiles` does not. The dashboard's own profile is read from `/api/profiles/active`;
+   * when that read fails, the last one this client read stands, and with none it fails rather than
+   * guess which agent's chats need no profile named.
+   */
+  async agents(): Promise<AgentRoster> {
+    const socket = await this.connection();
+    const [list, active] = await Promise.all([
+      socket.call('profiles.list', {}).catch((e: unknown) => {
+        if (e instanceof RpcError && e.code === -32601) throw new HermesError(AGENTS_UNAVAILABLE);
+        throw e;
+      }),
+      this.request('GET', '/api/profiles/active').then(
+        (body) => str(obj(body).current)?.trim() || null,
+        () => null,
+      ),
+    ]);
+    if (active) this.homeProfile = active;
+    if (!this.homeProfile) throw new HermesError(AGENTS_HOME_UNKNOWN);
+    const roster = parseAgentRoster(list, this.homeProfile);
+    // A home the roster does not list (`current` falls back to 'custom', hermes_cli/web_routers/profiles.py)
+    // marks no agent as home, so every chat would name a profile: fail rather than guess.
+    if (!roster.agents.some((a) => a.isHome)) throw new HermesError(AGENTS_HOME_UNKNOWN);
+    return roster;
+  }
+
+  /**
+   * The agent's ongoing chat, as Hermes's own client finds or makes it
+   * (tui_gateway/hosted_room_server_rpc.py): the roster's id; else `session.list` by its title,
+   * hidden rows included; else `session.create` with that title, hidden and following the profile's
+   * config. Every later call for the chat names the agent's profile (D150).
+   *
+   * Only a gateway without the lookup (-32601) goes straight to create; any other refusal is shown,
+   * because a legacy dashboard's create is lazy and titles there are not unique
+   * (tui_gateway/methods_session.py), so a create after a failed lookup could make a second chat.
+   * A chat this client made is remembered per profile, and two opens at once share one request.
+   */
+  openAgentChat(agent: Agent): Promise<string> {
+    if (!agent.reachable) return Promise.reject(new HermesError(AGENT_NOT_SERVED));
+    const profile = agent.isHome ? null : agent.name;
+    if (agent.chat) {
+      const id = agent.chat.id;
+      return this.chatProfiles.ready.then(() => {
+        this.chatProfiles.bind(id, profile);
+        return id;
+      });
+    }
+    const pending = this.agentOpens.get(agent.name);
+    if (pending) return pending;
+    const opening = this.findOrMakeAgentChat(agent.name, profile).finally(() => this.agentOpens.delete(agent.name));
+    this.agentOpens.set(agent.name, opening);
+    return opening;
+  }
+
+  agentOf(sessionId: string): string | null {
+    return this.chatProfiles.profileOf(sessionId);
+  }
+
+  private async findOrMakeAgentChat(name: string, profile: string | null): Promise<string> {
+    const socket = await this.connection();
+    const named = profile ? { profile } : {};
+    // A chat this client made is reused only while it is still unsaved (Hermes's lazy create has no row to find yet);
+    // once saved, or deleted, the lookup finds the current one (Codex on PR 58).
+    const made = this.agentChatsMade.get(name);
+    if (made && !this.unsaved.has(made)) this.agentChatsMade.delete(name);
+    let id: string | null = made && this.unsaved.has(made) ? made : null;
+    if (!id) {
+      try {
+        id = canonicalChatId(await socket.call('session.list', { ...named, title: CANONICAL_CHAT_TITLE, include_hidden: true }));
+      } catch (e) {
+        // Only a gateway without the lookup goes on to make the chat; any other refusal could hide one that exists.
+        if (!(e instanceof RpcError) || e.code !== -32601) throw e;
+      }
+    }
+    if (!id) {
+      const created = obj(await socket.call('session.create', { ...named, title: CANONICAL_CHAT_TITLE, hidden: true, follow_profile_config: true }));
+      id = str(created.stored_session_id) ?? str(created.session_id) ?? null;
+      if (!id) throw new HermesError('The gateway made the agent’s chat but did not say which it is. Open Agents again.');
+      this.unsaved.add(id);
+      this.agentChatsMade.set(name, id);
+    }
+    this.chatProfiles.bind(id, profile);
+    return id;
+  }
+
   async locateTurn(sessionId: string, target: EditTarget, text: string): Promise<TurnAddress | null> {
     return locateTurn(await this.branchRows(sessionId), target, text);
   }
@@ -1100,7 +1234,7 @@ export class DashboardClient implements Gateway {
     for (let offset = 0; offset < page * 40; offset += page) {
       const body = await this.request(
         'GET',
-        `/api/sessions/${encodeURIComponent(sessionId)}/messages?include_compacted=true&order=oldest&inline_images=false&limit=${page}&offset=${offset}`,
+        await this.sessionRoute(sessionId, `/api/sessions/${encodeURIComponent(sessionId)}/messages?include_compacted=true&order=oldest&inline_images=false&limit=${page}&offset=${offset}`),
       );
       const got = parseTranscriptRows(body);
       rows.push(...got);
@@ -1119,9 +1253,10 @@ export class DashboardClient implements Gateway {
     const stored = str(body.stored_session_id);
     const runtime = str(body.session_id);
     if (!stored || !runtime) throw new HermesError('The gateway did not say which chat it made. Pull to refresh the chat list.');
-    this.runtimeIds.set(stored, runtime);
+    this.chatProfiles.inherit(stored, sessionId);
+    this.setRuntime(stored, runtime);
     this.noteCwd(stored, socket, body);
-    return { sessionId: stored, title: str(body.title) ?? 'Edited chat' };
+    return { sessionId: stored, title: shownTitle(str(body.title)) ?? 'Edited chat' };
   }
 
   /**
@@ -1168,6 +1303,8 @@ export class DashboardClient implements Gateway {
     }
     const child = branchReceipt(body);
     if (!child) throw new HermesError('The gateway did not say which chat it made. Pull to refresh the chat list.');
+    // The branch is made in the chat's own profile, so its frames name that profile too (D150).
+    this.chatProfiles.inherit(child, storedId);
     const receipt = obj(body);
     if (typeof receipt.revision === 'number' && Number.isInteger(receipt.revision)) this.revisions.set(runtimeId, receipt.revision);
     // Hermes attached the new chat to this socket. A resume reads its title, folder and fences, as a send would.
@@ -1176,9 +1313,9 @@ export class DashboardClient implements Gateway {
       const resumed = obj(await socket.call('session.resume', { session_id: child, omit_messages: true }));
       this.noteCwd(child, socket, resumed);
       const id = str(resumed.session_id) ?? child;
-      this.runtimeIds.set(child, id);
+      this.setRuntime(child, id);
       this.noteSnapshot(socket, id, resumed);
-      title = str(obj(resumed.info).title) ?? title;
+      title = shownTitle(str(obj(resumed.info).title)) ?? title;
     } catch {
       // Any failure here (a refusal, a timeout, a dropped connection) still leaves the chat made:
       // opening it beats an error the person would answer by tapping again into a duplicate.
@@ -1219,7 +1356,7 @@ export class DashboardClient implements Gateway {
 
   async exportSession(sessionId: string): Promise<string> {
     try {
-      const body = await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}/export`);
+      const body = await this.request('GET', await this.sessionRoute(sessionId, `/api/sessions/${encodeURIComponent(sessionId)}/export`));
       return JSON.stringify(body, null, 2);
     } catch (e) {
       // FastAPI's own answer for a route it does not have is exactly "Not Found"; a missing chat says "Session not found".
@@ -1233,7 +1370,7 @@ export class DashboardClient implements Gateway {
   async getMessages(sessionId: string): Promise<HistoryMessage[]> {
     let body: Record<string, unknown>;
     try {
-      body = obj(await this.request('GET', `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false`));
+      body = obj(await this.request('GET', await this.sessionRoute(sessionId, `/api/sessions/${encodeURIComponent(sessionId)}/messages?inline_images=false`)));
     } catch (e) {
       // Hermes stores no row for a new chat until its first message, so the read 404s.
       if (this.unsaved.has(sessionId) && e instanceof HermesError && e.status === 404) return [];
@@ -1256,6 +1393,8 @@ export class DashboardClient implements Gateway {
   private connection(): Promise<RpcSocket> {
     // A closed client never opens another socket: a call after a switch or sign-out fails instead.
     if (this.disposed) return Promise.reject(new HermesError(DISPOSED_MESSAGE));
+    // No frame goes before the saved chat bindings are read: one for another agent's chat would reach the home profile (D150).
+    if (!this.chatProfiles.isLoaded) return this.chatProfiles.ready.then(() => this.connection());
     if (this.socket && !this.socket.closed) return Promise.resolve(this.socket);
     if (this.connecting) return this.connecting;
     this.connecting = this.socketUrl().then(
@@ -1264,7 +1403,7 @@ export class DashboardClient implements Gateway {
           this.connecting = null;
           throw new HermesError(DISPOSED_MESSAGE);
         }
-        const socket = new RpcSocket(this.options.openSocket(url), this.options.timers);
+        const socket = new RpcSocket(this.options.openSocket(url), this.options.timers, (params) => this.chatProfiles.scope(params));
         return socket.ready.then(
           () => {
             this.connecting = null;
@@ -1309,6 +1448,7 @@ export class DashboardClient implements Gateway {
   /** Close the socket. Called when the person switches gateways or signs out. */
   dispose(): void {
     this.disposed = true;
+    this.chatProfiles.dispose();
     this.socket?.close();
     this.socket = null;
   }
@@ -1477,7 +1617,7 @@ export class DashboardClient implements Gateway {
       const sessionId = str(o.session_key);
       const runtimeId = str(o.id);
       if (!sessionId || o.status === 'idle') continue;
-      if (runtimeId) this.runtimeIds.set(sessionId, runtimeId);
+      if (runtimeId) this.setRuntime(sessionId, runtimeId);
       out.push({ sessionId, waiting: o.status === 'waiting' });
     }
     return out;
@@ -1490,7 +1630,7 @@ export class DashboardClient implements Gateway {
     const resumed = obj(await socket.call('session.resume', { session_id: storedId, omit_messages: true }));
     this.noteCwd(storedId, socket, resumed);
     const id = str(resumed.session_id) ?? storedId;
-    this.runtimeIds.set(storedId, id);
+    this.setRuntime(storedId, id);
     this.noteSnapshot(socket, id, resumed);
     return id;
   }
@@ -1709,7 +1849,7 @@ export class DashboardClient implements Gateway {
         const revision = typeof todoState.revision === 'number' ? todoState.revision : 0;
         onEvent({ type: 'todo.updated', todos: parseTodos(todoState.todos), revision, snapshot: true });
       }
-      this.runtimeIds.set(storedId, runtimeId);
+      this.setRuntime(storedId, runtimeId);
       this.noteSnapshot(socket, runtimeId, resumed);
       if (!submit) {
         // Attaching: anything to watch? An idle session with nothing open ends here.
@@ -1895,7 +2035,7 @@ export class DashboardClient implements Gateway {
         if (caughtUp.runtimeId !== runtimeId) {
           // Re-attached under a new runtime id: events before it are lost, so the transcript is the record.
           runtimeId = caughtUp.runtimeId;
-          this.runtimeIds.set(storedId, runtimeId);
+          this.setRuntime(storedId, runtimeId);
           lastSeq = 0;
           stale = true;
         }

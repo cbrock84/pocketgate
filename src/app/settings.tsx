@@ -501,7 +501,7 @@ function ProfilesSection({ gateway, name }: { gateway: Gateway; name: string }) 
   return (
     <Section
       title={`Profiles on ${name}`}
-      footer="Chats shows the chats of the profile marked Shown in Chats. Chats in other profiles stay on your gateway; opening them from Pocketgate is planned."
+      footer="Chats shows the chats of the profile marked Shown in Chats. Each profile’s own chat opens from Agents, in the Chats menu."
     >
       <View style={styles.card}>
         {roster.profiles.map((p, i) => {

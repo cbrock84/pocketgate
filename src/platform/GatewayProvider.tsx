@@ -14,6 +14,7 @@ import { startBackgroundResync } from '../core/resyncTimer';
 import { DemoGateway } from '../core/demoGateway';
 import { socketHeaders, withAccess, type GatewayAccess } from '../core/gatewayAccess';
 import type { Gateway } from '../core/gateway';
+import type { ChatProfileStore } from '../core/chatProfiles';
 import {
   activeGateway,
   addressTakenBy,
@@ -51,6 +52,7 @@ import { draftStoreFor } from './draftStore';
 import { marksStoreFor } from './marksStore';
 import { seenStoreFor } from './seenStore';
 import { startStoreFor } from './startStore';
+import { chatProfileStoreFor } from './chatProfileStore';
 import { deleteBook, forgetGatewayData, loadBook, saveBook } from './profileStore';
 import { clearPendingQuick } from './quickActions';
 
@@ -96,18 +98,23 @@ export const pkce: PkceTools = {
 };
 
 /** `onRenew` receives a signed-in gateway's rotated tokens so they can be saved. */
-export function gatewayFor(saved: Omit<SavedGateway, 'id' | 'name'>, onRenew?: (tokens: DashboardTokens) => void): Gateway {
+/** `chatProfiles` keeps which agent each chat belongs to (D150), for the gateway in use; a connection test needs none. */
+export function gatewayFor(
+  saved: Omit<SavedGateway, 'id' | 'name'>,
+  onRenew?: (tokens: DashboardTokens) => void,
+  chatProfiles?: ChatProfileStore,
+): Gateway {
   const fetch = fetchFor(saved.baseUrl, saved.access);
   const openSocket = openSocketFor(saved.baseUrl, saved.access);
   if (saved.transport === 'api') return new HermesClient({ baseUrl: saved.baseUrl, apiKey: saved.secret, fetch });
-  if (!saved.login) return new DashboardClient({ baseUrl: saved.baseUrl, token: saved.secret, fetch, openSocket });
+  if (!saved.login) return new DashboardClient({ baseUrl: saved.baseUrl, token: saved.secret, fetch, openSocket, chatProfiles });
   const login = new DashboardLogin({
     baseUrl: saved.baseUrl,
     fetch,
     tokens: { accessToken: saved.secret, refreshToken: saved.login.refreshToken, provider: saved.login.provider },
     onRenew,
   });
-  return new DashboardClient({ baseUrl: saved.baseUrl, login, fetch, openSocket });
+  return new DashboardClient({ baseUrl: saved.baseUrl, login, fetch, openSocket, chatProfiles });
 }
 
 export type Profile = { mode: 'hermes'; gateway: SavedGateway } | { mode: 'demo' };
@@ -190,10 +197,15 @@ function openFor(book: GatewayBook, renew: (id: string, tokens: DashboardTokens,
   // cannot write over a newer sign-in.
   // The same set identifies this client to the switch, so a closed client's late renewal is not taken for it.
   const held = new Set(saved.login ? [saved.login.refreshToken] : []);
-  const gateway = gatewayFor(saved, (tokens) => {
-    held.add(tokens.refreshToken);
-    renew(saved.id, tokens, held);
-  });
+  const gateway = gatewayFor(
+    saved,
+    (tokens) => {
+      held.add(tokens.refreshToken);
+      renew(saved.id, tokens, held);
+    },
+    // Which agent each chat belongs to (D150), kept per gateway; Forget gateway removes it.
+    chatProfileStoreFor(saved.id),
+  );
   return { target: saved, gateway, held, chats: new ChatStore(
       gateway,
       draftStoreFor(saved.id),

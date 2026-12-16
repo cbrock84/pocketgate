@@ -91,6 +91,21 @@ describe('ChatStore edit and resend (D75)', () => {
     expect(forks).toBe(0);
   });
 
+  it('makes the new chat for an edited first message like the chat it came from, so it stays with that chat’s agent (D150)', async () => {
+    const demo = new DemoGateway({ stepMs: 0 });
+    const store = new ChatStore(demo);
+    const id = await chatWithTurns(demo);
+    await store.load(id);
+    const calls: unknown[][] = [];
+    const create = demo.createSession.bind(demo);
+    demo.createSession = (...args: Parameters<DemoGateway['createSession']>) => {
+      calls.push(args);
+      return create(...args);
+    };
+    await store.editAsNewChat(id, userItem(store, id, 'one'), 'one, edited');
+    expect(calls).toEqual([[undefined, id]]);
+  });
+
   it('refuses while a reply is running, and refuses an empty edit', async () => {
     const demo = new DemoGateway({ stepMs: 0 });
     const store = new ChatStore(demo);

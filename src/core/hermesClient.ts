@@ -14,6 +14,7 @@
  * readable stream on iOS and Android; tests pass a fake.
  */
 
+import { shownTitle } from './agents';
 import { toChatEvent, type ApprovalChoice, type ApprovalRequest, type ChatEvent, type TerminalStatus } from './events';
 import { tailnetUnreachable } from './tailnet';
 import { usableFolder } from './chatFiles';
@@ -124,7 +125,8 @@ export function toSessionSummary(raw: unknown): SessionSummary | null {
   if (!id) return null;
   const summary: SessionSummary = {
     id,
-    title: str(o.title),
+    // An agent's ongoing chat shows as the agent's name, never its wire title (D150).
+    title: shownTitle(str(o.title)),
     preview: str(o.preview),
     lastActive: num(o.last_active) ?? num(o.started_at),
     messageCount: num(o.message_count),
