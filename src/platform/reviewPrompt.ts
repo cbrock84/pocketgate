@@ -122,9 +122,12 @@ export function useReviewPrompt(): void {
     });
   }, [chats, demo]);
 
-  // Ask on coming back to the app, if it opens on the chats list. Control
-  // Center, a permission dialog or the store sheet itself only make the app
-  // inactive; only a real return from the background counts.
+  // Ask on coming back to the app, if it opens on the chats list. On iOS,
+  // Control Center, a permission dialog or the store sheet only make the app
+  // inactive, so only a real return from the background counts. On Android the
+  // Play sheet and some system dialogs report background too; that can't ask
+  // twice (markAsked is saved before the sheet), but a dialog can count as a
+  // return.
   useEffect(() => {
     if (!chats) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
