@@ -27,8 +27,8 @@ Allowed phrases that keep the banned words: "API server" (Hermes's own name for
 its Basic mode), "no Pocketgate server", "ntfy server", "speech server", and
 "host name" in address errors.
 
-Profiles appear as "agents" by name (D149: owner card pending, built on its
-recommendation, Agent). Settings still says "Profiles" for the read-only roster
+Profiles appear as "agents" by name (D149: owner chose Agent on 2026-12-17).
+Settings still says "Profiles" for the read-only roster
 of a gateway's configuration (D116). Hermes's wire title for a profile's ongoing
 chat is the one place the banned word appears in code, as a whole literal that
 is never shown (D150).
