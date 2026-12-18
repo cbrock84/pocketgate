@@ -27,4 +27,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install fastapi httpx pytest
-      - run: python -m pytest -q plugins/hermes/tests
+      - run: python -m pytest -q plugins/hermes/tests gate/tests
