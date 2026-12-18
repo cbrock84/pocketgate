@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gate">
+<meta name="theme-color" content="#14112A">
+<title>Pocketgate gate</title>
+<style>
+:root{color-scheme:dark;--bg:#14112A;--card:#1f1a3d;--line:#352e63;--ink:#F3F0FF;--soft:#b9b2e3;--vio:#9C8CFF;--amb:#FFB547;--red:#ff7a7a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif;padding:max(20px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom));-webkit-user-select:none;user-select:none}
+h1{font-size:24px;margin:0 0 4px}
+.sub{color:var(--soft);font-size:14px;margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+.top{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--soft)}
+.top b{color:var(--amb)}
+pre{background:#0c0a1c;border-radius:10px;padding:12px;margin:12px 0;font:14px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text;max-height:40vh;overflow:auto}
+.where{font-size:13px;color:var(--soft);overflow-wrap:anywhere}
+.row{display:flex;gap:10px;margin-top:14px}
+button{flex:1;min-height:52px;border-radius:14px;border:0;font:600 16px system-ui,sans-serif;color:var(--ink);position:relative;overflow:hidden;touch-action:none}
+.deny{background:#2c2650}
+.allow{background:#3a3170}
+.allow i{position:absolute;inset:0;width:0;background:var(--vio);opacity:.55}
+.allow span{position:relative}
+button:focus-visible{outline:3px solid var(--amb);outline-offset:2px}
+.empty{color:var(--soft);text-align:center;padding:48px 8px}
+.err{color:var(--red);font-size:14px}
+input{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--line);background:#0c0a1c;color:var(--ink);font-size:16px;padding:0 12px}
+@media (prefers-reduced-motion:reduce){.allow i{transition:none!important}}
+</style>
+</head>
+<body>
+<h1>Gate</h1>
+<p class="sub" id="status">Connecting</p>
+<main id="list"></main>
+<script>
+{
+const HOLD = 600;
+let token = null;
+try {
+  const m = location.hash.match(/t=([A-Za-z0-9_-]+)/);
+  if (m) { localStorage.setItem("pg-gate-token", m[1]); history.replaceState(null, "", location.pathname); }
+  token = localStorage.getItem("pg-gate-token");
+} catch (e) {}
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const seen = new Set();
+let shown = null;
+
+function askToken() {
+  $("status").textContent = "Paste the link the gate printed, or its token.";
+  $("list").innerHTML = '<div class="card"><input id="tok" placeholder="Token" autocomplete="off"><div class="row"><button class="allow" id="save"><span>Save</span></button></div></div>';
+  $("save").onclick = () => {
+    const v = $("tok").value.trim().replace(/^.*#t=/, "");
+    if (v) { try { localStorage.setItem("pg-gate-token", v); } catch (e) {} token = v; poll(); }
+  };
+}
+
+async function api(method, path, body) {
+  const r = await fetch(path, {method, headers: {"Authorization": "Bearer " + token, "Content-Type": "application/json"}, body: body ? JSON.stringify(body) : undefined, cache: "no-store"});
+  if (r.status === 401) { token = null; try { localStorage.removeItem("pg-gate-token"); } catch (e) {} throw new Error("auth"); }
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+
+function render(items) {
+  const key = items.map(i => i.id).join();
+  if (key === shown) return;
+  shown = key;
+  $("status").textContent = items.length ? (items.length === 1 ? "1 request waits for you" : items.length + " requests wait for you") : "Nothing waits for you";
+  if (!items.length) { $("list").innerHTML = '<p class="empty">When an agent asks for permission, it shows up here.</p>'; return; }
+  $("list").innerHTML = items.map(i => `
+    <section class="card" data-id="${esc(i.id)}">
+      <div class="top"><b>${esc(i.source)}</b><span>${esc(i.tool)}</span></div>
+      <pre>${esc(i.summary || "(no details)")}</pre>
+      <div class="where">${i.cwd ? "In " + esc(i.cwd) : ""}${i.session ? " · session " + esc(i.session.slice(0, 8)) : ""}</div>
+      <div class="row">
+        <button class="deny" data-act="deny">Deny</button>
+        <button class="allow" data-act="allow" aria-label="Hold to allow once"><i></i><span>Hold to allow</span></button>
+      </div>
+    </section>`).join("");
+  for (const i of items) if (!seen.has(i.id)) { seen.add(i.id); try { navigator.vibrate && navigator.vibrate(30); } catch (e) {} }
+}
+
+async function decide(id, decision) {
+  try { await api("POST", `/v1/requests/${encodeURIComponent(id)}/decision`, {decision}); } catch (e) { $("status").innerHTML = '<span class="err">Could not send. Try again.</span>'; }
+  shown = null; poll();
+}
+
+$("list").addEventListener("click", e => {
+  const b = e.target.closest("button[data-act=deny]");
+  if (b) decide(b.closest(".card").dataset.id, "deny");
+});
+
+let holdTimer = null, fill = null;
+function startHold(e) {
+  const b = e.target.closest("button[data-act=allow]");
+  if (!b) return;
+  e.preventDefault();
+  fill = b.querySelector("i");
+  fill.style.transition = `width ${HOLD}ms linear`; fill.style.width = "100%";
+  const id = b.closest(".card").dataset.id;
+  holdTimer = setTimeout(() => { holdTimer = null; try { navigator.vibrate && navigator.vibrate(60); } catch (e) {} decide(id, "allow"); }, HOLD);
+}
+function endHold() {
+  if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+  if (fill) { fill.style.transition = "width 150ms"; fill.style.width = "0"; fill = null; }
+}
+$("list").addEventListener("pointerdown", startHold);
+for (const ev of ["pointerup", "pointercancel", "pointerleave"]) $("list").addEventListener(ev, endHold);
+$("list").addEventListener("keydown", e => {
+  const b = e.target.closest("button[data-act=allow]");
+  if (b && (e.key === "Enter" || e.key === " ") && !e.repeat) startHold(e);
+});
+$("list").addEventListener("keyup", endHold);
+
+let timer = null;
+async function poll() {
+  clearTimeout(timer);
+  if (!token) return askToken();
+  try {
+    if (!holdTimer) render((await api("GET", "/v1/requests")).requests);
+  } catch (e) {
+    if (!token) return askToken();
+    $("status").innerHTML = '<span class="err">Cannot reach the gate. Retrying.</span>';
+    shown = null;
+  }
+  timer = setTimeout(poll, document.hidden ? 10000 : 2000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+poll();
+}
+</script>
+</body>
+</html>

@@ -14,7 +14,7 @@
 
 **Pocketgate** is a free, open-source iOS and Android client for a [Hermes Agent](https://hermes-agent.nousresearch.com/) gateway that you run. Watch each step as your agent works, and approve risky commands with a deliberate hold. There is no Pocketgate account, backend, analytics, or relay: the app talks only to your server, over HTTPS.
 
-Pocketgate is an independent project from Chris Brock LLC. It is not affiliated with or endorsed by Nous Research.
+Pocketgate is an independent project from Chris Brock LLC. It is not affiliated with or endorsed by Nous Research. **An official app from Nous Research exists** ([Hermes Mobile](https://hermesagent.com/mobile), iOS 26 and later); Pocketgate is independent and stays free, open source, account-free and relay-free, and runs on iOS 16.4 and later (D151).
 
 > **Status:** live on the [App Store](https://apps.apple.com/us/app/pocketgate-ai-agent-client/id6841056278) for iPhone and iPad (since 2026-12-08) and on [Google Play](https://play.google.com/store/apps/details?id=com.chrisbrockllc.pocketgate) for Android (since 2026-12-16). Android has been checked on an emulator, not yet on a physical device.
 
@@ -34,6 +34,8 @@ Pocketgate is an independent project from Chris Brock LLC. It is not affiliated 
 - **Several gateways.** Add, switch, rename, and forget servers (D10).
 - **Dashboard first.** Uses the Hermes dashboard when available (search, resumable sessions), the API server otherwise (D11). It never touches the dashboard's admin screens.
 - **Markdown replies**, a Stop button, and **demo mode** with scripted chats, a tool call, and an approval.
+
+**New: the gate (spike).** Approve Claude Code's permission requests from your phone, with no relay and no account. See [gate/README.md](gate/README.md).
 
 What's next is on the [roadmap](https://chrisbrockllc.com/pocketgate/roadmap) (source: [docs/roadmap.json](docs/roadmap.json)); what shipped is in [CHANGELOG.md](CHANGELOG.md).
 
