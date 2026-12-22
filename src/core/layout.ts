@@ -87,3 +87,27 @@ export function stillFollowing(following: boolean, nearBottom: boolean, readerSc
   if (nearBottom) return true;
   return readerScrolling ? false : following;
 }
+
+/** Narrowest a table column is drawn, so a short heading still reads. */
+export const TABLE_MIN_COLUMN = 56;
+
+/**
+ * Column widths that fit a table into the bubble when it is only a little too
+ * wide, so a last heading is not cut off mid-word (audit of 1.2: "Statu").
+ * Wider columns give up space first and cells wrap. A table much wider than
+ * the bubble keeps its widths and scrolls sideways, as before.
+ */
+export function fitTableColumns(widths: readonly number[], available: number, maxOverflow = 1.4): number[] {
+  const total = widths.reduce((a, b) => a + b, 0);
+  if (available <= 0 || total <= available || total > available * maxOverflow) return [...widths];
+  const floor = widths.map((w) => Math.min(w, TABLE_MIN_COLUMN));
+  const floorTotal = floor.reduce((a, b) => a + b, 0);
+  if (floorTotal > available) return [...widths];
+  // Shrink only the part of each column above its floor, all by the same share.
+  const spare = total - floorTotal;
+  const share = (available - floorTotal) / spare;
+  return widths.map((w, i) => Math.floor(floor[i]! + (w - floor[i]!) * share));
+}
+
+/** The welcome screen's column on a wide window: a phone's width, centered. */
+export const WELCOME_WIDTH = 460;
