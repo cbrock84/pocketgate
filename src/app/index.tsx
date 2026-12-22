@@ -8,11 +8,15 @@ import { activeGateway, bookIsFull, GATEWAY_LIMIT_MESSAGE, hostOf } from '../cor
 import { useGatewayContext } from '../platform/GatewayProvider';
 import { Button } from '../ui/Button';
 import { GateGlyph } from '../ui/GateGlyph';
+import { useLayout } from '../ui/useLayout';
+import { WELCOME_WIDTH } from '../core/layout';
 import { themed, useTheme, font, largeTitle, radius } from '../ui/theme';
 
 export default function Welcome() {
   const styles = useStyles();
   const t = useTheme();
+  // A wide window (iPad, a rotated large phone) gets one centered column instead of a phone layout stretched edge to edge.
+  const wide = useLayout().cardSheet;
   const { state, book, switchTo, enterDemo, retryLoad, startOver, openProblem } = useGatewayContext();
   const [error, setError] = useState<string | null>(null);
   const [startOverError, setStartOverError] = useState<string | null>(null);
@@ -76,8 +80,8 @@ export default function Welcome() {
   return (
     <SafeAreaView style={styles.safe}>
       {/* Scrolls, so several saved gateways or large text never push the buttons off a small screen. */}
-      <ScrollView contentContainerStyle={styles.screen} alwaysBounceVertical={false}>
-      <View style={styles.body}>
+      <ScrollView contentContainerStyle={[styles.screen, wide && styles.screenWide]} alwaysBounceVertical={false}>
+      <View style={[styles.body, wide && styles.bodyWide]}>
         <GateGlyph size={56} />
         <Text accessibilityRole="header" style={styles.title}>
           Pocketgate
@@ -88,7 +92,7 @@ export default function Welcome() {
           There is no Pocketgate account and no Pocketgate server.
         </Text>
       </View>
-      <View style={styles.actions}>
+      <View style={[styles.actions, wide && styles.column]}>
         {book.gateways.map((g) => (
           <Pressable
             key={g.id}
@@ -146,6 +150,9 @@ const useStyles = themed((t) =>
   safe: { flex: 1, backgroundColor: t.bg },
   screen: { flexGrow: 1, padding: 24, gap: 32, justifyContent: 'space-between' },
   body: { marginTop: 56, gap: 10 },
+  screenWide: { justifyContent: 'center', gap: 40 },
+  column: { width: '100%', maxWidth: WELCOME_WIDTH, alignSelf: 'center' },
+  bodyWide: { width: '100%', maxWidth: WELCOME_WIDTH, alignSelf: 'center', marginTop: 0 },
   lockedScreen: { justifyContent: 'center', gap: 16 },
   lockedTitle: { fontFamily: font.bold, fontSize: 22, lineHeight: 28, color: t.text },
   error: { fontSize: 14, lineHeight: 20, color: t.error, textAlign: 'center' },

@@ -87,3 +87,36 @@ export function stillFollowing(following: boolean, nearBottom: boolean, readerSc
   if (nearBottom) return true;
   return readerScrolling ? false : following;
 }
+
+/** Narrowest a table column is drawn, so a short heading still reads. */
+export const TABLE_MIN_COLUMN = 56;
+
+/**
+ * Column widths that fit a table into the bubble when it is only a little too
+ * wide, so a last heading is not cut off (audit of 1.2: "Statu"). Wider
+ * columns give up space first and cells wrap between words, never inside
+ * one: no column goes below its `floors` entry, the width of its longest
+ * word. A table whose words alone do not fit (many columns, long paths)
+ * keeps its widths and scrolls sideways, as before. A table narrower
+ * than the bubble gets its last column widened to the edge, so the heading
+ * band spans the table.
+ */
+export function fitTableColumns(
+  widths: readonly number[],
+  available: number,
+  floors: readonly number[] = [],
+): number[] {
+  const total = widths.reduce((a, b) => a + b, 0);
+  if (available <= 0 || widths.length === 0) return [...widths];
+  if (total <= available) return widths.map((w, i) => (i === widths.length - 1 ? w + (available - total) : w));
+  const floor = widths.map((w, i) => Math.min(w, Math.max(TABLE_MIN_COLUMN, floors[i] ?? 0)));
+  const floorTotal = floor.reduce((a, b) => a + b, 0);
+  if (floorTotal > available) return [...widths];
+  // Shrink only the part of each column above its floor, all by the same share.
+  const spare = total - floorTotal;
+  const share = (available - floorTotal) / spare;
+  return widths.map((w, i) => Math.floor(floor[i]! + (w - floor[i]!) * share));
+}
+
+/** The welcome screen's column on a wide window: a phone's width, centered. */
+export const WELCOME_WIDTH = 460;

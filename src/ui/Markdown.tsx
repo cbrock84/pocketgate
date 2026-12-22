@@ -4,6 +4,7 @@ import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View
 
 import { linkPrompt, plainText, reviewLink, type LinkReview } from '../core/linkReview';
 import { isSafeLink, parseMarkdown, tableToTsv, type Align, type Block, type Inline } from '../core/markdown';
+import { fitTableColumns } from '../core/layout';
 import { looksLikeDiff, parseDiffShown } from '../core/diffs';
 import { pageFromCode } from '../core/sealedPage';
 import { isDiagramLang } from '../core/diagramInfo';
@@ -143,8 +144,21 @@ type Table = Extract<Block, { type: 'table' }>;
 function columnWidths(table: Table, charWidth: number): number[] {
   const len = (nodes: Inline[]): number => nodes.reduce<number>((n, node) => n + ('text' in node ? node.text.length : len(node.children)), 0);
   return table.header.map((h, c) => {
-    const longest = Math.max(len(h), ...table.rows.map((r) => len(r[c] ?? [])));
-    return Math.min(260, Math.max(56, Math.ceil(longest * charWidth) + 24));
+    // Headings are bold, so they run about a tenth wider than body text.
+    const longest = Math.max(len(h) * 1.1, ...table.rows.map((r) => len(r[c] ?? [])));
+    // 24 of padding plus 8 of slack: short words of wide letters ("Name") run past the average glyph.
+    return Math.min(260, Math.max(56, Math.ceil(longest * charWidth) + 32));
+  });
+}
+
+/** Each column's longest single word, as a width: fitting never goes below it, so no word breaks. */
+function wordFloors(table: Table, charWidth: number): number[] {
+  const text = (nodes: Inline[]): string => nodes.map((node) => ('text' in node ? node.text : text(node.children))).join('');
+  const longestWord = (nodes: Inline[]) => Math.max(0, ...text(nodes).split(/\s+/).map((w) => w.length));
+  return table.header.map((h, c) => {
+    // Bold headings run a tenth wider; the same slack as columnWidths, since a word split in two is the thing to avoid.
+    const word = Math.max(longestWord(h) * 1.1, ...table.rows.map((r) => longestWord(r[c] ?? [])));
+    return Math.ceil(word * charWidth) + 32;
   });
 }
 
@@ -165,7 +179,11 @@ function TableView({ table }: { table: Table }) {
     return () => clearTimeout(timer);
   }, [copied]);
   const cellText = { fontSize: Math.round(m.body * 0.9), lineHeight: Math.round(m.body * 0.9 * 1.4) };
-  const widths = useMemo(() => columnWidths(table, cellText.fontSize * 0.56), [table, cellText.fontSize]);
+  const [available, setAvailable] = useState(0);
+  const widths = useMemo(
+    () => fitTableColumns(columnWidths(table, cellText.fontSize * 0.56), available, wordFloors(table, cellText.fontSize * 0.56)),
+    [table, cellText.fontSize, available],
+  );
   const row = (cells: Inline[][], header: boolean, key: number) => (
     <View key={key} style={[styles.tableRow, header && styles.tableHead, !header && key % 2 === 0 && styles.tableStripe]}>
       {cells.map((cell, c) => (
@@ -178,7 +196,7 @@ function TableView({ table }: { table: Table }) {
     </View>
   );
   return (
-    <View style={styles.table}>
+    <View style={styles.table} onLayout={(e) => setAvailable(Math.floor(e.nativeEvent.layout.width) - 2)}>
       <ScrollView horizontal showsHorizontalScrollIndicator style={styles.codeScroll}>
         <View>
           {row(table.header, true, -1)}

@@ -35,8 +35,27 @@ import { parseCronJobs, parseStatus, parseSystemStats, parseUsage, type ServerSo
 
 const GiB = 1024 ** 3;
 
+/**
+ * The demo machine's disk, shared by the Gateway screen and the scripted chat,
+ * so the two never disagree: the chat's `df` reads it and its cleanup frees space here.
+ */
+export interface DemoDisk {
+  totalGiB: number;
+  usedGiB: number;
+}
+
+/** The demo's starting disk: full enough that a cleanup makes sense, not so full that it alarms. */
+export function newDemoDisk(): DemoDisk {
+  return { totalGiB: 100, usedGiB: 82 };
+}
+
+/** Whole percent used, as `df` rounds it. */
+export function diskPercent(disk: DemoDisk): number {
+  return Math.round((disk.usedGiB / disk.totalGiB) * 100);
+}
+
 /** `now` returns Unix seconds, like DemoGateway's clock. */
-export function demoServer(now: () => number): ServerSource {
+export function demoServer(now: () => number, disk: DemoDisk = newDemoDisk()): ServerSource {
   let tick = 0;
   const jobs = demoJobs(now);
   return {
@@ -50,7 +69,7 @@ export function demoServer(now: () => number): ServerSource {
         cpu_percent: 12 + 6 * Math.sin(tick / 2) + (tick % 3),
         load_avg: [0.31, 0.28, 0.25],
         memory: { total: 8 * GiB, used: 1.9 * GiB, available: 6.1 * GiB, percent: 23.8 },
-        disk: { total: 100 * GiB, used: 36 * GiB, free: 64 * GiB, percent: 36 },
+        disk: { total: disk.totalGiB * GiB, used: disk.usedGiB * GiB, free: (disk.totalGiB - disk.usedGiB) * GiB, percent: diskPercent(disk) },
         uptime_seconds: 44 * 86400 + 14 * 3600,
       });
     },

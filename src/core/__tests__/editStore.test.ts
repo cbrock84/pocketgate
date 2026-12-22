@@ -20,11 +20,12 @@ async function chatWithTurns(demo: DemoGateway) {
     { id: `${id}-4`, role: 'user', content: 'three' },
     { id: `${id}-5`, role: 'assistant', content: 'r3' },
   ];
-  const session = (demo as unknown as { sessions: Array<{ summary: { id: string }; messages: HistoryMessage[]; turns: number }> }).sessions.find(
+  const session = (demo as unknown as { sessions: Array<{ summary: { id: string }; messages: HistoryMessage[]; turns: number; diskStep?: number }> }).sessions.find(
     (s) => s.summary.id === id,
   )!;
   session.messages = messages;
-  session.turns = 9; // past the scripted turns, so replies are one plain line
+  session.turns = 9;
+  session.diskStep = 3; // past the scripted disk story, so replies are one plain line
   return id;
 }
 
