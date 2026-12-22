@@ -24,12 +24,22 @@
     "Each command and its output, as it runs."
    ],
    [
+    "6-status",
+    "Your gateway at a glance",
+    "Status, usage and logs, read-only."
+   ],
+   [
+    "7-jobs",
+    "Run your scheduled jobs",
+    "Run, pause or edit. Each change asks first."
+   ],
+   [
     "4-script",
     "A daily driver for your agent",
     "Chat, scripts and answers, on your phone."
    ],
    [
-    "5-connect",
+    "9-connect",
     "Your server, your keys",
     "No Pocketgate account. Nothing in between."
    ]
