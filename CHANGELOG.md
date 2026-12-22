@@ -71,7 +71,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 ### Fixed
 - Demo mode answers what you ask: “What ran in the last hour?” and “What can you do on this computer?” get their own replies instead of the disk cleanup, and a question with no scripted answer says its disk run is a sample.
 - Demo mode shows the same disk use in the chat and on Status & stats, before and after the cleanup, and the backup chat is dated from today instead of November 28.
-- A table that is only a little wider than its bubble now fits it, so the last column heading is no longer cut off. Wider tables still scroll sideways.
+- A table wider than its bubble now fits it when its words do, wrapping cells between words, so a last column is no longer cut off. A table whose words can't fit, such as one with many columns or long paths, still scrolls sideways, and no heading or word is split in two.
 - The welcome screen on iPad and other wide windows is one centered column instead of a phone layout stretched edge to edge.
 - Tapping an approval alert from a gateway you have since switched away from asks to switch back before opening the chat, instead of looking for that chat on the gateway in use.
 - Opening Pocketgate before unlocking your device since it restarted no longer shows the start screen as if nothing were saved. It now asks you to unlock the device and loads your gateways when you come back, and nothing can be saved until it has, so connecting or trying the demo can no longer replace your saved gateways.

@@ -146,7 +146,19 @@ function columnWidths(table: Table, charWidth: number): number[] {
   return table.header.map((h, c) => {
     // Headings are bold, so they run about a tenth wider than body text.
     const longest = Math.max(len(h) * 1.1, ...table.rows.map((r) => len(r[c] ?? [])));
-    return Math.min(260, Math.max(56, Math.ceil(longest * charWidth) + 24));
+    // 24 of padding plus 8 of slack: short words of wide letters ("Name") run past the average glyph.
+    return Math.min(260, Math.max(56, Math.ceil(longest * charWidth) + 32));
+  });
+}
+
+/** Each column's longest single word, as a width: fitting never goes below it, so no word breaks. */
+function wordFloors(table: Table, charWidth: number): number[] {
+  const text = (nodes: Inline[]): string => nodes.map((node) => ('text' in node ? node.text : text(node.children))).join('');
+  const longestWord = (nodes: Inline[]) => Math.max(0, ...text(nodes).split(/\s+/).map((w) => w.length));
+  return table.header.map((h, c) => {
+    // Bold headings run a tenth wider; the same slack as columnWidths, since a word split in two is the thing to avoid.
+    const word = Math.max(longestWord(h) * 1.1, ...table.rows.map((r) => longestWord(r[c] ?? [])));
+    return Math.ceil(word * charWidth) + 32;
   });
 }
 
@@ -169,7 +181,7 @@ function TableView({ table }: { table: Table }) {
   const cellText = { fontSize: Math.round(m.body * 0.9), lineHeight: Math.round(m.body * 0.9 * 1.4) };
   const [available, setAvailable] = useState(0);
   const widths = useMemo(
-    () => fitTableColumns(columnWidths(table, cellText.fontSize * 0.56), available),
+    () => fitTableColumns(columnWidths(table, cellText.fontSize * 0.56), available, wordFloors(table, cellText.fontSize * 0.56)),
     [table, cellText.fontSize, available],
   );
   const row = (cells: Inline[][], header: boolean, key: number) => (
