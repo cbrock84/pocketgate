@@ -151,11 +151,12 @@
       ]
     },
     {
+      "version": "Gate",
       "title": "The gate (spike)",
       "status": "in-progress",
       "summary": "Approve any agent's risky steps from your phone, starting with Claude Code. Runs on your own computer: no relay, no account. A one-week test (D154).",
       "items": [
-        { "title": "Claude Code asks your phone instead of the terminal, and falls back to the terminal if nobody answers", "status": "in-progress" },
+        { "title": "Claude Code asks your phone as well as the terminal, and the first answer counts", "status": "in-progress" },
         { "title": "A small gate you run yourself, reached over Tailscale, with an optional content-free ntfy alert", "status": "in-progress" },
         { "title": "A phone page that lists what waits for you: hold to allow, Deny in one tap", "status": "in-progress" },
         { "title": "Keep it only if 10 people besides the owner use it, or it earns 25 GitHub stars, within 30 days of posting", "status": "planned" }
@@ -174,6 +175,7 @@
       ]
     },
     {
+      "version": "Shelved",
       "title": "Shelved after the official app",
       "status": "exploring",
       "summary": "Nous Research's own Hermes Mobile app covers these, so Pocketgate is not building them now (D154). They come back only if Pocketgate's users ask.",

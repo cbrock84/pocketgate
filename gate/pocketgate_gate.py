@@ -262,7 +262,7 @@ def main(argv=None) -> int:
     ap.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1; put tailscale serve in front)")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--url", help="the HTTPS address your phone uses, e.g. https://mac.tailnet.ts.net")
-    ap.add_argument("--ttl", type=float, default=DEFAULT_TTL, help="seconds a request waits before it falls back to the terminal")
+    ap.add_argument("--ttl", type=float, default=DEFAULT_TTL, help="seconds a request waits on the phone")
     ap.add_argument("--ntfy", default=os.environ.get("POCKETGATE_GATE_NTFY"), help="your ntfy topic URL for alerts (optional)")
     args = ap.parse_args(argv)
     if args.host not in ("127.0.0.1", "localhost", "::1"):

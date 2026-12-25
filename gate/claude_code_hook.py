@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Claude Code PermissionRequest hook for Pocketgate gate (spike, D154).
 
-When Claude Code is about to ask you for permission, this asks your phone
-instead and waits. Allow on the phone allows; Deny denies. If the gate cannot
-be reached or nobody answers in time, the hook prints nothing, so Claude Code
-shows its usual prompt in the terminal. It never allows on its own.
+When Claude Code asks you for permission in the terminal, this asks your phone
+too, and the first answer counts. Allow on the phone allows; Deny denies. If the
+gate cannot be reached or nobody answers in time, the hook prints nothing and
+only the terminal prompt is left. A `claude -p` run has no prompt, so there the
+call is denied. The hook never allows on its own.
 
 Settings (~/.claude/settings.json):
   {"hooks": {"PermissionRequest": [{"matcher": "*", "hooks": [
@@ -93,8 +94,8 @@ def main() -> int:
         token = os.environ.get("POCKETGATE_GATE_TOKEN") or (
             Path(os.environ.get("POCKETGATE_GATE_HOME", Path.home() / ".pocketgate-gate")) / "token").read_text().strip()
         decision = decide(event, base, token)
-    except Exception as exc:  # unreachable gate, bad token: fall back to the terminal prompt
-        print(f"Pocketgate gate: {exc}; asking in the terminal instead.", file=sys.stderr)
+    except Exception as exc:  # unreachable gate, bad token: leave it to the terminal prompt
+        print(f"Pocketgate gate: {exc}; asking in the terminal only.", file=sys.stderr)
         return 0
     if decision:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}}))
