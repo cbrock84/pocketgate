@@ -4,10 +4,10 @@
  *
  * Needs you uses `mergeWaiting` and `hostMarks` for watched gateways (D122,
  * `src/core/gatewayWatch.ts`); the merged Chats list uses `mergeChats` through
- * `chatsAcross` (D123, `src/core/chatsAcross.ts`). The owner's choice between "watch" (the other gateways give their
- * list and a waiting check only) and "live" (each keeps a full chat store) is
- * pending (D119); watch, the recommended option, is what is built. Both need
- * the same merge rules, which live here and are tested:
+ * `chatsAcross` (D123, `src/core/chatsAcross.ts`). The choice between "watch"
+ * (the other gateways give their list and a waiting check only) and "live"
+ * (each keeps a full chat store) was closed as watch, which is what is built
+ * (D119, D153). Both need the same merge rules, which live here and are tested:
  *
  * - A row is one chat on one gateway (`rowKey`): two gateways' chats with the
  *   same id are two rows and never collide.
