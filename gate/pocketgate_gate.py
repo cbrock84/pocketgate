@@ -77,13 +77,14 @@ class Inbox:
                 raise OverflowError("too many waiting requests")
             rid = secrets.token_hex(8)
             now = self.clock()
-            item = {
+            item = {  # nothing the phone shows is cut; MAX_BODY bounds the size
                 "id": rid,
-                "source": str(req.get("source") or "agent")[:40],
-                "tool": str(req.get("tool") or "")[:80],
-                "summary": str(req.get("summary") or "")[:4000],
-                "cwd": str(req.get("cwd") or "")[:500],
-                "session": str(req.get("session") or "")[:80],
+                "source": str(req.get("source") or "agent"),
+                "tool": str(req.get("tool") or ""),
+                "summary": str(req.get("summary") or ""),
+                "fields": [[str(name), str(value)] for name, value in req.get("fields") or []],
+                "cwd": str(req.get("cwd") or ""),
+                "session": str(req.get("session") or ""),
                 "created": time.time(),
                 "deadline": now + self.ttl,
                 "seen": now,
@@ -130,7 +131,7 @@ class Inbox:
 
 
 def public(item: dict) -> dict:
-    return {k: item[k] for k in ("id", "source", "tool", "summary", "cwd", "session", "created", "state", "message")}
+    return {k: item[k] for k in ("id", "source", "tool", "summary", "fields", "cwd", "session", "created", "state", "message")}
 
 
 def notify(ntfy_url: str | None, page_url: str | None) -> None:
@@ -234,6 +235,8 @@ def make_handler(inbox: Inbox, token: str, ntfy_url: str | None = None, page_url
                     item = inbox.add(body)
                 except OverflowError as exc:
                     return self._json(429, {"error": str(exc)})
+                except (TypeError, ValueError):
+                    return self._json(400, {"error": "fields must be [name, value] pairs"})
                 threading.Thread(target=notify, args=(ntfy_url, page_url), daemon=True).start()
                 return self._json(201, public(item))
             if len(parts) == 4 and parts[:2] == ["v1", "requests"] and parts[3] == "decision":

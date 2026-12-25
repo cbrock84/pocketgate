@@ -1,6 +1,7 @@
 """Tests for the gate spike: server, inbox and the Claude Code hook, end to end on loopback."""
 import io
 import json
+import re
 import socket
 import sys
 import threading
@@ -46,14 +47,16 @@ EVENT = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "session_i
          "cwd": "/repo", "tool_input": {"command": "rm -rf build", "description": "Clean"}}
 
 
-def run_hook(base, answer, event=EVENT):
-    """Run the hook while a 'phone' answers the first waiting request."""
+def run_hook(base, answer, event=EVENT, shown=None):
+    """Run the hook while a 'phone' answers the first waiting request. `shown` collects what the phone got."""
     out = {}
 
     def phone():
         for _ in range(100):
             _, data = req(base, "GET", "/v1/requests")
             if data["requests"]:
+                if shown is not None:
+                    shown.update(data["requests"][0])
                 if answer:
                     req(base, "POST", f"/v1/requests/{data['requests'][0]['id']}/decision", {"decision": answer})
                 return
@@ -156,6 +159,23 @@ def test_token_file_private(tmp_path):
     assert gate.load_token(tmp_path) == t
 
 
+def test_phone_gets_the_whole_request(server):
+    base, _ = server
+    command, shown = "echo " + "x" * 5000 + " END", {}
+    run_hook(base, "deny", {**EVENT, "tool_input": {"command": command, "run_in_background": True}}, shown)
+    assert shown["summary"] == command and shown["fields"] == [["run_in_background", "true"]]
+
+    old, shown = "y" * 5000 + " END", {}
+    edit = {"file_path": "/a.py", "old_string": old, "new_string": "z", "replace_all": False}
+    run_hook(base, "deny", {**EVENT, "tool_name": "Edit", "tool_input": edit}, shown)
+    assert shown["summary"] == "/a.py"
+    assert shown["fields"] == [["old_string", old], ["new_string", "z"], ["replace_all", "false"]]
+
+
+def test_fields_are_what_the_summary_leaves_out():
+    assert hook.details({"command": "ls", "description": "List"}) == []
+    assert hook.summarize("mcp__db__run", {"sql": "select 1"}) == ""
+    assert hook.details({"sql": "select 1", "args": {"n": [1]}}) == [["sql", "select 1"], ["args", '{\n "n": [\n  1\n ]\n}']]
 
 
 def test_questions_stay_in_the_terminal(server):
@@ -198,7 +218,7 @@ def test_request_nobody_waits_for_leaves_the_phone():
     assert inbox.pending() == []
 
 
-@pytest.mark.parametrize("raw, length", [(b"null", "4"), (b"[]", "2"), (b"{}", "two"), (b"{}", "-1")])
+@pytest.mark.parametrize("raw, length", [(b"null", "4"), (b"[]", "2"), (b"{}", "two"), (b"{}", "-1"), (b'{"fields": 5}', "13")])
 def test_bad_body_gets_an_answer(server, raw, length):
     base, _ = server
     r = urllib.request.Request(base + "/v1/requests", data=raw, method="POST",
@@ -263,3 +283,11 @@ def test_listens_on_ipv6_loopback():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_page_marks_the_same_characters_as_the_app():
+    root = Path(__file__).resolve().parents[2]
+    line = re.compile(r"const HIDDEN = (/.+/gu);")
+    app = line.search((root / "src/core/hiddenText.ts").read_text())
+    page = line.search((root / "gate/phone.html").read_text())
+    assert app and page and app[1] == page[1]

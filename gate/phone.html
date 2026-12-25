@@ -26,7 +26,9 @@ button{flex:1;min-height:52px;border-radius:14px;border:0;font:600 16px system-u
 .allow span{position:relative}
 button:focus-visible{outline:3px solid var(--amb);outline-offset:2px}
 .empty{color:var(--soft);text-align:center;padding:48px 8px}
-.err{color:var(--red);font-size:14px}
+.err{color:var(--red);font-size:14px;margin:0 0 12px}
+.more{font-size:13px;color:var(--amb);margin:-6px 0 12px}
+mark{background:none;color:var(--red)}
 input{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--line);background:#0c0a1c;color:var(--ink);font-size:16px;padding:0 12px}
 @media (prefers-reduced-motion:reduce){.allow i{transition:none!important}}
 </style>
@@ -46,6 +48,9 @@ try {
 } catch (e) {}
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// Same list as the app's src/core/hiddenText.ts: characters that change how text looks, not what it does.
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00a0\u00ad\u034f\u061c\u115f\u1160\u1680\u17b4\u17b5\u180b-\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufeff\uffa0\ufff9-\ufffb]|[\u{e0000}-\u{e007f}]/gu;
+const show = s => esc(s).replace(HIDDEN, c => `<mark>⟨U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}⟩</mark>`);
 const seen = new Set();
 let shown = null;
 
@@ -65,22 +70,34 @@ async function api(method, path, body) {
   return r.json();
 }
 
+const box = (name, text) => `${name ? `<div class="where">${show(name)}</div>` : ""}<pre>${show(text)}</pre><div class="more" hidden>There is more. Scroll the box to read it all.</div>`;
+function markLong() {
+  for (const more of document.querySelectorAll(".more")) more.hidden = more.previousElementSibling.scrollHeight <= more.previousElementSibling.clientHeight + 1;
+}
+addEventListener("resize", markLong);
+
 function render(items) {
   const key = items.map(i => i.id).join();
   if (key === shown) return;
   shown = key;
   $("status").textContent = items.length ? (items.length === 1 ? "1 request waits for you" : items.length + " requests wait for you") : "Nothing waits for you";
   if (!items.length) { $("list").innerHTML = '<p class="empty">When an agent asks for permission, it shows up here.</p>'; return; }
-  $("list").innerHTML = items.map(i => `
+  $("list").innerHTML = items.map(i => {
+    const hidden = ([i.tool, i.summary, i.cwd, ...i.fields.flat()].join("\n").match(HIDDEN) || []).length;
+    return `
     <section class="card" data-id="${esc(i.id)}">
-      <div class="top"><b>${esc(i.source)}</b><span>${esc(i.tool)}</span></div>
-      <pre>${esc(i.summary || "(no details)")}</pre>
-      <div class="where">${i.cwd ? "In " + esc(i.cwd) : ""}${i.session ? " · session " + esc(i.session.slice(0, 8)) : ""}</div>
+      <div class="top"><b>${show(i.source)}</b><span>${show(i.tool)}</span></div>
+      ${i.summary || !i.fields.length ? box("", i.summary || "(no details)") : ""}
+      ${i.fields.map(([name, value]) => box(name, value)).join("")}
+      ${hidden ? `<p class="err">This request contains ${hidden === 1 ? "a hidden character" : hidden + " hidden characters"}, shown as ⟨U+…⟩. They can make it look different from what runs. Deny unless you expected them.</p>` : ""}
+      <div class="where">${i.cwd ? "In " + show(i.cwd) : ""}${i.session ? " · session " + show(i.session.slice(0, 8)) : ""}</div>
       <div class="row">
         <button class="deny" data-act="deny">Deny</button>
         <button class="allow" data-act="allow" aria-label="Hold to allow once"><i></i><span>Hold to allow</span></button>
       </div>
-    </section>`).join("");
+    </section>`;
+  }).join("");
+  markLong();
   for (const i of items) if (!seen.has(i.id)) { seen.add(i.id); try { navigator.vibrate && navigator.vibrate(30); } catch (e) {} }
 }
 

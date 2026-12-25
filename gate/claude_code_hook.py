@@ -22,18 +22,29 @@ import urllib.request
 from pathlib import Path
 
 WAIT_STEP = 50  # seconds per long poll
+MAIN = ("command", "file_path", "url", "pattern", "path", "query", "prompt")
+
+
+def main_key(tool_input: dict) -> str | None:
+    return next((key for key in MAIN if tool_input.get(key)), None)
 
 
 def summarize(tool: str, tool_input: dict) -> str:
-    if not isinstance(tool_input, dict):
+    key = main_key(tool_input)
+    if key is None:
         return ""
-    for key in ("command", "file_path", "url", "pattern", "path", "query", "prompt"):
-        if tool_input.get(key):
-            text = str(tool_input[key])
-            if key == "command" and tool_input.get("description"):
-                text += f"\n\n{tool_input['description']}"
-            return text
-    return json.dumps(tool_input, indent=1)[:4000]
+    text = str(tool_input[key])
+    if key == "command" and tool_input.get("description"):
+        text += f"\n\n{tool_input['description']}"
+    return text
+
+
+def details(tool_input: dict) -> list[list[str]]:
+    """Every input field the summary leaves out: Allow covers those too, so the phone shows them."""
+    key = main_key(tool_input)
+    told = {key, "description"} if key == "command" else {key}
+    return [[name, value if isinstance(value, str) else json.dumps(value, indent=1, ensure_ascii=False)]
+            for name, value in tool_input.items() if name not in told]
 
 
 def call(base: str, token: str, method: str, path: str, body=None, timeout: float = 10):
@@ -55,6 +66,7 @@ def decide(event: dict, base: str, token: str, budget: float = 590) -> dict | No
         "source": "Claude Code",
         "tool": tool,
         "summary": summarize(tool, tool_input),
+        "fields": details(tool_input),
         "cwd": event.get("cwd") or "",
         "session": event.get("session_id") or "",
     })
