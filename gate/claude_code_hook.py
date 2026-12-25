@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Code PermissionRequest hook for Pocketgate gate (spike, D151).
+"""Claude Code PermissionRequest hook for Pocketgate gate (spike, D154).
 
 When Claude Code is about to ask you for permission, this asks your phone
 instead and waits. Allow on the phone allows; Deny denies. If the gate cannot

@@ -2,7 +2,7 @@
 
 A phone approval inbox for coding agents. When Claude Code is about to ask you for permission, your phone asks instead. Hold to allow; Deny is one tap. It runs on your own computer: no relay, no account, no analytics. Python 3.9+ standard library only.
 
-This is a one-week spike decided in D151. It has run in a desktop browser against a local gate in tests; it has **not** yet run on a phone or with a live Claude Code session.
+This is a one-week spike decided in D154. It has run in a desktop browser against a local gate in tests; it has **not** yet run on a phone or with a live Claude Code session.
 
 ## How it works
 
@@ -56,7 +56,7 @@ The alert says only "An agent is waiting for you", never the command or folder, 
 
 ## Kill criterion
 
-Shelve this if, 30 days after it is posted publicly, fewer than 10 people other than Chris use it or the repo gains fewer than 25 stars (D151).
+Shelve this if, 30 days after it is posted publicly, fewer than 10 people other than Chris use it or the repo gains fewer than 25 stars (D154).
 
 ## Tests
 

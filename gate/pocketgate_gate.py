@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pocketgate gate: a phone approval inbox for coding agents (spike, D151).
+"""Pocketgate gate: a phone approval inbox for coding agents (spike, D154).
 
 One small server you run on your own computer. An agent's permission hook
 posts a request here and waits; you allow or deny it from your phone. There is

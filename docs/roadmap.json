@@ -153,7 +153,7 @@
     {
       "title": "The gate (spike)",
       "status": "in-progress",
-      "summary": "Approve any agent's risky steps from your phone, starting with Claude Code. Runs on your own computer: no relay, no account. A one-week test (D151).",
+      "summary": "Approve any agent's risky steps from your phone, starting with Claude Code. Runs on your own computer: no relay, no account. A one-week test (D154).",
       "items": [
         { "title": "Claude Code asks your phone instead of the terminal, and falls back to the terminal if nobody answers", "status": "in-progress" },
         { "title": "A small gate you run yourself, reached over Tailscale, with an optional content-free ntfy alert", "status": "in-progress" },
@@ -176,7 +176,7 @@
     {
       "title": "Shelved after the official app",
       "status": "exploring",
-      "summary": "Nous Research's own Hermes Mobile app covers these, so Pocketgate is not building them now (D151). They come back only if Pocketgate's users ask.",
+      "summary": "Nous Research's own Hermes Mobile app covers these, so Pocketgate is not building them now (D154). They come back only if Pocketgate's users ask.",
       "items": [
         { "title": "Alerts when a job fails or finishes, if you turn them on, and mute one job's alerts, with failed jobs and server status shown in Needs you", "status": "planned" },
         { "title": "Manage your host from the app: connect providers and keys, pick helper, image and video models, install skills, add connectors, install and update plugins from a pinned release (never automatically), change settings", "status": "planned" },

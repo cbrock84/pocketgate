@@ -14,7 +14,7 @@
 
 **Pocketgate** is a free, open-source iOS and Android client for a [Hermes Agent](https://hermes-agent.nousresearch.com/) gateway that you run. Watch each step as your agent works, and approve risky commands with a deliberate hold. There is no Pocketgate account, backend, analytics, or relay: the app talks only to your server, over HTTPS.
 
-Pocketgate is an independent project from Chris Brock LLC. It is not affiliated with or endorsed by Nous Research. **An official app from Nous Research exists** ([Hermes Mobile](https://hermesagent.com/mobile), iOS 26 and later); Pocketgate is independent and stays free, open source, account-free and relay-free, and runs on iOS 16.4 and later (D151).
+Pocketgate is an independent project from Chris Brock LLC. It is not affiliated with or endorsed by Nous Research. **An official app from Nous Research exists** ([Hermes Mobile](https://hermesagent.com/mobile), iOS 26 and later); Pocketgate is independent and stays free, open source, account-free and relay-free, and runs on iOS 16.4 and later (D154).
 
 > **Status:** live on the [App Store](https://apps.apple.com/us/app/pocketgate-ai-agent-client/id6841056278) for iPhone and iPad (since 2026-12-08) and on [Google Play](https://play.google.com/store/apps/details?id=com.chrisbrockllc.pocketgate) for Android (since 2026-12-16). Android has been checked on an emulator, not yet on a physical device.
 

@@ -19,7 +19,8 @@ import type { Effort, EffortReading } from './modelPicker';
 import type { CommandResult, SlashCommand } from './slashCommands';
 import type { ContextUsage } from './contextUsage';
 import type { ApprovalChoice, ApprovalRequest, ChatEvent, PromptAnswer, PromptRequest } from './events';
-import { demoServer } from './demoServer';
+import { demoServer, diskPercent, newDemoDisk, type DemoDisk } from './demoServer';
+import { demoIntent } from './demoIntent';
 import { isJobResult, JOB_SOURCE } from './jobInbox';
 import type { Attachment, CheckStep, CompressResult, ConnectionReport, Gateway, HistoryMessage, ModelChoice, ModelList, SessionSummary, StreamHandle } from './gateway';
 import type { ServerSource } from './serverStats';
@@ -51,6 +52,8 @@ interface DemoSession {
   summary: SessionSummary;
   messages: HistoryMessage[];
   turns: number;
+  /** How far the disk-cleanup story has gone: 0 not started, 1 cleaned, 2 schedule asked, 3 script written. */
+  diskStep?: number;
   /** Message count at the last compression, so the demo ring empties. */
   compressedAt?: number;
   /** An agent's chat (D150): left out of Chats, which shows the default profile's chats only, as Hermes's does. */
@@ -67,18 +70,55 @@ const AGENT_SEED = [
   'Two new preprints since Monday. The one on retrieval for long chats is worth a read. Want a short summary?',
 ] as const;
 
-const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], string, string?]> }> = [
-  {
+/**
+ * The nights the demo's backup chat reports, dated from the clock so "last night" is always last night:
+ * the latest 3:00 AM before now, then the nights before it, newest first.
+ */
+export function backupNights(nowSeconds: number, count: number): Date[] {
+  const latest = new Date(nowSeconds * 1000);
+  if (latest.getHours() < 3) latest.setDate(latest.getDate() - 1);
+  latest.setHours(3, 0, 0, 0);
+  return Array.from({ length: count }, (_, i) => {
+    const d = new Date(latest);
+    d.setDate(latest.getDate() - i);
+    return d;
+  });
+}
+
+/** The demo backup chat, built from today's date (the audit of 1.2 found it stuck on Nov 28). */
+function backupChat(nowSeconds: number): { title: string; messages: Array<[HistoryMessage['role'], string, string?]> } {
+  const nights = backupNights(nowSeconds, 7);
+  const two = (n: number) => String(n).padStart(2, '0');
+  const iso = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  const label = (d: Date) => `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+  const finished = ['3:00 AM', '3:01 AM', '3:04 AM'];
+  const sizes = ['1.2 GiB', '1.2 GiB', '1.1 GiB'];
+  const rows = [0, 1, 2].map((i) => `| ${label(nights[i]!)} | ${finished[i]} | ${sizes[i]} |`).join('\n');
+  const heights = [90, 94, 99, 99, 103, 108, 108];
+  const bars = heights
+    .map((h, i) => `<rect x="${12 + 40 * i}" y="${130 - h}" width="28" height="${h}" rx="4" fill="#7B6CF6"/>`)
+    .join('');
+  const days = [...nights]
+    .reverse()
+    .map((d, i) => `<text x="${26 + 40 * i}" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">${d.getDate()}</text>`)
+    .join('');
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 292 156"><title>Backup size, last 7 nights</title>${bars}${days}</svg>`;
+  return {
     title: 'Nightly backup check',
     messages: [
       ['user', 'Did last night’s backup finish?'],
-      ['tool', 'restic snapshots --latest 1\n2026-11-28 03:00  host=homelab  1.2 GiB', 'terminal'],
+      ['tool', `restic snapshots --latest 1\n${iso(nights[0]!)} 03:00  host=homelab  1.2 GiB`, 'terminal'],
       [
         'assistant',
-        'Yes. The latest snapshot finished at 3:00 AM and is 1.2 GiB.\n\n| Night | Finished | Size | Status |\n|:--|:--|--:|:--|\n| Nov 28 | 3:00 AM | 1.2 GiB | OK |\n| Nov 27 | 3:01 AM | 1.2 GiB | OK |\n| Nov 26 | 3:04 AM | 1.1 GiB | OK |\n\nSize over the last week:\n\n```svg\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 292 156"><title>Backup size, last 7 nights</title><rect x="12" y="40" width="28" height="90" rx="4" fill="#7B6CF6"/><rect x="52" y="35" width="28" height="94" rx="4" fill="#7B6CF6"/><rect x="92" y="30" width="28" height="99" rx="4" fill="#7B6CF6"/><rect x="132" y="30" width="28" height="99" rx="4" fill="#7B6CF6"/><rect x="172" y="26" width="28" height="103" rx="4" fill="#7B6CF6"/><rect x="212" y="22" width="28" height="108" rx="4" fill="#7B6CF6"/><rect x="252" y="22" width="28" height="108" rx="4" fill="#7B6CF6"/><text x="26" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">22</text><text x="66" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">23</text><text x="106" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">24</text><text x="146" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">25</text><text x="186" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">26</text><text x="226" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">27</text><text x="266" y="148" font-size="10" text-anchor="middle" fill="#8A84B0">28</text></svg>\n```',
+        `Yes. The latest snapshot finished at 3:00 AM and is 1.2 GiB. The two nights before it finished too.\n\n| Night | Finished | Size |\n|:--|:--|--:|\n${rows}\n\nSize over the last week:\n\n\`\`\`svg\n${svg}\n\`\`\``,
       ],
     ],
-  },
+  };
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const SEED: Array<{ title: string; messages: Array<[HistoryMessage['role'], string, string?]> }> = [
   {
     title: 'Summarize open PRs',
     messages: [
@@ -155,8 +195,6 @@ const JOB_SEED: Array<{ name: string; hoursAgo: number; prompt: string; result: 
   },
 ];
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
 /** "Dec 16 07:00" in UTC, as the stamp on a run's title reads; the demo does not need the phone's time zone. */
 function runStamp(seconds: number): string {
   const d = new Date(seconds * 1000);
@@ -186,13 +224,15 @@ export class DemoGateway implements Gateway {
   /** Each agent's ongoing chat, by profile name (D150). */
   private readonly agentChats = new Map<string, string>();
   private provider = 'demo';
+  /** One disk for the chat's `df` and the Gateway screen, so they agree. */
+  private readonly disk: DemoDisk = newDemoDisk();
 
   constructor(options: DemoOptions = {}) {
     this.stepMs = options.stepMs ?? 350;
     this.now = options.now ?? (() => Date.now() / 1000);
-    this.server = demoServer(this.now);
+    this.server = demoServer(this.now, this.disk);
     this.hostAlerts = demoHostAlerts(this.now);
-    SEED.forEach((seed, i) => {
+    [backupChat(this.now()), ...SEED].forEach((seed, i) => {
       const id = `demo-${this.nextId++}`;
       this.sessions.push({
         summary: {
@@ -328,6 +368,7 @@ export class DemoGateway implements Gateway {
     const session = this.find(created.id);
     session.messages = kept;
     session.turns = source.turns;
+    session.diskStep = source.diskStep;
     session.summary.messageCount = kept.length;
     return { sessionId: created.id, title };
   }
@@ -568,8 +609,11 @@ export class DemoGateway implements Gateway {
     if (!session.summary.title) session.summary.title = said.slice(0, 40);
     session.summary.preview = said;
     session.summary.lastActive = this.now();
-    const firstTurn = session.turns === 0 && files.length === 0;
     if (files.length === 0) session.turns += 1;
+    // Answer what was asked (audit of 1.2): the disk story runs when asked about the disk, or as a labeled sample
+    // for a question the script has no answer for, and its follow-ups come only after it.
+    const intent = files.length === 0 ? demoIntent(said) : null;
+    const step = session.diskStep ?? 0;
 
     const run = async () => {
       let answer: string;
@@ -583,8 +627,22 @@ export class DemoGateway implements Gateway {
         if (files.length > 0) {
           const names = files.map((f) => `**${f.name}**`).join(', ');
           answer = `I received ${names}. This is demo mode, so ${files.length === 1 ? 'the file' : 'the files'} stayed on this device. On your own gateway the agent reads what you attach.`;
-        } else if (firstTurn) {
-          await streamText('I’ll check disk usage first. ');
+        } else if (intent === 'recent') {
+          answer = await this.recentReply(runId, onEvent, sleep, streamText);
+        } else if (intent === 'abilities') {
+          answer =
+            'On your own gateway I can run commands, read and write files in this chat’s folder, search the web, and run scheduled jobs. I ask before anything risky, and you approve or deny it here.\n\nThis is demo mode, so replies are scripted. Ask **How much disk space is free?** to see an approval.';
+        } else if (step === 0) {
+          session.diskStep = 1;
+          const before = diskPercent(this.disk);
+          const used = Math.round(this.disk.usedGiB);
+          const avail = Math.round(this.disk.totalGiB - this.disk.usedGiB);
+          const pad = (v: string, n: number) => v.padStart(n);
+          await streamText(
+            intent === 'disk'
+              ? 'I’ll check disk usage first. '
+              : 'Demo replies are scripted and there is no script for that, so here is a sample run. I’ll check disk usage. ',
+          );
           await sleep();
           onEvent({ type: 'tool.started', runId, tool: 'terminal', preview: 'df -h /', toolId: `${runId}-t1`, input: 'df -h /' });
           await sleep();
@@ -593,12 +651,12 @@ export class DemoGateway implements Gateway {
             runId,
             tool: 'terminal',
             toolId: `${runId}-t1`,
-            preview: 'Filesystem  Size  Used  Avail  Use%\n/dev/sda1   100G   91G   9.0G   91%',
-            output: 'Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1       100G   91G  9.0G  91% /',
+            preview: `Filesystem  Size  Used  Avail  Use%\n/dev/sda1   ${this.disk.totalGiB}G   ${used}G   ${avail}G   ${before}%`,
+            output: `Filesystem      Size  Used Avail Use% Mounted on\n/dev/sda1       ${pad(`${this.disk.totalGiB}G`, 4)} ${pad(`${used}G`, 5)} ${pad(`${avail}G`, 5)} ${pad(`${before}%`, 4)} /`,
             seconds: 0.2,
             failed: false,
           });
-          await streamText('The disk is 91% full. The pip cache is the largest item I can safely clear. ');
+          await streamText(`The disk is ${before}% full. The pip cache is the largest item I can safely clear. `);
           const approval: ApprovalRequest = {
             runId,
             requestId: `${runId}-approval`,
@@ -616,9 +674,11 @@ export class DemoGateway implements Gateway {
             onEvent({ type: 'tool.started', runId, tool: 'terminal', preview: 'rm -rf ~/.cache/pip' });
             await sleep();
             onEvent({ type: 'tool.completed', runId, tool: 'terminal', preview: '', failed: false });
-            answer = 'Done. I cleared the pip cache and freed about **6 GB**. The disk is now `85%` full.';
+            this.disk.usedGiB = Math.max(0, this.disk.usedGiB - 6);
+            answer = `Done. I cleared the pip cache and freed about **6 GB**. The disk is now \`${diskPercent(this.disk)}%\` full.`;
           }
-        } else if (session.turns === 2) {
+        } else if (step === 1) {
+          session.diskStep = 2;
           onEvent({ type: 'assistant.reasoning', runId, delta: 'A weekly cleanup would keep the disk from filling again. The schedule is theirs to pick.' });
           await sleep();
           const prompt: PromptRequest = {
@@ -634,7 +694,8 @@ export class DemoGateway implements Gateway {
             picked === '' || picked === 'Do not schedule it'
               ? 'No schedule set. This is demo mode, so nothing would have changed anyway.'
               : `Noted: **${picked}**. This is demo mode, so nothing was scheduled. Connect your own Hermes gateway in Settings to talk to your agent.`;
-        } else if (session.turns === 3) {
+        } else if (step === 2) {
+          session.diskStep = 3;
           await streamText('I’ll look at what is on the schedule, then write the script. ');
           const step = async (tool: string, n: number, input: string, output: string, seconds: number) => {
             const toolId = `${runId}-t${n}`;
@@ -684,6 +745,42 @@ export class DemoGateway implements Gateway {
     };
 
     return { done: run(), abort: cancel };
+  }
+
+  /**
+   * "What ran in the last hour?": the gateway log for the hour, which agrees with the demo's scheduled jobs
+   * (Inbox triage last ran 41 minutes ago and runs every 2 hours).
+   */
+  private async recentReply(
+    runId: string,
+    onEvent: (event: ChatEvent) => void,
+    sleep: () => Promise<void>,
+    streamText: (value: string) => Promise<void>,
+  ): Promise<string> {
+    const t = this.now();
+    const clock = (secondsAgo: number) => {
+      const d = new Date((t - secondsAgo) * 1000);
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    };
+    /** "1:27 AM" in the reply; the log keeps its 24-hour stamps. */
+    const spoken = (secondsAgo: number) => {
+      const d = new Date((t - secondsAgo) * 1000);
+      const h = d.getHours() % 12 || 12;
+      return `${h}:${String(d.getMinutes()).padStart(2, '0')} ${d.getHours() < 12 ? 'AM' : 'PM'}`;
+    };
+    const lines = [
+      `${clock(41 * 60)} cron: Inbox triage started`,
+      `${clock(40 * 60)} cron: Inbox triage finished ok (52s)`,
+      `${clock(15 * 60)} healthcheck: ok (12 of 12 in the last hour)`,
+      `${clock(2 * 60)} gateway: chat opened from Pocketgate`,
+    ];
+    const input = 'journalctl -u hermes-gateway --since "1 hour ago"';
+    await streamText('I’ll read the gateway log for the last hour. ');
+    await sleep();
+    onEvent({ type: 'tool.started', runId, tool: 'terminal', preview: input, toolId: `${runId}-t1`, input });
+    await sleep();
+    onEvent({ type: 'tool.completed', runId, tool: 'terminal', toolId: `${runId}-t1`, preview: lines[0]!, output: lines.join('\n'), seconds: 0.3, failed: false });
+    return `One scheduled job ran: **Inbox triage**, at ${spoken(41 * 60)}. It finished in 52 seconds with no errors. The healthcheck passed all 12 times, and nothing failed.\n\nInbox triage runs every 2 hours, so the next run is at about ${spoken(-79 * 60)}. This is demo mode, so the log is scripted.`;
   }
 
   /** Demo mode drops a prompt id it already has (D147). */
