@@ -1,6 +1,6 @@
 {
   "$comment": "Feeds https://chrisbrockllc.com/pocketgate/roadmap. Milestone status: shipped | in-progress | planned | exploring. Item status: done | in-progress | planned. A milestone is shown as shipped automatically once its version is live in the App Store or dated in CHANGELOG.md. Only list work that has been decided; label anything undecided as exploring.",
-  "updated": "2026-12-16",
+  "updated": "2026-12-18",
   "milestones": [
     {
       "version": "1.0",
@@ -121,28 +121,17 @@
     {
       "version": "1.4",
       "title": "Agents, tasks and gateway settings",
-      "status": "planned",
+      "status": "in-progress",
       "summary": "Each profile as its own agent, the work they have in hand, and your gateway's settings from your phone.",
       "items": [
         { "title": "Agents home: each profile as an agent with its own chat: built, waiting on one try against a live Hermes 1.0 gateway with two profiles", "status": "in-progress" },
         { "title": "Tasks board for Hermes Kanban: see and edit tasks in one place, and a chat's tasks shown in the chat: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
         { "title": "Scheduled jobs: create and edit, review runs, run now, pause; advanced settings are shown and never lost when you edit the prompt: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
-        { "title": "Alerts when a job fails or finishes, if you turn them on, and mute one job's alerts, with failed jobs and server status shown in Needs you", "status": "planned" },
         { "title": "Gateway section in Settings (no new tab): stats, token usage and plan limits, providers, models, skills, connectors and logs; the context ring shows a dot when a limit is near: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
-        { "title": "Manage your host from the app: connect providers and keys, pick helper, image and video models, install skills, add connectors, install and update plugins from a pinned release (never automatically), change settings", "status": "planned" },
-        { "title": "See and edit your host's own command allowlist: the exact rule is shown before saving, saving needs the hold and Face ID, and a rule is never offered from an approval or an alert", "status": "planned" },
-        { "title": "Edit a profile's personality, settings and default working folder", "status": "planned" },
-        { "title": "Every host change shows what will change and on which host before you confirm; keys, installs, restarts and deletions also ask for Face ID, Touch ID or fingerprint", "status": "planned" },
         { "title": "Inbox: scheduled-job results as a filter in Chats; reply to one to keep going: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
-        { "title": "Tell Pocketgate's chats from CLI and terminal chats, filter by where a chat came from, or hide a source, once Pocketgate's own chats can be told apart on the gateway", "status": "planned" },
-        { "title": "Chat rows show file counts, once your gateway's chat list is shown to carry them", "status": "planned" },
-        { "title": "All profiles' chats together in Chats, once Pocketgate names the profile on every request for another profile's chat and that has been tried on a live gateway with two profiles", "status": "planned" },
-        { "title": "Live gateways: other saved gateways stay fully connected while the app is open, so their chats update as they run and their approvals reach you without switching", "status": "planned" },
         { "title": "Delivery check for a prompt with no reply: Check, Resend (warns it may arrive twice) or Edit; nothing resends by itself: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
         { "title": "Shrink an approval or question card to a pill to read the chat behind it; it keeps what you picked and typed, and the pill cannot allow: built, waiting on a device try", "status": "in-progress" },
-        { "title": "A starting instruction per gateway, told to every new chat and shown in the chat: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" },
-        { "title": "What fills the context window, in the context ring and the Gateway section", "status": "planned" },
-        { "title": "Agents as Android conversation shortcuts and share targets, if you turn it on for a gateway", "status": "planned" }
+        { "title": "A starting instruction per gateway, told to every new chat and shown in the chat: built, waiting on one try against a live Hermes 1.0 gateway", "status": "in-progress" }
       ]
     },
     {
@@ -162,45 +151,15 @@
       ]
     },
     {
-      "version": "1.5",
-      "title": "Voice",
-      "status": "planned",
-      "summary": "Talk to your agent and hear it back.",
+      "version": "Gate",
+      "title": "The gate (spike)",
+      "status": "in-progress",
+      "summary": "Approve any agent's risky steps from your phone, starting with Claude Code. Runs on your own computer: no relay, no account. A one-week test (D154).",
       "items": [
-        { "title": "Choose the voice that reads replies aloud", "status": "planned" },
-        { "title": "Conversation mode: talk back and forth, hands-free, while Pocketgate is open", "status": "planned" },
-        { "title": "A voice for each bot", "status": "planned" },
-        { "title": "Dictation through your Hermes host or your own speech server", "status": "planned" },
-        { "title": "Live voice calls with the provider you choose; your host issues a short-lived token and the audio goes straight to that provider; a dropped network reconnects the call", "status": "planned" },
-        { "title": "Calls keep going with the screen locked and are saved as chats", "status": "planned" },
-        { "title": "Voice messages: hold to record, slide to lock, pause or cancel", "status": "planned" }
-      ]
-    },
-    {
-      "version": "1.6",
-      "title": "On your phone's surfaces",
-      "status": "planned",
-      "summary": "Reach Pocketgate without opening it.",
-      "items": [
-        { "title": "Home Screen widgets: Needs you, resume a chat, new chat", "status": "planned" },
-        { "title": "Live Activity while a reply runs and Pocketgate is open", "status": "planned" },
-        { "title": "Siri and Shortcuts: new chat, ask a bot, open a chat", "status": "planned" },
-        { "title": "Find chats by title in Spotlight, if you turn it on", "status": "planned" },
-        { "title": "Share to Pocketgate from any app on iPhone and iPad", "status": "planned" }
-      ]
-    },
-    {
-      "version": "2.0",
-      "title": "Pocketgate on your computer",
-      "status": "planned",
-      "summary": "The same chats in a browser window, served by your own Hermes host. No Pocketgate server.",
-      "items": [
-        { "title": "Pocketgate as a web app your host serves over HTTPS, installable from the browser; approvals still need the hold", "status": "planned" },
-        { "title": "Chat tabs and separate windows", "status": "planned" },
-        { "title": "Chat timeline: step through an agent's commands and files", "status": "planned" },
-        { "title": "Keyboard shortcuts, including ⌘1 to ⌘9 to switch chats and ⌘⇧[ and ⌘⇧] for the previous and next chat; the Up arrow recalls what you sent", "status": "planned" },
-        { "title": "Pair phone and computer with a QR code and a four-word check to carry your saved gateways across", "status": "planned" },
-        { "title": "Try Pocketgate in your browser with sample data", "status": "planned" }
+        { "title": "Claude Code asks your phone as well as the terminal, and the first answer counts", "status": "in-progress" },
+        { "title": "A small gate you run yourself, reached over Tailscale, with an optional content-free ntfy alert", "status": "in-progress" },
+        { "title": "A phone page that lists what waits for you: hold to allow, Deny in one tap", "status": "in-progress" },
+        { "title": "Keep it only if 10 people besides the owner use it, or it earns 25 GitHub stars, within 30 days of posting", "status": "planned" }
       ]
     },
     {
@@ -209,12 +168,51 @@
       "status": "exploring",
       "summary": "Ideas we are weighing. Not promised, and not in any order. Watch and car support, and the Android extras, wait on a way for us to test them on real devices. Some ideas need a push server, and we do not run one: incoming calls from your agent, Live Activities that update while the app is closed, and ringing several devices.",
       "items": [
+        { "title": "Android extras that need a real phone to prove: alerts delivered into Pocketgate through UnifiedPush, a turn that stays alive in the background, and a live status while a reply runs", "status": "planned" },
+        { "title": "Single sign-on to your gateway", "status": "planned" },
+        { "title": "See and edit your host's list of always-allowed commands", "status": "planned" },
+        { "title": "Alerts from your own host straight to Pocketgate, with no third-party app: deny, answer or reply from the alert, and see which chat it is; ntfy and Pushover stay as a fallback", "status": "planned" }
+      ]
+    },
+    {
+      "version": "Shelved",
+      "title": "Shelved after the official app",
+      "status": "exploring",
+      "summary": "Nous Research's own Hermes Mobile app covers these, so Pocketgate is not building them now (D154). They come back only if Pocketgate's users ask.",
+      "items": [
+        { "title": "Alerts when a job fails or finishes, if you turn them on, and mute one job's alerts, with failed jobs and server status shown in Needs you", "status": "planned" },
+        { "title": "Manage your host from the app: connect providers and keys, pick helper, image and video models, install skills, add connectors, install and update plugins from a pinned release (never automatically), change settings", "status": "planned" },
+        { "title": "See and edit your host's own command allowlist: the exact rule is shown before saving, saving needs the hold and Face ID, and a rule is never offered from an approval or an alert", "status": "planned" },
+        { "title": "Edit a profile's personality, settings and default working folder", "status": "planned" },
+        { "title": "Every host change shows what will change and on which host before you confirm; keys, installs, restarts and deletions also ask for Face ID, Touch ID or fingerprint", "status": "planned" },
+        { "title": "Tell Pocketgate's chats from CLI and terminal chats, filter by where a chat came from, or hide a source, once Pocketgate's own chats can be told apart on the gateway", "status": "planned" },
+        { "title": "Chat rows show file counts, once your gateway's chat list is shown to carry them", "status": "planned" },
+        { "title": "All profiles' chats together in Chats, once Pocketgate names the profile on every request for another profile's chat and that has been tried on a live gateway with two profiles", "status": "planned" },
+        { "title": "Live gateways: other saved gateways stay fully connected while the app is open, so their chats update as they run and their approvals reach you without switching", "status": "planned" },
+        { "title": "What fills the context window, in the context ring and the Gateway section", "status": "planned" },
+        { "title": "Agents as Android conversation shortcuts and share targets, if you turn it on for a gateway", "status": "planned" },
+        { "title": "Choose the voice that reads replies aloud", "status": "planned" },
+        { "title": "Conversation mode: talk back and forth, hands-free, while Pocketgate is open", "status": "planned" },
+        { "title": "A voice for each bot", "status": "planned" },
+        { "title": "Dictation through your Hermes host or your own speech server", "status": "planned" },
+        { "title": "Live voice calls with the provider you choose; your host issues a short-lived token and the audio goes straight to that provider; a dropped network reconnects the call", "status": "planned" },
+        { "title": "Calls keep going with the screen locked and are saved as chats", "status": "planned" },
+        { "title": "Voice messages: hold to record, slide to lock, pause or cancel", "status": "planned" },
+        { "title": "Home Screen widgets: Needs you, resume a chat, new chat", "status": "planned" },
+        { "title": "Live Activity while a reply runs and Pocketgate is open", "status": "planned" },
+        { "title": "Siri and Shortcuts: new chat, ask a bot, open a chat", "status": "planned" },
+        { "title": "Find chats by title in Spotlight, if you turn it on", "status": "planned" },
+        { "title": "Share to Pocketgate from any app on iPhone and iPad", "status": "planned" },
+        { "title": "Pocketgate as a web app your host serves over HTTPS, installable from the browser; approvals still need the hold", "status": "planned" },
+        { "title": "Chat tabs and separate windows", "status": "planned" },
+        { "title": "Chat timeline: step through an agent's commands and files", "status": "planned" },
+        { "title": "Keyboard shortcuts, including ⌘1 to ⌘9 to switch chats and ⌘⇧[ and ⌘⇧] for the previous and next chat; the Up arrow recalls what you sent", "status": "planned" },
+        { "title": "Pair phone and computer with a QR code and a four-word check to carry your saved gateways across", "status": "planned" },
+        { "title": "Try Pocketgate in your browser with sample data", "status": "planned" },
         { "title": "Group chats with your own bots, with @mentions and approvals", "status": "planned" },
         { "title": "Workstreams: a bot starts work in the background, stays free to talk, and reports back", "status": "planned" },
         { "title": "Apple Watch and CarPlay; Wear OS and Android Auto", "status": "planned" },
-        { "title": "Android extras that need a real phone to prove: alerts delivered into Pocketgate through UnifiedPush, a turn that stays alive in the background, and a live status while a reply runs", "status": "planned" },
         { "title": "Pocketgate on Mac, from the iPad app", "status": "planned" },
-        { "title": "Single sign-on to your gateway", "status": "planned" },
         { "title": "Desktop app with a tray icon and Quick Ask", "status": "planned" },
         { "title": "Workbench: Git changes, terminals and browser tabs beside the chat", "status": "planned" },
         { "title": "Create, rename, move and delete files on your host", "status": "planned" },
@@ -224,8 +222,6 @@
         { "title": "A browser you and your bot share, and letting a bot use your computer", "status": "planned" },
         { "title": "Watching a bot's own desktop", "status": "planned" },
         { "title": "Suggested replies", "status": "planned" },
-        { "title": "See and edit your host's list of always-allowed commands", "status": "planned" },
-        { "title": "Alerts from your own host straight to Pocketgate, with no third-party app: deny, answer or reply from the alert, and see which chat it is; ntfy and Pushover stay as a fallback", "status": "planned" },
         { "title": "A wake phrase detected on the phone while Pocketgate is open; nothing is sent until you say it", "status": "planned" },
         { "title": "More languages", "status": "planned" },
         { "title": "Sign in on the dashboard's own page (needs a Hermes change)", "status": "planned" },

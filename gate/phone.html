@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Gate">
+<meta name="theme-color" content="#14112A">
+<title>Pocketgate gate</title>
+<style>
+:root{color-scheme:dark;--bg:#14112A;--card:#1f1a3d;--line:#352e63;--ink:#F3F0FF;--soft:#b9b2e3;--vio:#9C8CFF;--amb:#FFB547;--red:#ff7a7a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,sans-serif;padding:max(20px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom));-webkit-user-select:none;user-select:none}
+h1{font-size:24px;margin:0 0 4px}
+.sub{color:var(--soft);font-size:14px;margin:0 0 20px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:14px}
+.top{display:flex;justify-content:space-between;gap:8px;font-size:14px;color:var(--soft)}
+.top b{color:var(--amb)}
+pre{background:#0c0a1c;border-radius:10px;padding:12px;margin:12px 0;font:14px/1.45 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere;-webkit-user-select:text;user-select:text;max-height:40vh;overflow:auto}
+.where{font-size:13px;color:var(--soft);overflow-wrap:anywhere}
+.row{display:flex;gap:10px;margin-top:14px}
+button{flex:1;min-height:52px;border-radius:14px;border:0;font:600 16px system-ui,sans-serif;color:var(--ink);position:relative;overflow:hidden;touch-action:none}
+.deny{background:#2c2650}
+.allow{background:#3a3170}
+.allow i{position:absolute;inset:0;width:0;background:var(--vio);opacity:.55}
+.allow span{position:relative}
+button:focus-visible{outline:3px solid var(--amb);outline-offset:2px}
+.empty{color:var(--soft);text-align:center;padding:48px 8px}
+.err{color:var(--red);font-size:14px;margin:0 0 12px}
+.err:empty{display:none}
+.more{font-size:13px;color:var(--amb);margin:-6px 0 12px}
+mark{background:none;color:var(--red)}
+input{width:100%;min-height:48px;border-radius:12px;border:1px solid var(--line);background:#0c0a1c;color:var(--ink);font-size:16px;padding:0 12px}
+@media (prefers-reduced-motion:reduce){.allow i{transition:none!important}}
+</style>
+</head>
+<body>
+<h1>Gate</h1>
+<p class="sub" id="status">Connecting</p>
+<p class="err" id="note" role="alert"></p>
+<main id="list"></main>
+<script>
+{
+const HOLD = 600;
+const SETTLE = 500;  // a press this soon after the list moved was aimed at the old one
+let token = null;
+try {
+  const m = location.hash.match(/t=([A-Za-z0-9_-]+)/);
+  if (m) { localStorage.setItem("pg-gate-token", m[1]); history.replaceState(null, "", location.pathname); }
+  token = localStorage.getItem("pg-gate-token");
+} catch (e) {}
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// Same list as the app's src/core/hiddenText.ts: characters that change how text looks, not what it does.
+const HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u00a0\u00ad\u034f\u061c\u115f\u1160\u1680\u17b4\u17b5\u180b-\u180e\u2000-\u200f\u2028-\u202f\u205f-\u206f\u2800\u3000\u3164\ufeff\uffa0\ufff9-\ufffb]|[\u{e0000}-\u{e007f}]/gu;
+const show = s => esc(s).replace(HIDDEN, c => `<mark>⟨U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}⟩</mark>`);
+const seen = new Set();
+let shown = null, drawn = 0;
+const settling = () => performance.now() - drawn < SETTLE;
+
+let noteTimer = null;
+function note(text) {
+  $("note").textContent = text;
+  clearTimeout(noteTimer);
+  if (text) noteTimer = setTimeout(note, 10000, "");
+}
+
+function askToken(refused) {
+  $("status").textContent = (refused ? "The gate refused that token. " : "") + "Paste the link the gate printed, or its token.";
+  if ($("tok")) return;
+  shown = null;
+  $("list").innerHTML = '<div class="card"><input id="tok" placeholder="Token" autocomplete="off"><div class="row"><button class="allow" id="save"><span>Save</span></button></div></div>';
+  $("save").onclick = () => {
+    const v = $("tok").value.trim().replace(/^.*#t=/, "");
+    if (v) { try { localStorage.setItem("pg-gate-token", v); } catch (e) {} token = v; poll(); }
+  };
+}
+
+async function api(method, path, body) {
+  const r = await fetch(path, {method, headers: {"Authorization": "Bearer " + token, "Content-Type": "application/json"}, body: body ? JSON.stringify(body) : undefined, cache: "no-store"});
+  if (r.status === 401) { token = null; try { localStorage.removeItem("pg-gate-token"); } catch (e) {} throw new Error("auth"); }
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  return r.json();
+}
+
+const box = (name, text) => `${name ? `<div class="where">${show(name)}</div>` : ""}<pre>${show(text)}</pre><div class="more" hidden>There is more. Scroll the box to read it all.</div>`;
+function markLong() {
+  for (const more of document.querySelectorAll(".more")) more.hidden = more.previousElementSibling.scrollHeight <= more.previousElementSibling.clientHeight + 1;
+}
+addEventListener("resize", markLong);
+
+function render(items) {
+  const key = items.map(i => i.id).join();
+  if (key === shown) return;
+  shown = key; drawn = performance.now();
+  $("status").textContent = items.length ? (items.length === 1 ? "1 request waits for you" : items.length + " requests wait for you") : "Nothing waits for you";
+  if (!items.length) { $("list").innerHTML = '<p class="empty">When an agent asks for permission, it shows up here.</p>'; return; }
+  $("list").innerHTML = items.map(i => {
+    const hidden = ([i.tool, i.summary, i.cwd, ...i.fields.flat()].join("\n").match(HIDDEN) || []).length;
+    return `
+    <section class="card" data-id="${esc(i.id)}">
+      <div class="top"><b>${show(i.source)}</b><span>${show(i.tool)}</span></div>
+      ${i.summary || !i.fields.length ? box("", i.summary || "(no details)") : ""}
+      ${i.fields.map(([name, value]) => box(name, value)).join("")}
+      ${hidden ? `<p class="err">This request contains ${hidden === 1 ? "a hidden character" : hidden + " hidden characters"}, shown as ⟨U+…⟩. They can make it look different from what runs. Deny unless you expected them.</p>` : ""}
+      <div class="where">${i.cwd ? "In " + show(i.cwd) : ""}${i.session ? " · session " + show(i.session.slice(0, 8)) : ""}</div>
+      <div class="row">
+        <button class="deny" data-act="deny">Deny</button>
+        <button class="allow" data-act="allow" aria-label="Hold to allow once"><i></i><span>Hold to allow</span></button>
+      </div>
+    </section>`;
+  }).join("");
+  markLong();
+  for (const i of items) if (!seen.has(i.id)) { seen.add(i.id); try { navigator.vibrate && navigator.vibrate(30); } catch (e) {} }
+}
+
+async function decide(id, decision) {
+  let said = "";
+  try {
+    const {state} = await api("POST", `/v1/requests/${encodeURIComponent(id)}/decision`, {decision});
+    if (state !== decision) said = state === "expired" ? "That request had stopped waiting. Your answer changed nothing." : `That request was already ${state === "deny" ? "denied" : "allowed"}. Your answer changed nothing.`;
+  } catch (e) {
+    if (e.message === "HTTP 404") said = "That request had stopped waiting. Your answer changed nothing.";
+    else if (e.message !== "auth") said = "Could not send. Try again.";
+  }
+  note(said); shown = null; poll();
+}
+
+$("list").addEventListener("click", e => {
+  const b = e.target.closest("button[data-act=deny]");
+  if (b && !settling()) decide(b.closest(".card").dataset.id, "deny");
+});
+
+// Allow takes one steady press on one button: anything else that happens meanwhile ends it.
+let hold = null;  // {btn, timer, at}; `at` is the pointer, unset for the keyboard
+const over = (btn, {x, y}) => { const r = btn.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; };
+function endHold() {
+  if (!hold) return;
+  clearTimeout(hold.timer);
+  const fill = hold.btn.querySelector("i");
+  fill.style.transition = "width 150ms"; fill.style.width = "0";
+  hold = null;
+}
+function press(e, wanted, at) {
+  const btn = e.target.closest("button[data-act=allow]"), busy = hold;
+  endHold();
+  if (!btn || !wanted) return;
+  e.preventDefault();
+  if (busy || settling()) return;
+  const fill = btn.querySelector("i");
+  fill.style.transition = `width ${HOLD}ms linear`; fill.style.width = "100%";
+  hold = {btn, at, timer: setTimeout(() => {
+    const steady = !at || over(btn, at);
+    endHold();
+    if (!steady) return;
+    try { navigator.vibrate && navigator.vibrate(60); } catch (e) {}
+    decide(btn.closest(".card").dataset.id, "allow");
+  }, HOLD)};
+}
+document.addEventListener("pointerdown", e => press(e, e.isPrimary && e.button === 0 && !e.ctrlKey, {id: e.pointerId, x: e.clientX, y: e.clientY}));
+document.addEventListener("pointermove", e => {
+  if (!hold || !hold.at || hold.at.id !== e.pointerId) return;
+  hold.at.x = e.clientX; hold.at.y = e.clientY;
+  if (!over(hold.btn, hold.at)) endHold();
+});
+document.addEventListener("keydown", e => {
+  if (!e.repeat) press(e, e.key === "Enter" || e.key === " ");
+  else if (hold) e.preventDefault();
+});
+for (const ev of ["pointerup", "pointercancel", "keyup"]) document.addEventListener(ev, endHold);
+document.addEventListener("focusout", e => { if (hold && e.target === hold.btn) endHold(); });
+addEventListener("blur", endHold);
+
+let timer = null, polls = 0;
+async function poll() {
+  clearTimeout(timer);
+  const n = ++polls;
+  if (!token) return askToken();
+  try {
+    const {requests} = await api("GET", "/v1/requests");
+    if (n !== polls) return;  // a newer poll is on its way
+    if (!hold) render(requests);
+  } catch (e) {
+    if (n !== polls) return;
+    if (!token) return askToken(true);
+    $("status").innerHTML = '<span class="err">Cannot reach the gate. Retrying.</span>';
+    shown = null;
+  }
+  timer = setTimeout(poll, document.hidden ? 10000 : 2000);
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) endHold(); else poll(); });
+poll();
+}
+</script>
+</body>
+</html>
