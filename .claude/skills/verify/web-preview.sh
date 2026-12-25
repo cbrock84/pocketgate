@@ -20,6 +20,9 @@ cd "$out"
 react="$(node -p "require('./package.json').dependencies.react")"
 pnpm install --frozen-lockfile >/dev/null
 pnpm add "react-dom@$react" react-native-web@^0.21.4 >/dev/null
+# pnpm hard-links package files from a store that every project shares; writing without the rm
+# would change this file in all of them.
+rm -f node_modules/expo-secure-store/build/ExpoSecureStore.web.js
 cat > node_modules/expo-secure-store/build/ExpoSecureStore.web.js <<'JS'
 const key = (k) => `preview.${k}`;
 export default {
