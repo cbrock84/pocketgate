@@ -1,8 +1,10 @@
 """Tests for the gate spike: server, inbox and the Claude Code hook, end to end on loopback."""
 import io
 import json
+import socket
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
@@ -44,7 +46,7 @@ EVENT = {"hook_event_name": "PermissionRequest", "tool_name": "Bash", "session_i
          "cwd": "/repo", "tool_input": {"command": "rm -rf build", "description": "Clean"}}
 
 
-def run_hook(base, answer):
+def run_hook(base, answer, event=EVENT):
     """Run the hook while a 'phone' answers the first waiting request."""
     out = {}
 
@@ -59,7 +61,7 @@ def run_hook(base, answer):
 
     t = threading.Thread(target=phone)
     t.start()
-    out["decision"] = hook.decide(EVENT, base, TOKEN, budget=8)
+    out["decision"] = hook.decide(event, base, TOKEN, budget=8)
     t.join()
     return out["decision"]
 
@@ -152,3 +154,112 @@ def test_token_file_private(tmp_path):
     t = gate.load_token(tmp_path)
     assert (tmp_path / "token").stat().st_mode & 0o077 == 0
     assert gate.load_token(tmp_path) == t
+
+
+
+
+def test_questions_stay_in_the_terminal(server):
+    base, inbox = server
+    event = {**EVENT, "tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Tabs?"}]}}
+    assert hook.decide(event, base, TOKEN, budget=1) is None
+    assert inbox.items == {}
+
+
+def test_allowing_a_plan_sends_its_input_back(server):
+    base, _ = server
+    plan = {"plan": "# Plan", "planFilePath": "/plans/a.md"}
+    event = {**EVENT, "tool_name": "ExitPlanMode", "tool_input": plan}
+    assert run_hook(base, "allow", event) == {"behavior": "allow", "updatedInput": plan}
+
+
+def test_request_leaves_the_phone_when_its_hook_stops_waiting(server):
+    base, inbox = server
+    inbox.ttl = 60
+    _, item = req(base, "POST", "/v1/requests", {"tool": "Bash"})
+    with socket.create_connection(("127.0.0.1", int(base.rsplit(":", 1)[1]))) as waiter:
+        waiter.sendall(f"GET /v1/requests/{item['id']}/wait?timeout=50 HTTP/1.0\r\nAuthorization: Bearer {TOKEN}\r\n\r\n".encode())
+        time.sleep(0.5)
+        assert len(req(base, "GET", "/v1/requests")[1]["requests"]) == 1
+    for _ in range(50):  # well under GRACE, so this is the hang-up being noticed
+        if not req(base, "GET", "/v1/requests")[1]["requests"]:
+            break
+        time.sleep(0.1)
+    assert req(base, "GET", "/v1/requests")[1]["requests"] == []
+    assert req(base, "POST", f"/v1/requests/{item['id']}/decision", {"decision": "allow"})[1]["state"] == "expired"
+
+
+def test_request_nobody_waits_for_leaves_the_phone():
+    now = [0.0]
+    inbox = gate.Inbox(ttl=540, clock=lambda: now[0])
+    inbox.add({"tool": "Bash"})
+    now[0] = 5
+    assert len(inbox.pending()) == 1
+    now[0] = 20
+    assert inbox.pending() == []
+
+
+@pytest.mark.parametrize("raw, length", [(b"null", "4"), (b"[]", "2"), (b"{}", "two"), (b"{}", "-1")])
+def test_bad_body_gets_an_answer(server, raw, length):
+    base, _ = server
+    r = urllib.request.Request(base + "/v1/requests", data=raw, method="POST",
+                               headers={"Authorization": f"Bearer {TOKEN}", "Content-Length": length})
+    with pytest.raises(urllib.error.HTTPError) as e:
+        urllib.request.urlopen(r, timeout=5)
+    assert e.value.code == 400
+
+
+def test_bad_timeout_gets_an_answer(server):
+    base, _ = server
+    _, item = req(base, "POST", "/v1/requests", {"tool": "Bash"})
+    assert req(base, "GET", f"/v1/requests/{item['id']}/wait?timeout=soon")[0] == 400
+
+
+def test_empty_token_file_is_replaced(tmp_path):
+    (tmp_path / "token").touch(mode=0o644)
+    t = gate.load_token(tmp_path)
+    assert len(t) > 30 and gate.load_token(tmp_path) == t
+    assert (tmp_path / "token").stat().st_mode & 0o077 == 0
+
+
+def test_plain_http_skips_the_proxy(server, monkeypatch):
+    base, _ = server
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.setattr(urllib.request, "_opener", None)  # urlopen would keep the proxies it saw first
+    assert hook.call(base, TOKEN, "GET", "/v1/requests") == {"requests": []}
+
+
+def test_https_is_tunneled_through_the_proxy(monkeypatch):
+    got = []
+    with socket.create_server(("127.0.0.1", 0)) as proxy:
+        proxy.settimeout(5)
+
+        def serve():
+            conn, _ = proxy.accept()
+            with conn:
+                got.append(conn.recv(65536))
+
+        monkeypatch.setenv("https_proxy", f"http://127.0.0.1:{proxy.getsockname()[1]}")
+        monkeypatch.delenv("no_proxy", raising=False)
+        monkeypatch.delenv("NO_PROXY", raising=False)
+        t = threading.Thread(target=serve)
+        t.start()
+        with pytest.raises(OSError):
+            hook.call("https://gate.example", TOKEN, "GET", "/v1/requests", timeout=5)
+        t.join()
+    assert got[0].startswith(b"CONNECT gate.example:443") and TOKEN.encode() not in got[0]
+
+
+def test_listens_on_ipv6_loopback():
+    try:
+        socket.create_server(("::1", 0), family=socket.AF_INET6).close()
+    except OSError:
+        pytest.skip("no IPv6 loopback on this machine")
+    srv = gate.make_server("::1", 0, gate.make_handler(gate.Inbox(), TOKEN))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert req(f"http://[::1]:{srv.server_address[1]}", "GET", "/healthz") == (200, {"ok": True})
+    finally:
+        srv.shutdown()
+        srv.server_close()

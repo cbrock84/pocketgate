@@ -19,6 +19,8 @@ import hmac
 import json
 import os
 import secrets
+import select
+import socket
 import sys
 import threading
 import time
@@ -30,6 +32,7 @@ from urllib.parse import parse_qs, urlparse
 MAX_BODY = 64 * 1024
 MAX_PENDING = 100
 DEFAULT_TTL = 540  # under Claude Code's 600 s hook timeout
+GRACE = 10  # seconds a request stays on the phone with no hook waiting on it
 HOME = Path(os.environ.get("POCKETGATE_GATE_HOME", Path.home() / ".pocketgate-gate"))
 PAGE = Path(__file__).with_name("phone.html")
 
@@ -38,7 +41,10 @@ def load_token(home: Path = HOME) -> str:
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
     path = home / "token"
     if path.exists():
-        return path.read_text().strip()
+        token = path.read_text().strip()
+        if token:
+            return token
+        path.unlink()  # a first run cut short left it empty: start over
     token = secrets.token_urlsafe(32)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w") as f:
@@ -58,7 +64,7 @@ class Inbox:
     def _expire(self) -> None:
         now = self.clock()
         for item in self.items.values():
-            if item["state"] == "pending" and now >= item["deadline"]:
+            if item["state"] == "pending" and (now >= item["deadline"] or now - item["seen"] > GRACE):
                 item["state"] = "expired"
         # Forget decided items after a while so memory stays small.
         for key in [k for k, v in self.items.items() if v["state"] != "pending" and now - v["deadline"] > 600]:
@@ -70,6 +76,7 @@ class Inbox:
             if sum(1 for v in self.items.values() if v["state"] == "pending") >= MAX_PENDING:
                 raise OverflowError("too many waiting requests")
             rid = secrets.token_hex(8)
+            now = self.clock()
             item = {
                 "id": rid,
                 "source": str(req.get("source") or "agent")[:40],
@@ -78,7 +85,8 @@ class Inbox:
                 "cwd": str(req.get("cwd") or "")[:500],
                 "session": str(req.get("session") or "")[:80],
                 "created": time.time(),
-                "deadline": self.clock() + self.ttl,
+                "deadline": now + self.ttl,
+                "seen": now,
                 "state": "pending",
                 "message": "",
             }
@@ -105,14 +113,16 @@ class Inbox:
                 self.cond.notify_all()
             return public(item)
 
-    def wait(self, rid: str, timeout: float) -> dict | None:
+    def wait(self, rid: str, timeout: float, gone=lambda: False) -> dict | None:
+        """Block until the request is settled or `timeout` passes. `gone` tells when the hook has hung up."""
         end = self.clock() + max(0.0, min(timeout, self.ttl))
         with self.cond:
+            item = self.items.get(rid)
+            if item is None:
+                return None
             while True:
+                item["seen"] = float("-inf") if gone() else self.clock()
                 self._expire()
-                item = self.items.get(rid)
-                if item is None:
-                    return None
                 left = min(end, item["deadline"]) - self.clock()
                 if item["state"] != "pending" or left <= 0:
                     return public(item)
@@ -156,8 +166,11 @@ def make_handler(inbox: Inbox, token: str, ntfy_url: str | None = None, page_url
                     "Content-Security-Policy",
                     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src data:",
                 )
-            self.end_headers()
-            self.wfile.write(body)
+            try:
+                self.end_headers()
+                self.wfile.write(body)
+            except ConnectionError:  # the hook or the phone hung up
+                pass
 
         def _json(self, code: int, obj) -> None:
             self._send(code, json.dumps(obj).encode())
@@ -169,16 +182,25 @@ def make_handler(inbox: Inbox, token: str, ntfy_url: str | None = None, page_url
                 self._json(401, {"error": "unauthorized"})
             return ok
 
-        def _body(self):
-            n = int(self.headers.get("Content-Length") or 0)
-            if n > MAX_BODY:
+        def _gone(self) -> bool:
+            try:
+                return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
+            except OSError:
+                return True
+
+        def _body(self) -> dict | None:
+            size = self.headers.get("Content-Length") or "0"
+            if size.isdecimal() and int(size) > MAX_BODY:
                 self._json(413, {"error": "too large"})
                 return None
             try:
-                return json.loads(self.rfile.read(n) or b"{}")
-            except ValueError:
+                body = json.loads(self.rfile.read(int(size)) or b"{}") if size.isdecimal() else None
+            except (ValueError, RecursionError):
+                body = None
+            if not isinstance(body, dict):
                 self._json(400, {"error": "bad json"})
                 return None
+            return body
 
         def do_GET(self):
             url = urlparse(self.path)
@@ -192,8 +214,11 @@ def make_handler(inbox: Inbox, token: str, ntfy_url: str | None = None, page_url
             if parts == ["v1", "requests"]:
                 return self._json(200, {"requests": inbox.pending()})
             if len(parts) == 4 and parts[:2] == ["v1", "requests"] and parts[3] == "wait":
-                t = float(parse_qs(url.query).get("timeout", ["30"])[0])
-                item = inbox.wait(parts[2], t)
+                try:
+                    t = float(parse_qs(url.query).get("timeout", ["30"])[0])
+                except ValueError:
+                    return self._json(400, {"error": "bad timeout"})
+                item = inbox.wait(parts[2], t, self._gone)
                 return self._json(200, item) if item else self._json(404, {"error": "not found"})
             self._json(404, {"error": "not found"})
 
@@ -222,6 +247,13 @@ def make_handler(inbox: Inbox, token: str, ntfy_url: str | None = None, page_url
     return Handler
 
 
+def make_server(host: str, port: int, handler) -> ThreadingHTTPServer:
+    class Server(ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+
+    return Server((host, port), handler)
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Pocketgate gate: approve agent actions from your phone.")
     ap.add_argument("--host", default="127.0.0.1", help="bind address (default 127.0.0.1; put tailscale serve in front)")
@@ -233,9 +265,10 @@ def main(argv=None) -> int:
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         print("Warning: listening beyond this computer. The gate has no TLS of its own; use tailscale serve.", file=sys.stderr)
     token = load_token()
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(Inbox(args.ttl), token, args.ntfy, args.url))
-    base = (args.url or f"http://{args.host}:{args.port}").rstrip("/")
-    print(f"Pocketgate gate on {args.host}:{args.port}")
+    server = make_server(args.host, args.port, make_handler(Inbox(args.ttl), token, args.ntfy, args.url))
+    address = f"[{args.host}]:{args.port}" if ":" in args.host else f"{args.host}:{args.port}"
+    base = (args.url or f"http://{address}").rstrip("/")
+    print(f"Pocketgate gate on {address}")
     print(f"Open on your phone once: {base}/#t={token}")
     try:
         server.serve_forever()

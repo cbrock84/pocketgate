@@ -40,16 +40,21 @@ def call(base: str, token: str, method: str, path: str, body=None, timeout: floa
     data = json.dumps(body).encode() if body is not None else None
     req = urllib.request.Request(base + path, data=data, method=method, headers={
         "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    # Plain http goes straight to the gate, whatever http_proxy says; https may be tunneled through a proxy.
+    proxies = {name: url for name, url in urllib.request.getproxies().items() if name == "https"}
+    with urllib.request.build_opener(urllib.request.ProxyHandler(proxies)).open(req, timeout=timeout) as resp:
         return json.loads(resp.read())
 
 
 def decide(event: dict, base: str, token: str, budget: float = 590) -> dict | None:
     tool = str(event.get("tool_name") or "")
+    tool_input = event.get("tool_input") or {}
+    if tool == "AskUserQuestion":
+        return None  # it needs an answer, not a yes: leave it to the terminal
     item = call(base, token, "POST", "/v1/requests", {
         "source": "Claude Code",
         "tool": tool,
-        "summary": summarize(tool, event.get("tool_input") or {}),
+        "summary": summarize(tool, tool_input),
         "cwd": event.get("cwd") or "",
         "session": event.get("session_id") or "",
     })
@@ -58,6 +63,8 @@ def decide(event: dict, base: str, token: str, budget: float = 590) -> dict | No
         step = min(WAIT_STEP, left)
         state = call(base, token, "GET", f"/v1/requests/{item['id']}/wait?timeout={step:.0f}", timeout=step + 10)
         if state["state"] == "allow":
+            if tool == "ExitPlanMode":  # Claude Code takes a plan's approval only with the input it sent
+                return {"behavior": "allow", "updatedInput": tool_input}
             return {"behavior": "allow"}
         if state["state"] == "deny":
             return {"behavior": "deny", "message": state.get("message") or "Denied from your phone in Pocketgate gate."}
