@@ -19,8 +19,9 @@ git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' 
 done | tar --null -T - -cf - | tar -xf - -C "$out"
 cd "$out"
 react="$(node -p "require('./package.json').dependencies.react")"
-pnpm install --frozen-lockfile >/dev/null
-pnpm add "react-dom@$react" react-native-web@^0.21.4 >/dev/null
+# Errors only. pnpm prints them on stdout, so sending that to /dev/null would hide why it failed.
+pnpm install --frozen-lockfile --loglevel=error
+pnpm add --loglevel=error "react-dom@$react" react-native-web@^0.21.4
 # pnpm hard-links package files from a store that every project shares; writing without the rm
 # would change this file in all of them.
 rm -f node_modules/expo-secure-store/build/ExpoSecureStore.web.js
