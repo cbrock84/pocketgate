@@ -6,7 +6,8 @@
 # gives expo-secure-store a localStorage stand-in: preview only, never for real credentials.
 set -euo pipefail
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-out="${1:-/tmp/pocketgate-web}"
+# Absolute, so the check below sees where it points and the cd further down does not move it.
+out="$(node -p 'path.resolve(process.argv[1])' -- "${1:-/tmp/pocketgate-web}")"
 case "$out" in "$repo"|"$repo"/*) echo "Pick a scratch directory outside the repo." >&2; exit 2;; esac
 if [ -e "$out" ] && [ ! -e "$out/.pocketgate-preview" ]; then
   echo "$out exists and was not made by this script; pick another directory." >&2; exit 2

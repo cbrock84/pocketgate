@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, test } from 'vitest';
@@ -48,4 +48,14 @@ test('the storage stand-in stays out of the shared package store', () => {
   expect(preview(repo, out).status).toBe(0);
   expect(readFileSync(join(out, STUB), 'utf8')).toContain('localStorage');
   expect(readFileSync(storeFile, 'utf8')).toBe('original');
+});
+
+test('a relative path inside the repo is refused', () => {
+  expect(preview(repo, 'preview').status).toBe(2);
+  expect(existsSync(join(repo, 'preview'))).toBe(false);
+});
+
+test('a relative path outside the repo is built where it points', () => {
+  expect(preview(root, 'out')).toMatchObject({ status: 0, output: `Built ${join(root, 'out')}/dist\n` });
+  expect(existsSync(join(root, 'out/dist'))).toBe(true);
 });
