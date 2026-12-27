@@ -8,6 +8,16 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 
 ## [Unreleased]
 
+## [1.3.1]
+
+### Availability
+- Android: this update also brings the 1.2.0 and 1.3.0 changes that apply to Android.
+
+### Fixed
+- Renaming and deleting chats works again on Hermes 1.0 dashboards, which refused both with "this app is out of sync". Older dashboards work as before.
+- When your gateway won't rename or delete a chat, Pocketgate says why, such as the agent still working in it or another chat already having that name.
+- Android: sending messages, approvals, Stop and attachments work on Hermes 1.0 gateway sessions. The 1.1.0 app couldn't send there.
+
 ## [1.3.0] - 2026-12-22
 
 ### Availability

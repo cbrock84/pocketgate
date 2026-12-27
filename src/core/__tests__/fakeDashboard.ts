@@ -96,7 +96,8 @@ export const okFetch =
   async (url, init) => {
     seen.push({ url, headers: init.headers });
     const path = url.replace('https://dash.example.com', '').split('?')[0]!;
-    const body = bodies[path] ?? {};
+    // Every chat is stored and unchanged unless the test says otherwise (Hermes 1.0's edit snapshot).
+    const body = bodies[path] ?? (path.endsWith('/mutation-snapshot') ? { exists: true, runtime_revision: 0, runtime_generation: 0 } : {});
     return { ok: true, status: 200, text: async () => JSON.stringify(body), body: null };
   };
 
