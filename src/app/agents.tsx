@@ -10,6 +10,7 @@ import { useGatewayContext } from '../platform/GatewayProvider';
 import { haptic } from '../ui/haptics';
 import { Loading, Notice, ServerPage, usePoll, useServerStyles } from '../ui/serverKit';
 import { font, radius, themed, useTheme } from '../ui/theme';
+import { useMenuGuard } from '../ui/useMenuGuard';
 
 /** How often the list is read again while it is open; pull to refresh reads it at once. */
 const POLL_MS = 30_000;
@@ -109,6 +110,7 @@ function AgentRow({ agent, first, busy, onOpen, onNew }: { agent: Agent; first: 
   const t = useTheme();
   const when = agent.chat ? shortWhen(agent.chat.lastActive, new Date()) : '';
   const line = agentLine(agent);
+  const guard = useMenuGuard();
   // New chat only with the home agent: other agents' extra chats would not show in Chats yet (D150).
   const pick = (id: string) => (id === 'new' && agent.isHome ? onNew() : onOpen());
   const initial = (Array.from(agent.label)[0] ?? '?').toUpperCase();
@@ -121,7 +123,7 @@ function AgentRow({ agent, first, busy, onOpen, onNew }: { agent: Agent; first: 
       accessibilityActions={agent.reachable && agent.isHome ? [{ name: 'new', label: 'New chat' }] : []}
       onAccessibilityAction={(e) => pick(e.nativeEvent.actionName)}
       disabled={!agent.reachable || busy}
-      onPress={onOpen}
+      onPress={() => guard.press(onOpen)}
       style={({ pressed }) => [styles.row, !first && styles.rowDivided, pressed && { backgroundColor: t.raised }]}
     >
       <View style={[styles.avatar, !agent.reachable && styles.dim]}>
@@ -146,6 +148,7 @@ function AgentRow({ agent, first, busy, onOpen, onNew }: { agent: Agent; first: 
   if (!agent.reachable) return row;
   return (
     <MenuView
+      {...guard.menu}
       shouldOpenOnLongPress
       actions={
         agent.isHome

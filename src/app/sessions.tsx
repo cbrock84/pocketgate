@@ -92,6 +92,7 @@ import { closeSwipeRows, SwipeRow, swipeJustHappened } from '../ui/SwipeRow';
 import { themed, useTheme, font, largeTitle, mono, radius } from '../ui/theme';
 import { settleSpring, useReduceMotion } from '../ui/motion';
 import { useHover } from '../ui/useHover';
+import { useMenuGuard } from '../ui/useMenuGuard';
 import { useLayout } from '../ui/useLayout';
 import { useTasksOffered } from '../ui/ChatTasks';
 
@@ -1328,6 +1329,7 @@ function SessionRow({
   const styles = useStyles();
   const t = useTheme();
   const [hovered, hover] = useHover();
+  const guard = useMenuGuard();
   const when = shortWhen(item.lastActive, new Date());
   // The gateway's mark leads the quiet line under the preview, so VoiceOver reads it with the row (D123).
   const facts = host ? [host, ...rowFacts(item)] : rowFacts(item);
@@ -1356,6 +1358,7 @@ function SessionRow({
       ]}
     >
     <MenuView
+      {...guard.menu}
       shouldOpenOnLongPress
       actions={menu.map((id) => {
         if (id === 'beside') return { id, title: 'Open beside', image: 'rectangle.split.2x1' };
@@ -1388,7 +1391,7 @@ function SessionRow({
         })}
         onAccessibilityAction={(e) => pick(e.nativeEvent.actionName)}
         accessibilityHint={switches ? 'Switches to that gateway' : undefined}
-        onPress={() => (swipeJustHappened() ? undefined : onOpen())}
+        onPress={() => (swipeJustHappened() ? undefined : guard.press(onOpen))}
         {...hover}
         style={({ pressed }) => [
           styles.row,

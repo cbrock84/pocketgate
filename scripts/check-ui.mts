@@ -62,6 +62,8 @@ const v33: { id: string; label: string; url: string }[] = createRequire(import.m
 const v33Pairs = v33.map((s) => `${s.id}:${s.label}:${s.url}`);
 const v33Core = ANDROID_V33_ACTIONS.map((q) => `${q.action}:${q.title}:${q.url}`);
 if (v33Pairs.join() !== v33Core.join()) problems.push(`plugins/withQuickActions.js: Android 13+ shortcuts ${v33Pairs.join(', ')} differ from src/core/quickActions.ts ${v33Core.join(', ')}`);
+// D159: with predictive back on, Android's Back leaves the app from any screen (react-native#58407).
+if (appJson.expo?.android?.predictiveBackGestureEnabled !== false) problems.push('app.json: android.predictiveBackGestureEnabled must stay false until Back works with it on an emulator (D159)');
 
 if (problems.length > 0) {
   console.error(`UI check found ${problems.length} problem(s):\n${problems.join('\n')}`);
