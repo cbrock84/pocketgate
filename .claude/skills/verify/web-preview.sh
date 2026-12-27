@@ -6,7 +6,8 @@
 # gives expo-secure-store a localStorage stand-in: preview only, never for real credentials.
 set -euo pipefail
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-out="${1:-/tmp/pocketgate-web}"
+# Absolute, so the check below sees where it points and the cd further down does not move it.
+out="$(node -p 'path.resolve(process.argv[1])' -- "${1:-/tmp/pocketgate-web}")"
 case "$out" in "$repo"|"$repo"/*) echo "Pick a scratch directory outside the repo." >&2; exit 2;; esac
 if [ -e "$out" ] && [ ! -e "$out/.pocketgate-preview" ]; then
   echo "$out exists and was not made by this script; pick another directory." >&2; exit 2
@@ -18,8 +19,12 @@ git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' 
 done | tar --null -T - -cf - | tar -xf - -C "$out"
 cd "$out"
 react="$(node -p "require('./package.json').dependencies.react")"
-pnpm install --frozen-lockfile >/dev/null
-pnpm add "react-dom@$react" react-native-web@^0.21.4 >/dev/null
+# Errors only. pnpm prints them on stdout, so sending that to /dev/null would hide why it failed.
+pnpm install --frozen-lockfile --loglevel=error
+pnpm add --loglevel=error "react-dom@$react" react-native-web@^0.21.4
+# pnpm hard-links package files from a store that every project shares; writing without the rm
+# would change this file in all of them.
+rm -f node_modules/expo-secure-store/build/ExpoSecureStore.web.js
 cat > node_modules/expo-secure-store/build/ExpoSecureStore.web.js <<'JS'
 const key = (k) => `preview.${k}`;
 export default {
