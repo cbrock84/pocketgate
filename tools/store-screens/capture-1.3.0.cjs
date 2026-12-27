@@ -20,7 +20,9 @@ const j=p.getByLabel('Jump to latest');if(await j.count()){await j.first().click
 await shot('4-script');
 await go('/server');await shot('6-status');
 await go('/server/activity');await shot('7-jobs');
-await go('/sessions');await p.getByText('Why is the site slow?').first().click();await W(5000);await p.getByText(/2 steps/).first().click();await W(1500);
+await go('/sessions');await p.getByText('Why is the site slow?').first().click();await W(5000);
+// On iPad the chat list stays on screen and its row says "2 steps" too, so click the chip by its full label and wait for the output it opens.
+await p.getByText(/2 steps · terminal/).click();await p.getByText(/autovacuum worker/).waitFor();await W(1500);
 await shot('2-steps');
 await go('/connect');await shot('9-connect');
 await b.close();})();
