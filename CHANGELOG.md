@@ -8,6 +8,12 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-22
+
+### Availability
+- iPhone and iPad: on the App Store since December 22, 2026.
+- Android: coming in a later update. Items marked Android arrive then.
+
 ### Added
 - Android: Pocketgate may ask you to rate it on Google Play, on the same calm-moment rules as on iPhone and iPad, and Settings has a Rate Pocketgate row.
 - Agents, in the Chats menu: each profile on your gateway as an agent with its own ongoing chat, showing its latest line and when. Tap one to open its chat. Your gateway's own agent also has New chat: touch and hold it. A profile your gateway lists but isn't running shows as not running and can't be opened. In a chat with any other agent, Branch from here, Send as a new chat, Regenerate as new chat and Rename aren't offered. Needs the Hermes dashboard (not the API server). Works in demo mode too.
