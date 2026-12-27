@@ -37,7 +37,7 @@ Demo mode runs scripted chats, including a tool call and an approval, with no ga
 WHAT YOU NEED
 A Hermes Agent dashboard or gateway API server that you run, reachable over HTTPS (for example with Tailscale Serve). Setup steps are in the README on GitHub.
 
-Pocketgate is an independent project. It is not affiliated with or endorsed by Nous Research.
+An official app from Nous Research exists. Pocketgate is independent: it is not affiliated with or endorsed by Nous Research.
 
 ## Graphics
 - Icon 512x512: store/play/icon-512.png (from assets/icon.png)

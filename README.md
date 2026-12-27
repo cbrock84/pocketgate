@@ -14,9 +14,11 @@
 
 **Pocketgate** is a free, open-source iOS and Android client for a [Hermes Agent](https://hermes-agent.nousresearch.com/) gateway that you run. Watch each step as your agent works, and approve risky commands with a deliberate hold. There is no Pocketgate account, backend, analytics, or relay: the app talks only to your server, over HTTPS.
 
-Pocketgate is an independent project from Chris Brock LLC. It is not affiliated with or endorsed by Nous Research.
+Pocketgate is an independent project from Chris Brock LLC. It is not affiliated with or endorsed by Nous Research. **An official app from Nous Research exists** ([Hermes Mobile](https://hermesagent.com/mobile), which needs iOS 26 or later on iPhone and iPad). Pocketgate stays free, open source, account-free and relay-free, and runs on iOS 16.4 and later (D154).
 
 > **Status:** live on the [App Store](https://apps.apple.com/us/app/pocketgate-ai-agent-client/id6841056278) for iPhone and iPad (since 2026-12-08) and on [Google Play](https://play.google.com/store/apps/details?id=com.chrisbrockllc.pocketgate) for Android (since 2026-12-16). Android has been checked on an emulator, not yet on a physical device.
+>
+> **Maintenance only (since 2026-12-27):** Pocketgate gets bug fixes. No new features are planned (D157).
 
 <p align="center">
   <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/light-1-needs-you.png"><img src="docs/images/dark-1-needs-you.png" width="240" alt="Chats list with a Needs you section and a Review button"></picture>
@@ -35,7 +37,7 @@ Pocketgate is an independent project from Chris Brock LLC. It is not affiliated 
 - **Dashboard first.** Uses the Hermes dashboard when available (search, resumable sessions), the API server otherwise (D11). It never touches the dashboard's admin screens.
 - **Markdown replies**, a Stop button, and **demo mode** with scripted chats, a tool call, and an approval.
 
-What's next is on the [roadmap](https://chrisbrockllc.com/pocketgate/roadmap) (source: [docs/roadmap.json](docs/roadmap.json)); what shipped is in [CHANGELOG.md](CHANGELOG.md).
+What is being fixed is on the [roadmap](https://chrisbrockllc.com/pocketgate/roadmap) (source: [docs/roadmap.json](docs/roadmap.json)); what shipped is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Set up your server
 

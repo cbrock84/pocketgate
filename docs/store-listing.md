@@ -47,7 +47,7 @@ Draft copy for the App Store and Google Play. Every claim below is checked again
 > WHAT YOU NEED
 > A Hermes Agent dashboard or gateway API server that you run, reachable over HTTPS (for example with Tailscale Serve). Setup steps are in the README on GitHub.
 >
-> Pocketgate is an independent project. It is not affiliated with or endorsed by Nous Research.
+> An official app from Nous Research exists. Pocketgate is independent: it is not affiliated with or endorsed by Nous Research.
 
 ## Google Play
 
