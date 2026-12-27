@@ -76,7 +76,7 @@
       "items": [
         { "title": "PDF previews in Files on iPhone and iPad", "status": "done" },
         { "title": "Small video previews in Files", "status": "done" },
-        { "title": "Questions that say what really happens: the agent pauses until you answer, and the card says how long your gateway waits when it says; picking several choices reaches the agent as separate answers; questions asked together are one short form, and questions a Hermes 1.0 gateway asks one at a time are numbered: built, waiting on one try against a live 1.0 gateway", "status": "done" },
+        { "title": "Questions that say what really happens: the agent pauses until you answer, and the card says how long your gateway waits when it says; picking several choices reaches the agent as separate answers; questions asked together are one short form, and questions a Hermes 1.0 gateway asks one at a time are numbered", "status": "done" },
         { "title": "Full-screen image viewer", "status": "done" },
         { "title": "Quote a message; a long paste becomes an attachment", "status": "done" },
         { "title": "Branch from a reply, or regenerate it as a new chat", "status": "done" },
