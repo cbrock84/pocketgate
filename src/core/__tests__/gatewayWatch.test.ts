@@ -30,7 +30,7 @@ import {
 import { HermesError } from '../hermesClient';
 
 /**
- * Watch (1.3, D122, owner card D119 pending): one gateway is in use; up to
+ * Watch (1.3, D122; owner card D119, closed under D153): one gateway is in use; up to
  * three others are watched while the app is in front, for their chat list and
  * whether anything waits on the person. Never an attached stream, never an
  * approval shown in place.

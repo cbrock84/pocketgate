@@ -1,6 +1,6 @@
 /**
- * Watch (1.3, D122; the owner's card D119 is pending, this is its recommended
- * option A): one gateway is in use; up to three other saved gateways are
+ * Watch (1.3, D122; option A of the owner's card D119, closed under
+ * D153): one gateway is in use; up to three other saved gateways are
  * watched while the app is in front. A watched gateway gives its chat list
  * (each chat's title, activity, preview and newest reply, D123), which of its
  * chats are running, and whether anything waits on the person, all held in
