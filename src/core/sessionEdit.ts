@@ -43,6 +43,9 @@ export function editWentStale(status: number | undefined, message: string): bool
   return status === 409 && (message === 'revision_conflict' || message === 'stale_generation');
 }
 
+/** For a rename whose snapshot says the gateway holds no such chat. */
+export const CHAT_GONE = 'Your gateway no longer has this chat. Pull down to refresh the list.';
+
 /** Hermes answers a refused edit with a bare reason code; say it in words. Null for anything else. */
 export function editRefusalText(reason: string, edit: 'rename' | 'delete'): string | null {
   switch (reason) {
@@ -55,7 +58,11 @@ export function editRefusalText(reason: string, edit: 'rename' | 'delete'): stri
     case 'profile_mismatch':
       return `Your sign-in isn’t allowed to ${edit} this chat on your gateway.`;
     case 'not_found':
-      return 'Your gateway no longer has this chat. Pull down to refresh the list.';
+      // Not a chat that is gone: the snapshot just found it, and Hermes answers a delete of a missing one
+      // with 200 `already_absent`. This is a stored chat it can't open again.
+      return `Your gateway couldn’t open this chat to ${edit} it, so nothing changed.`;
+    case 'session_has_children':
+      return `This chat has other chats under it, such as a subagent’s, so your gateway won’t ${edit} it.`;
     case 'unknown_execution':
       return `A reply in this chat was lost when your gateway restarted, and the gateway won’t ${edit} the chat until that reply is cleared. Discard it in the Hermes app, or run hermes sessions discard on the gateway, then try again.`;
     case 'runtime_draining':

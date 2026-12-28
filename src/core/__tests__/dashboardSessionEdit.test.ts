@@ -105,6 +105,7 @@ describe('rename and delete on a Hermes 1.0 dashboard (1.3.1)', () => {
   it.each([
     ['session_busy', /agent is working in this chat/],
     ['permission_denied', /isn’t allowed to delete/],
+    ['session_has_children', /other chats under it/],
   ])('says %s in words and does not retry', async (reason, words) => {
     const d = dashboard((call) => (call.method === 'GET' ? stored(7) : { status: 409, body: { detail: reason } }));
     await expect(client(new FakeServer(), d.fetch).deleteSession('s1')).rejects.toThrow(words);
@@ -114,6 +115,14 @@ describe('rename and delete on a Hermes 1.0 dashboard (1.3.1)', () => {
   it('says a name may be taken when the gateway only answers request_failed', async () => {
     const d = dashboard((call) => (call.method === 'GET' ? stored(7) : { status: 409, body: { detail: 'request_failed' } }));
     await expect(client(new FakeServer(), d.fetch).renameSession('s1', 'Notes')).rejects.toThrow(/Another chat may already have it/);
+  });
+
+  it('does not call a chat gone when the gateway holds it but cannot open it', async () => {
+    // Hermes 1.0 answers the delete of a chat that is gone with 200; its 404 is for a chat still in its store.
+    const d = dashboard((call) => (call.method === 'GET' ? stored(7) : { status: 404, body: { detail: 'not_found' } }));
+    const c = client(new FakeServer(), d.fetch);
+    await expect(c.deleteSession('s1')).rejects.toThrow(/couldn’t open this chat to delete it/);
+    await expect(c.renameSession('s1', 'Notes')).rejects.toThrow(/couldn’t open this chat to rename it/);
   });
 
   it('treats a chat the gateway no longer holds as deleted, and says so on a rename', async () => {

@@ -34,7 +34,7 @@ import {
   snapshotFences,
   type BranchFences,
 } from './gatewayBranch';
-import { editRefusalText, editWentStale, newEditRequestId, readEditSnapshot, withEditIdentity, type EditIdentity } from './sessionEdit';
+import { CHAT_GONE, editRefusalText, editWentStale, newEditRequestId, readEditSnapshot, withEditIdentity, type EditIdentity } from './sessionEdit';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import { joinFolder, usableFolder, parseFileText, parseListing, type FileContent, type FolderEntry } from './chatFiles';
 import { parseTodos } from './todos';
@@ -870,7 +870,7 @@ export class DashboardClient implements Gateway {
   async renameSession(id: string, title: string): Promise<void> {
     const path = `/api/sessions/${encodeURIComponent(id)}`;
     const edited = await this.editStored(id, 'rename', (identity) => this.request('PATCH', path, this.chatProfiles.body(id, { title, ...identity })));
-    if (!edited) throw new HermesError(editRefusalText('not_found', 'rename')!, 404);
+    if (!edited) throw new HermesError(CHAT_GONE, 404);
   }
 
   /**
