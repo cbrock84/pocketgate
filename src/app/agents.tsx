@@ -110,7 +110,7 @@ function AgentRow({ agent, first, busy, onOpen, onNew }: { agent: Agent; first: 
   const t = useTheme();
   const when = agent.chat ? shortWhen(agent.chat.lastActive, new Date()) : '';
   const line = agentLine(agent);
-  const guard = useMenuGuard();
+  const guard = useMenuGuard(agent.reachable);
   // New chat only with the home agent: other agents' extra chats would not show in Chats yet (D150).
   const pick = (id: string) => (id === 'new' && agent.isHome ? onNew() : onOpen());
   const initial = (Array.from(agent.label)[0] ?? '?').toUpperCase();
