@@ -923,7 +923,7 @@ Rejected: **B, an agent-agnostic client now** (the gateway layer is Hermes-shape
 
 ## D157. Maintenance now: bug fixes only, the gate shelved
 
-2026-12-27, **decided A** (owner, card, 2026-12-27 20:12 UTC). Question: what mode should Pocketgate be in? Evidence that day: Apple reported 4 units for December 7-13 and 2 for December 14-20, Google Play showed 1+ downloads, the gate had never run on a phone or with live Claude Code and was never posted, and the public roadmap still listed 55 planned items. Review: https://claude.ai/artifact/7QPB1qSwdRsNWYVg2niXju. Three-seat Fable council, 3 to 0 for A.
+2026-12-27, **decided A** (owner, card, 2026-12-27 20:12 UTC). Question: what mode should Pocketgate be in? Evidence that day: Apple reported 4 units for December 7-13 and 2 for December 14-20, Google Play showed 1+ downloads, the gate had never run on a phone or with live Claude Code and was never posted, and the public roadmap still listed 51 planned items. Review: https://claude.ai/artifact/7QPB1qSwdRsNWYVg2niXju. Three-seat Fable council, 3 to 0 for A.
 
 **Chosen, A: maintenance now.** Bug fixes only. The store listings stay up. The public roadmap lists only fixes and work already built; every unbuilt feature is removed from it (the last full list is `docs/roadmap.json` at commit 40456d2). The gate is shelved: its code and tests stay on PR #61's branch (`claude/project-thread-u6dp09`, commit 1979202) and do not come to main. D154's 2027-02-28 kill check is moot, since its outcome was this mode.
 
@@ -940,7 +940,7 @@ Rejected: **B, run the one-week gate spike as decided** (it still needed a first
 | D155 | Not used | Merge the six verify-skill pull requests (2026-12-25) |
 | D156 | Not used | How to move the validation of other app ideas forward |
 
-The next free number is D159.
+D159 is the predictive back entry under D131 (PR #68). The next free number is D160.
 
 ## D158. Ship 1.3.1 on iOS and Android
 

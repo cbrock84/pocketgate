@@ -1,6 +1,6 @@
 {
   "$comment": "Feeds https://chrisbrockllc.com/pocketgate/roadmap. Milestone status: shipped | in-progress | planned | exploring. Item status: done | in-progress | planned. A milestone is shown as shipped automatically once its version is live in the App Store or dated in CHANGELOG.md. Pocketgate is in maintenance (D157): list only bug fixes and work already built. Unbuilt features were removed on 2026-12-27; the last full list is in this file at commit 40456d2.",
-  "updated": "2026-12-27",
+  "updated": "2026-12-28",
   "milestones": [
     {
       "version": "Now",
@@ -26,12 +26,12 @@
       "version": "Android",
       "title": "Next Android update",
       "status": "in-progress",
-      "summary": "The Android version of everything in 1.3, with Android behavior done properly. Built and checked on an Android 16 emulator, not run on a phone. Google Play still has 1.1.0.",
+      "summary": "The 1.2 and 1.3 changes that apply to Android, with Android behavior done properly. Built and checked on an Android emulator, not run on a phone. Google Play still has 1.1.0.",
       "items": [
         { "title": "Send messages on Hermes 1.0's default setup, which 1.1.0 can't do", "status": "in-progress" },
         { "title": "Share text, links, photos and files into Pocketgate from any app: pick the gateway and chat, and it lands as a draft that never sends by itself", "status": "in-progress" },
-        { "title": "Alert channels you can tune in Android settings, with Deny, the question's answers and a reply field in the alert (never Allow)", "status": "in-progress" },
-        { "title": "Back gesture with a preview of where it goes; going back never approves anything", "status": "in-progress" },
+        { "title": "A Needs you alert channel you can tune in Android settings, with Deny and a reply field in the alert (never Allow)", "status": "in-progress" },
+        { "title": "Back steps out one screen at a time; going back never approves anything", "status": "in-progress" },
         { "title": "Hide chats in the recent apps view, and an optional lock after a minute away", "status": "in-progress" },
         { "title": "New chat with voice in the launcher shortcuts (Android 13 and later)", "status": "in-progress" },
         { "title": "Quick Settings tile that opens Needs you", "status": "in-progress" },
