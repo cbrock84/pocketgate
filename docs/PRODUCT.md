@@ -9,14 +9,16 @@ two differ, this file wins here.
 **PP1. The name is Pocketgate; the subtitle is "Unofficial Hermes Agent
 client".** Never lead with "Hermes", never use Nous Research branding, and
 say plainly in listings and the README that an official app exists and
-Pocketgate is independent. *From: CLAUDE.md; D154 (owner card, 2026-12-18; on PR #61).*
+Pocketgate is independent. *From: CLAUDE.md; D154 (owner card, 2026-12-18).*
 
-**PP2. Pocketgate does what only it does**: iOS 16.4 to 25, no account, no
-relay, no analytics, MIT source, older Hermes and the API server. Parity
-features with the official app are shelved; work already built is finished.
-*From: D154 (owner card A, 2026-12-18; on PR #61).*
+**PP2. Pocketgate is in maintenance: bug fixes only.** No new features are
+built, and the public roadmap lists none. It keeps what only it does: iOS
+16.4 to 25, no account, no relay, no analytics, MIT source, older Hermes and
+the API server. The store listings stay up. *From: D157 (owner card A,
+2026-12-27), which narrows D154.*
 
-**PP3. Feature requests go to GitHub Issues**; ratings are asked for only at
+**PP3. Feature requests go to GitHub Issues**, where they are kept but not
+planned while PP2 holds; ratings are asked for only at
 the moments D56 names. *From: D55, D56.*
 
 **Studio rules cited in this repository** (restated from games-v1):

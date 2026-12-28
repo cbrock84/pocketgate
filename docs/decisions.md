@@ -909,7 +909,45 @@ Rejected: **REST `/api/profiles` for the list** (no ongoing chat in it, so a tap
 - **D89, D90, D92, D93 and the PDF part of D91 accepted as recommended.** The Fable council settled them (P6), and they shipped in 1.3.0 (2026-12-22, CHANGELOG); D93's live Compress is still planned. D91's video half is not accepted: D96 records Chris overruling it, and video previews are built. D90's in-memory transcript cache follows SECURITY.md S8 (nothing that may hold secrets on disk); D93 keeps Compress demo-only until a live test, per P30 (no claim before a check). D94 was built inside D89 and stands.
 - **The D119 card (watch or live) and the D120 card (one merged Chats list): A and the recommended merged list**, as built in D122 and D123 (shipped in 1.3.0, 2026-12-22); their two 1.3 roadmap items move to done. The owner card of 2026-12-18 ("narrow Pocketgate", A) finishes work already built and shelves only new parity work. It is recorded on PR #61, renumbered there to D154 because main's D151 is the demo-replies fix.
 - **D60, D61 and D68 are marked done.** 1.1 shipped (D80, Play production 2026-12-09) and the server upgrade happened under D79 with Chris's yes.
-- **Numbering.** PR #61's "narrow Pocketgate and spike the gate" takes **D154** (reserved here; main's D151 is the demo-replies fix). The next free number after it is D155.
+- **Numbering.** PR #61's "narrow Pocketgate and spike the gate" takes **D154** (reserved here; main's D151 is the demo-replies fix). The next free number is in the numbering note under D157.
 
 Rejected: leaving them pending for Chris (they are not his kind of question under the rules, and the work shipped in 1.3.0).
 
+## D154. After the official Hermes Mobile app: narrow Pocketgate and spike "the gate"
+
+2026-12-18, owner card answered: A. **Superseded in part by D157 (2026-12-27):** the gate is shelved and maintenance starts now, not after the kill check. The independence statement and the shelved parity roadmap stand. This entry was written on PR #61. Question: what should Pocketgate become now that Nous Research's official app ("Hermes Agent by Nous Research", released 2026-12-16; free; iOS/iPadOS 26.0+, Android 9+; Cloud plans by in-app purchase; push through a Nous relay with encrypted previews; live voice, Live Activity, Siri, connectors, routines, group chats, Desktop sync) is out? Comparison: https://claude.ai/artifact/2iMV5AcQKtZ1VkN8ig4WNj. Three-seat Fable council (product, engineering, users and trust), unanimous in round 1.
+
+**Chosen, A: narrow and spike the gate.** Pocketgate stays a Hermes client on what only it does: iOS 16.4 to 25, no account of any kind, no relay, no analytics, MIT source, approvals that never happen from a notification, older Hermes and the API server. Work already built and waiting on a live try is finished; the parity roadmap is shelved (voice, phone surfaces, the host-served web app, host management and the planned 1.4 items, Watch and CarPlay). The App Store and Play listings and the README say plainly that an official app from Nous Research exists and that Pocketgate is independent. A one-week spike tests **the gate**: a phone approval inbox that any agent can call before a risky step, starting with a Claude Code `PermissionRequest` hook (`gate/`), outside Hermes.
+
+**Kill checks.** On 2027-02-28, fewer than 150 active devices across both stores over 30 days (store-console figures; no analytics SDK is added) drops Pocketgate to maintenance only. Fewer than 10 non-owner users or 25 GitHub stars within 30 days of posting the gate shelves the gate. Hermes removing dashboard password or session-token sign-in, or two releases in a row each taking more than a week to fix, drops Pocketgate to maintenance and brings a sunset card to the owner. An agent-agnostic client starts only if the gate passes.
+
+Rejected: **B, an agent-agnostic client now** (the gateway layer is Hermes-shaped, about 45 methods, so the first other backend is 6 to 10 weeks and each adds about a week of upkeep a month, in a crowded field: Omnara, Happy, Grass, opencode-mobile, first-party remotes); **C, maintenance only** (gives up the one bet that does not depend on Hermes); **D, sunset** (strands people on iOS below 26 who have no official option, and saves little because store fees are paid; irreversible); **keeping the full roadmap** (a parity race against a funded team whose app installs its push plugin by default; 12 to 20+ weeks, and each item lands as "also has"); **our own agent harness** (a server, the liability of an agent with shell access, and no demand).
+
+## D157. Maintenance now: bug fixes only, the gate shelved
+
+2026-12-27, **decided A** (owner, card, 2026-12-27 20:12 UTC). Question: what mode should Pocketgate be in? Evidence that day: Apple reported 4 units for December 7-13 and 2 for December 14-20, Google Play showed 1+ downloads, the gate had never run on a phone or with live Claude Code and was never posted, and the public roadmap still listed 51 planned items. Review: https://claude.ai/artifact/7QPB1qSwdRsNWYVg2niXju. Three-seat Fable council, 3 to 0 for A.
+
+**Chosen, A: maintenance now.** Bug fixes only. The store listings stay up. The public roadmap lists only fixes and work already built; every unbuilt feature is removed from it (the last full list is `docs/roadmap.json` at commit 40456d2). The gate is shelved: its code and tests stay on PR #61's branch (`claude/project-thread-u6dp09`, commit 1979202) and do not come to main. D154's 2027-02-28 kill check is moot, since its outcome was this mode.
+
+Rejected: **B, run the one-week gate spike as decided** (it still needed a first phone run, a live Claude Code run and a public post before its 30 days could start; the case for it is that shelving it is a decision made without data); **C, no change until 2027-02-28** (leaves a roadmap in public that promises features nobody is building).
+
+**Numbering.** This register and the project's own decision log both used D151 to D155 for different things. Numbers here are not changed. From D156 on, both use one sequence. Where they differ:
+
+| Number | Here | Project log |
+| --- | --- | --- |
+| D151 | Demo replies follow the question | Narrow Pocketgate and spike the gate (D154 here) |
+| D152 | Waive the device gap on PR 62 | Wait for the gate result before a server upgrade (moot: the server was removed 2026-12-21) |
+| D153 | Close pending council cards | Store listings stay up, no end date (2026-12-21) |
+| D154 | Narrow Pocketgate and spike the gate | No demand-test pages for other apps (2026-12-21) |
+| D155 | Not used | Merge the six verify-skill pull requests (2026-12-25) |
+| D156 | Not used | How to move the validation of other app ideas forward |
+
+D159 is the predictive back entry under D131 (PR #68). The next free number is D160.
+
+## D158. Ship 1.3.1 on iOS and Android
+
+2026-12-27, **decided A** (owner, card, 2026-12-27 20:12 UTC). Question: ship a 1.3.1 fix release for the live bugs? Found that day by running each live version's client code against a local Hermes 1.0.0 on its default settings, with a stub model and no device: iOS 1.3.0 cannot rename or delete a chat (409 `client_upgrade_required`), and Android 1.1.0 cannot send a message (`invalid_params`). Three-seat Fable council, 3 to 0 for A.
+
+**Chosen, A: iOS and Android.** The choice starts the build and testing. Merging and each store submission still need the owner's written go-ahead.
+
+Rejected: **B, iOS only** (leaves a Google Play listing whose app cannot send on a default Hermes 1.0); **C, no release, known issues listed** (bug fixes are what D157 keeps).

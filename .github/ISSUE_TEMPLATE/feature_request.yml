@@ -16,4 +16,6 @@ body:
   - type: markdown
     attributes:
       value: |
+        Pocketgate is in maintenance: it gets bug fixes, and no new features are planned. Requests are kept, not scheduled.
+
         Pocketgate won't add accounts, analytics, a relay server, or controls that change a server's keys or config. Requests that need one of those will be closed with an explanation.
