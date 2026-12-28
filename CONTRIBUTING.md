@@ -14,7 +14,7 @@ Thanks for helping. Pocketgate is small and opinionated, so a short issue before
 
 ```bash
 pnpm install
-pnpm check     # typecheck, core boundary scan, unit tests
+pnpm check     # typecheck, core boundary scan, UI rules, unit tests
 pnpm start     # Expo dev server
 ```
 
@@ -33,7 +33,7 @@ Put logic in `src/core` and test it with Vitest. Before trusting a new test, bre
 ## Pull requests
 
 - One change per pull request, with a description of why.
-- `pnpm check` passes. CI also runs `expo-doctor` and a bundle check.
+- `pnpm check` passes. CI also runs `expo-doctor`, a bundle check and the Hermes plugin's tests.
 - Screenshots for UI changes, in light and dark.
 - Don't claim something ran on a device unless it did.
 

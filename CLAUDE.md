@@ -1,6 +1,6 @@
 # Working in this repository
 
-- Run `pnpm check` (typecheck, core boundary scan, tests) before committing.
+- Run `pnpm check` (typecheck, core boundary scan, UI rules, tests) before committing.
 - `src/core` is pure TypeScript. No React, React Native, Expo, or `node:` imports. Platform code goes in `src/platform`.
 - Use `npx expo install <pkg>` to add dependencies. `npx eas` fails; the package is `eas-cli`.
 - Break the code and watch a test fail before trusting a new test.
