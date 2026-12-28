@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { memo, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { linkPrompt, plainText, reviewLink, type LinkReview } from '../core/linkReview';
 import { isSafeLink, parseMarkdown, tableToTsv, type Align, type Block, type Inline } from '../core/markdown';

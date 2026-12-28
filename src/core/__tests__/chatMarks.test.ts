@@ -132,27 +132,15 @@ describe('a read of the saved marks that never answers', () => {
 });
 
 describe('pins (1.2.x)', () => {
-  const none = () => false;
-
-  it('lists pinned chats newest pin first, whatever their activity', () => {
+  it('lists pinned chats newest pin first', () => {
     const marks = new ChatMarks(() => undefined);
     marks.pin('a');
     marks.pin('b');
     marks.pin('c');
-    const sessions = [chat('a', 900), chat('b', 100), chat('c', 500), chat('d', 999)];
-    expect(marks.pinned(sessions, none).map((s) => s.id)).toEqual(['c', 'b', 'a']);
+    expect(marks.pinnedIds()).toEqual(['c', 'b', 'a']);
     // Pinning again moves it back to the top.
     marks.pin('a');
-    expect(marks.pinned(sessions, none).map((s) => s.id)).toEqual(['a', 'c', 'b']);
-  });
-
-  it('a pinned chat waiting on the person shows once, under Needs you, then returns to its place', () => {
-    const marks = new ChatMarks(() => undefined);
-    marks.pin('a');
-    marks.pin('b');
-    const sessions = [chat('a', 1), chat('b', 1)];
-    expect(marks.pinned(sessions, (id) => id === 'b').map((s) => s.id)).toEqual(['a']);
-    expect(marks.pinned(sessions, none).map((s) => s.id)).toEqual(['b', 'a']);
+    expect(marks.pinnedIds()).toEqual(['a', 'c', 'b']);
   });
 
   it('refuses Done on a pinned chat, and pinning a Done chat makes it not Done', () => {

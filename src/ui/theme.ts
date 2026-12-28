@@ -1,5 +1,5 @@
 /**
- * Gate design tokens (docs/decisions.md D5; spec in gate-design.md).
+ * Gate design tokens (docs/decisions.md D5).
  *
  * Follows the system appearance. Amber is reserved for "needs you":
  * approvals, Review, the active connect step. Command and tool-output blocks
@@ -14,8 +14,6 @@ import { readingMetrics, type ReadingMetrics } from '../core/readingComfort';
 import { useReading } from '../platform/readingComfort';
 
 export type { Theme };
-
-export const themes = { dark, light } as const;
 
 export function useTheme(): Theme {
   const reading = useReading();

@@ -14,7 +14,6 @@ const STATUS_WORD = { running: 'running', done: 'done', failed: 'failed' } as co
 /** One chip per turn for the agent's tool calls; tap to see each call and its output. */
 export function StepsChip({ row }: { row: StepsRow }) {
   const styles = useStyles();
-  const t = useTheme();
   const [open, setOpen] = useState(false);
   const reduceMotion = useReduceMotion();
   const toggle = () => {
