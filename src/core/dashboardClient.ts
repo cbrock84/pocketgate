@@ -34,6 +34,7 @@ import {
   snapshotFences,
   type BranchFences,
 } from './gatewayBranch';
+import { CHAT_GONE, editRefusalText, editWentStale, newEditRequestId, readEditSnapshot, withEditIdentity, type EditIdentity } from './sessionEdit';
 import { completionWord, parsePathItems, type PathItem } from './atPaths';
 import { joinFolder, usableFolder, parseFileText, parseListing, type FileContent, type FolderEntry } from './chatFiles';
 import { parseTodos } from './todos';
@@ -867,12 +868,46 @@ export class DashboardClient implements Gateway {
   }
 
   async renameSession(id: string, title: string): Promise<void> {
-    await this.chatProfiles.ready;
-    await this.request('PATCH', `/api/sessions/${encodeURIComponent(id)}`, this.chatProfiles.body(id, { title }));
+    const path = `/api/sessions/${encodeURIComponent(id)}`;
+    const edited = await this.editStored(id, 'rename', (identity) => this.request('PATCH', path, this.chatProfiles.body(id, { title, ...identity })));
+    if (!edited) throw new HermesError(CHAT_GONE, 404);
+  }
+
+  /**
+   * One edit of a stored chat, with the identity Hermes 1.0 requires (sessionEdit.ts) or, on an
+   * older dashboard, without. A chat that changed between the snapshot and the edit gets one fresh
+   * try; the refused one wrote nothing. False when the gateway holds no such chat.
+   */
+  private async editStored(id: string, edit: 'rename' | 'delete', send: (identity: EditIdentity | null) => Promise<unknown>): Promise<boolean> {
+    const snapshotPath = await this.sessionRoute(id, `/api/sessions/${encodeURIComponent(id)}/mutation-snapshot`);
+    for (let retried = false; ; retried = true) {
+      let body: unknown;
+      try {
+        body = await this.request('GET', snapshotPath);
+      } catch (e) {
+        if (!(e instanceof HermesError) || !routeMissing(e.status, e.message, e.code)) throw e;
+        await send(null);
+        return true;
+      }
+      const snapshot = readEditSnapshot(body, newEditRequestId());
+      if (snapshot.kind === 'absent') return false;
+      if (snapshot.kind === 'unreadable') throw new HermesError(`Your gateway didn’t say which version of this chat it holds, so Pocketgate didn’t ${edit} it. Pull down to refresh, then try again.`);
+      try {
+        await send(snapshot.identity);
+        return true;
+      } catch (e) {
+        if (!(e instanceof HermesError)) throw e;
+        if (!retried && editWentStale(e.status, e.message)) continue;
+        const text = editRefusalText(e.message, edit);
+        throw text ? new HermesError(text, e.status) : e;
+      }
+    }
   }
 
   async deleteSession(id: string): Promise<void> {
-    await this.request('DELETE', await this.sessionRoute(id, `/api/sessions/${encodeURIComponent(id)}`));
+    const path = await this.sessionRoute(id, `/api/sessions/${encodeURIComponent(id)}`);
+    // A chat the gateway no longer holds is already deleted, as Hermes's own delete answers it.
+    await this.editStored(id, 'delete', (identity) => this.request('DELETE', identity ? withEditIdentity(path, identity) : path));
     this.chatProfiles.forget(id);
     this.unsaved.delete(id);
     for (const [name, made] of this.agentChatsMade) if (made === id) this.agentChatsMade.delete(name);

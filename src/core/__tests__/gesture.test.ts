@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { projectedTravel, rubberBand, sheetShouldDismiss, springFor, swipeRest } from '../gesture';
+import { menuGuard, projectedTravel, rubberBand, sheetShouldDismiss, springFor, swipeRest } from '../gesture';
 
 describe('rubberBand', () => {
   it('moves less than the finger and never past the limit', () => {
@@ -65,5 +65,30 @@ describe('projectedTravel', () => {
     expect(projectedTravel(1000)).toBeGreaterThan(0);
     expect(projectedTravel(-1000)).toBeLessThan(0);
     expect(projectedTravel(0)).toBe(0);
+  });
+});
+
+describe('menuGuard', () => {
+  it('drops the press that ends a long press, and takes presses again once the menu closes', () => {
+    const guard = menuGuard();
+    let opens = 0;
+    const tap = () => guard.press(() => (opens += 1));
+    tap();
+    expect(opens).toBe(1);
+    guard.opened();
+    tap();
+    expect(opens).toBe(1);
+    guard.closed();
+    tap();
+    expect(opens).toBe(2);
+  });
+
+  it('keeps rows apart', () => {
+    const a = menuGuard();
+    const b = menuGuard();
+    let opens = 0;
+    a.opened();
+    b.press(() => (opens += 1));
+    expect(opens).toBe(1);
   });
 });

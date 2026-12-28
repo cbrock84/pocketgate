@@ -38,3 +38,19 @@ export function springFor(response: number, dampingRatio: number): { stiffness: 
     mass: 1,
   };
 }
+
+/**
+ * Android's long-press menu opens while the finger is still down, and the row under it still gets the
+ * press when the finger lifts. Without this, that press opens the row and takes the menu away with it.
+ */
+export function menuGuard() {
+  let open = false;
+  return {
+    opened: () => void (open = true),
+    closed: () => void (open = false),
+    /** Run a row's press, unless its menu is open. */
+    press: (run: () => void) => {
+      if (!open) run();
+    },
+  };
+}

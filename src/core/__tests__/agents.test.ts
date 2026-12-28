@@ -248,10 +248,9 @@ describe('agents on a dashboard (D150)', () => {
       expect((frame!.params as Record<string, unknown>).profile, method).toBe('research');
     }
     expect(seen.some((s) => s.url.startsWith('/api/sessions/bc-2/messages?') && s.url.endsWith('&profile=research'))).toBe(true);
-    expect(seen.find((s) => s.url === '/api/sessions/bc-2' && (s.init as { method: string }).method === 'PATCH')?.init).toMatchObject({
-      body: JSON.stringify({ title: 'Notes', profile: 'research' }),
-    });
-    expect(seen.some((s) => s.url === '/api/sessions/bc-2?profile=research' && (s.init as { method: string }).method === 'DELETE')).toBe(true);
+    const renamed = seen.find((s) => s.url === '/api/sessions/bc-2' && (s.init as { method: string }).method === 'PATCH')?.init as { body: string };
+    expect(JSON.parse(renamed.body)).toMatchObject({ title: 'Notes', profile: 'research' });
+    expect(seen.some((s) => s.url.startsWith('/api/sessions/bc-2?profile=research&') && (s.init as { method: string }).method === 'DELETE')).toBe(true);
   });
 
   it('keeps a branch of another agent’s chat in that agent’s profile', async () => {
