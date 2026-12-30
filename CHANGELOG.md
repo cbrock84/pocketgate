@@ -8,10 +8,11 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 
 ## [Unreleased]
 
-## [1.3.1]
+## [1.3.1] - 2026-12-28
 
 ### Availability
-- Android: this update also brings the 1.2.0 and 1.3.0 changes that apply to Android.
+- iPhone and iPad: on the App Store since December 29, 2026.
+- Android: on Google Play since December 28, 2026. This update also brings the 1.2.0 and 1.3.0 changes that apply to Android.
 
 ### Fixed
 - Renaming and deleting chats works again on Hermes 1.0 dashboards, which refused both with "this app is out of sync". Older dashboards work as before.
@@ -23,7 +24,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 
 ### Availability
 - iPhone and iPad: on the App Store since December 22, 2026.
-- Android: coming in a later update. Items marked Android arrive then.
+- Android: these changes arrived in 1.3.1.
 
 ### Added
 - Android: Pocketgate may ask you to rate it on Google Play, on the same calm-moment rules as on iPhone and iPad, and Settings has a Rate Pocketgate row.
@@ -99,7 +100,7 @@ How to release: rename `## [Unreleased]` to `## [1.0.0] - YYYY-MM-DD` on the day
 
 ### Availability
 - iPhone and iPad: on the App Store since December 12, 2026. This is the first update after 1.0.0, so it also includes everything in 1.1.0 below.
-- Android: coming in a later update.
+- Android: these changes arrived in 1.3.1.
 
 ### Added
 - Rate Pocketgate from Settings on iPhone and iPad. After a few good days of use, Pocketgate may ask once for a store rating, never during a run or while something waits on you.
