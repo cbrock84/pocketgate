@@ -2,7 +2,7 @@ import { MenuView } from '@react-native-menu/menu';
 import Constants from 'expo-constants';
 import { router } from 'expo-router';
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { Alert, Linking, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { APPEARANCE_CHOICES } from '../core/appearance';
 import type { CheckStep, Gateway } from '../core/gateway';

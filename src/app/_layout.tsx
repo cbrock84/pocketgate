@@ -25,7 +25,7 @@ import { purgeShareCopies, useShareInbox } from '../platform/shareInbox';
 import { GatewayProvider, useGatewayContext } from '../platform/GatewayProvider';
 import { useReviewPrompt } from '../platform/reviewPrompt';
 import { LockCover } from '../ui/LockCover';
-import { themed, useTheme, font } from '../ui/theme';
+import { useTheme, font } from '../ui/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 

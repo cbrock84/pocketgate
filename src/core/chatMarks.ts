@@ -134,20 +134,6 @@ export class ChatMarks {
     return this.pins;
   }
 
-  /**
-   * The pinned chats the gateway listed, in pin order, leaving out any that
-   * wait on the person: those show under Needs you instead, once.
-   */
-  pinned<T extends { id: string }>(sessions: readonly T[], waiting: (sessionId: string) => boolean): T[] {
-    const byId = new Map(sessions.map((s) => [s.id, s]));
-    const out: T[] = [];
-    for (const id of this.pins) {
-      const s = byId.get(id);
-      if (s && !waiting(id)) out.push(s);
-    }
-    return out;
-  }
-
   /** Pin to the top. A Done chat stops being Done: the two never apply at once. */
   pin(sessionId: string): void {
     this.pins = [sessionId, ...this.pins.filter((id) => id !== sessionId)];
