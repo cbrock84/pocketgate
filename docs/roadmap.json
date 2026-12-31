@@ -1,6 +1,6 @@
 {
   "$comment": "Feeds https://chrisbrockllc.com/pocketgate/roadmap. Milestone status: shipped | in-progress | planned | exploring. Item status: done | in-progress | planned. A milestone is shown as shipped automatically once its version is live in the App Store or dated in CHANGELOG.md. Pocketgate is in maintenance (D157): list only bug fixes and work already built. Unbuilt features were removed on 2026-12-27; the last full list is in this file at commit 40456d2.",
-  "updated": "2026-12-28",
+  "updated": "2026-12-30",
   "milestones": [
     {
       "version": "Now",
@@ -15,28 +15,28 @@
     {
       "version": "1.3.1",
       "title": "Fixes for Hermes 1.0",
-      "status": "in-progress",
-      "summary": "Two things that fail in 1.3.0 on Hermes 1.0's default setup.",
+      "status": "shipped",
+      "summary": "Two things that failed in 1.3.0 on Hermes 1.0's default setup.",
       "items": [
-        { "title": "Rename a chat", "status": "in-progress" },
-        { "title": "Delete a chat", "status": "in-progress" }
+        { "title": "Rename a chat", "status": "done" },
+        { "title": "Delete a chat", "status": "done" }
       ]
     },
     {
       "version": "Android",
-      "title": "Next Android update",
-      "status": "in-progress",
-      "summary": "The 1.2 and 1.3 changes that apply to Android, with Android behavior done properly. Built and checked on an Android emulator, not run on a phone. Google Play still has 1.1.0.",
+      "title": "Android catches up",
+      "status": "shipped",
+      "summary": "The 1.2 and 1.3 changes that apply to Android, with Android behavior done properly. Built and checked on an Android emulator, not run on a phone. On Google Play since December 28, 2026, in 1.3.1.",
       "items": [
-        { "title": "Send messages on Hermes 1.0's default setup, which 1.1.0 can't do", "status": "in-progress" },
-        { "title": "Share text, links, photos and files into Pocketgate from any app: pick the gateway and chat, and it lands as a draft that never sends by itself", "status": "in-progress" },
-        { "title": "A Needs you alert channel you can tune in Android settings, with Deny and a reply field in the alert (never Allow)", "status": "in-progress" },
-        { "title": "Back steps out one screen at a time; going back never approves anything", "status": "in-progress" },
-        { "title": "Hide chats in the recent apps view, and an optional lock after a minute away", "status": "in-progress" },
-        { "title": "New chat with voice in the launcher shortcuts (Android 13 and later)", "status": "in-progress" },
-        { "title": "Quick Settings tile that opens Needs you", "status": "in-progress" },
-        { "title": "Chats beside the chat list on tablets and foldables", "status": "in-progress" },
-        { "title": "Home screen widget: how many things need you, and when that was checked", "status": "in-progress" }
+        { "title": "Send messages on Hermes 1.0's default setup, which 1.1.0 can't do", "status": "done" },
+        { "title": "Share text, links, photos and files into Pocketgate from any app: pick the gateway and chat, and it lands as a draft that never sends by itself", "status": "done" },
+        { "title": "A Needs you alert channel you can tune in Android settings, with Deny and a reply field in the alert (never Allow)", "status": "done" },
+        { "title": "Back steps out one screen at a time; going back never approves anything", "status": "done" },
+        { "title": "Hide chats in the recent apps view, and an optional lock after a minute away", "status": "done" },
+        { "title": "New chat with voice in the launcher shortcuts (Android 13 and later)", "status": "done" },
+        { "title": "Quick Settings tile that opens Needs you", "status": "done" },
+        { "title": "Chats beside the chat list on tablets and foldables", "status": "done" },
+        { "title": "Home screen widget: how many things need you, and when that was checked", "status": "done" }
       ]
     },
     {
